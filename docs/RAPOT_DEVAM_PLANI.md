@@ -2,19 +2,21 @@
 
 ## Kaldığımız nokta
 
-**28 Kasım 2026.** Aşama 1–3 ile Takipçi’nin Aşama 4.1 iyileştirmesi
+**1 Aralık 2026.** Aşama 1–3 ile Takipçi’nin Aşama 4.1 iyileştirmesi
 üretimde. Aşama 5 ve 6’nın ekran geliştirmeleri yayımlandı. Takipçi, Grafik
-ve dört mevcut BIST alarmının **tam açık seans kabulü** açık. Aşama 4.2’nin
+ve dört mevcut BIST alarmı için bir açık seans öğleden sonra ölçümü alındı.
+**Tam açık seans kabulü** açık. Aşama 4.2’nin
 kalıcı kapanış özeti kodda ve yerel testlerde hazır. Gerçek BIST pilotu kaynak
 izni ve örnek veri bekliyor. Aşama 7’de veri kaynağı, VPS ve protokol kararları
 ölçümden sonra verilecek.
 
-**Bir sonraki iş** ilk uygun açık BIST seansında mevcut dört alarmın hazırlığını,
-ekranların ilk kullanılabilir verisini ve sunucu kaynaklarını birlikte ölçmek.
-Gün sonu ve gün içi kaynak araştırması bu ölçümle paralel ilerler.
+**Bir sonraki iş** normal BIST seansından önce elle başlayıp açılış, gün ortası
+ve kapanış ölçümlerini tamamlamak. İkinci sayfadaki RSI hazırlığı, kuyruk yaşı
+ve kaynak zamanları aynı anda izlenecek. Halka açık kaynak taraması tamamlandı.
+İzinli örnek veri ve Rapot kapsamına ait teklif bekleniyor.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
 
-| Son gözlem | 28 Kasım sonucu |
+| Önceki gözlem | 28 Kasım sonucu |
 |---|---|
 | Ekran yanıtı | 13 sayfada üçer dış HTTPS örneğinin sayfa bazlı medyanları 0,282–0,365 sn. Ölçüm HTTP başlıklarına kadar. |
 | Takipçi | Hafta sonu ilk gözlemde 400 hücre hazırlanıyordu. Sonraki gözlemde 394/400 hücre sayısaldı, 384’ü son kayıttı. İlk kullanılabilir tablo süresi ve canlı kapsama açık. |
@@ -26,8 +28,8 @@ Gün sonu ve gün içi kaynak araştırması bu ölçümle paralel ilerler.
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
-| 1 | **Sıradaki · ilk uygun açık BIST seansı** | Mevcut akışta ekran, alarm ve VPS gecikmesini ölç (Aşama 4.1, 5, 6 ve 7). | Aynı zaman çizelgesinde veri yaşı, ekran süreleri, dört kuralın kapsamı ve kaynak baskısı. Sonuç yetersiz veya gün olağandışıysa normal seansta tekrarla. |
-| 2 | **Paralel · başlayabilir** | Gün sonu ve geçmiş/gecikmeli gün içi BIST seçeneklerinin yazılı kullanım kapsamını, örnek dosyasını ve fiyatını araştır (Aşama 4.2 ve 7). | Uygun ürün ve izin, periyot kapsamı, örnek veri ve maliyet belirli. Ücretli paket veya yeni sağlayıcı için kullanıcı kararı. |
+| 1 | **Kısmi · 1 Aralık öğleden sonra ölçüldü** | Mevcut akışta ekran, alarm ve VPS gecikmesini ölç (Aşama 4.1, 5, 6 ve 7). | Sonraki normal seansta açılış, gün ortası ve kapanış. İlk tablo p95’i ve ikinci sayfanın hazırlık gecikmesi ayrı ölçülecek. |
+| 2 | **Paralel · açık kaynaklar incelendi** | Gün sonu ve geçmiş/gecikmeli gün içi BIST seçeneklerinin yazılı kullanım kapsamını, örnek dosyasını ve fiyatını araştır (Aşama 4.2 ve 7). | Rapot’a özgü yazılı izin, örnek veri, periyot kapsamı ve teklif bekleniyor. Ücretli paket veya yeni sağlayıcı için kullanıcı kararı. |
 | 3 | **Bekliyor · izinli örnek veri** | Küçük örnekten 25 sembole çıkan kalıcı son kapanış pilotunu doğrula (Aşama 4.2). | Gerçek RSI karşılaştırması, hazır tablo p95 ≤ 3 sn, kesinti ve yedekten dönüş kontrolü, dört alarm regresyonu. Sonuç uygunsa önce kullanıcı listesi değerlendirilecek. |
 | 4 | **Bekliyor · ölçüm ve karşılaştırma sonucu** | BIST canlı veri kaynağı ve VPS kapasitesine karar ver (Aşama 7). | Mevcut akış ve uygun adayın kapsama, gecikme, güvenilirlik ve maliyet farkı. Kaynak değişikliği veya yükseltme için kullanıcı kararı. |
 
@@ -64,6 +66,27 @@ Gün sonu ve gün içi kaynak araştırması bu ölçümle paralel ilerler.
   [BIST işlem saatleri](https://www.borsaistanbul.com/en/trading-hours) ·
   [Sunucu alarm sözleşmesi](SERVER_ALARMS.md)
 
+#### 1 Aralık açık seans ölçüm kaydı
+
+**16:14–16:24 TSİ.** API `fbdbaa4a`, frontend `d99c677`,
+Compose/current `21e39512`. Dört servis sağlıklı ve restart sayaçları sıfır.
+Öğleden sonra örneklemi kaydedildi. Açılış, gün ortası ve kapanışın eşzamanlı
+ekran/kaynak ölçümü ile açılış p95’i açık.
+
+| Ölçüm | Sonuç ve sınır |
+|---|---|
+| Takipçi | İlk mevcut sekme gözlemi 0/400, sonraki 316/400. Tekrar yüklemede ilk fiyat 1,14 sn ve ilk sayısal RSI 1,83 sn. İkinci sayfada fiyat 0,37 sn’de geldi, 17,7 sn sonra RSI 0/400’dü. Kayıtlı BIST listesinde 316/400 sayısal, 109 güncel görüldü. İki sekmede BIST tekrar okuması 1,42 sn’de 316 son kayıt gösterdi. Kripto tüm sembollerde ilk fiyat 2,16 sn, 12 sn’de 0/400 ve yaklaşık 26 sn’de 11/400 RSI. Canlı RSI filtresi BIST son kayıtlarını eşleşmeye almadı. Süreler tekil tarayıcı gözlemleridir. |
+| Ana Sayfa ve Grafik | Ana Sayfa BIST için 4,39 sn’lik gözlemde 4/4 fiyat gösterdi. THYAO’da ilk 160 mum 13,73 sn’ye, 1.000 mum 16,23 sn’ye kadar görüldü. BTCUSDT’de 1.000 mum 6,47 sn’de görüldü. Bunlar tarayıcıdan tespit süreleri. |
+| Kapsam ve kaynak zamanı | 16 API okumasında 631 aboneliğin 463–484’ü taze, canlı kuyruk 3–102, taşma ve yeniden bağlantı sıfır. Üç kapsama kesitinde taze son fiyatlar için kaynak zamanı → sunucu alımı medyanı 0,81–0,85 sn ve p95’i 1,97–2,10 sn. Yalnız taze kayıtlar ve son gözlemler kapsandı. |
+| Dört kural ve bildirim | İki standart RSI kuralının 631 sembolü kontrol eden turlarında 294–356 ve 298–328 hazır üye görüldü. İki özel gösterge kuralında örneklenen turlar kısmiydi ve son bekleme nedeni eski fiyat oldu. Sabah açılışından ölçüm anına kadarki 39 doğal BIST olayının tamamı `sent`. Girdi → olay kaydı medyanı 9,25 ms, p95’i 179,48 ms. Canlı ölçüm penceresinde yeni olay oluşmadı. Olaydan Telegram kabulüne ve ekrana gecikme ölçülmedi. |
+| VPS | 32 beş saniyelik örnekte CPU medyanı %65,51, p95’i %99,60, 6 örnekte en az %90. RAM 183,86–273,64 MiB kullanılabilir, 25.569 swap sayfa girişi ve 5.970 çıkışı, yaklaşık 3,30 GiB boş disk. Ayrı 80 sn ölçümde API ana süreci ortalama %40,76 CPU kullandı. İlk 16 kayıtta API okuyucusunun hatası giderildi. Bu 16 kayıt yalnız host ölçümünde kullanıldı. |
+
+Gözlem, 25 satır ilk sayfada hazır değer gösteriminin yararını ve yeni
+kapsamın hazırlanmasındaki beklemeyi birlikte doğruluyor. Sunucu baskısı
+kesikli. Tam seans kapasitesi ve VPS yükseltmesi kararı sonraki ölçüme bağlı.
+Sağlık API’sindeki en eski kaynak saati, taze fiyatların gecikme dağılımından
+ayrı izlenecek. Kanıtlar yerel `runtime-data/20261201-bist-session/` altında.
+
 ### 2. BIST kaynak araştırması
 
 **Önce iki kapsamı karşılaştır.** Gün sonu verisi günlük ve uygun uzun
@@ -86,6 +109,17 @@ paket doğrulanınca pilot kapsamı belli olur.
 [Yetkili dağıtıcılar](https://www.borsaistanbul.com/veriler/veri-yayini/veri-dagitici-kuruluslar) ·
 [BIST lisanslama](https://www.borsaistanbul.com/sss/veri-dagitim-ve-endeks-lisanslama) ·
 [Matriks veri servisleri](https://www.matriksdata.com/website/urunlerimiz/kurumsal-hizmet-ve-servisler/veri-ve-icerik-saglayici-servisler)
+
+**1 Aralık araştırma sonucu.** DataStore, gün sonu dosyası için aday.
+Matriks Analist dokümanında günlük ve 15/30 dk dâhil tarihsel bar REST
+servisi var. Rapot’un 2–6 günlük, 2–3 haftalık ve 2 aylık sınırları örnek
+veriyle ayrıca eşleştirilmeli. Matriks test ve fiyatı kapsama göre teklif
+ediyor. ForInvest ikinci aday. Rapot’a özgü örnek, fiyat ve sunucuda
+saklama/RSI hesaplama izni bu araştırmada doğrulanmadı.
+[DataStore pay verileri](https://datastore.borsaistanbul.com/category/100856/group/100864) ·
+[Matriks bar sözleşmesi](https://analistdocs.matriksdata.com/tarihsel-tick-veriler/bar) ·
+[Matriks teklif ve test koşulları](https://www.matriksdata.com/website/egitim/sikca-sorulan-sorular/veri-ve-icerik-saglayici-servisler-sss) ·
+[ForInvest kurumsal veri](https://www.forinvest.com/business)
 
 ### 3. Kalıcı son kapanış pilotu
 
