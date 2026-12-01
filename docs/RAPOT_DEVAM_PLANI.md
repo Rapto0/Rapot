@@ -7,10 +7,11 @@ devam etmeyi seçti. Öncelik, Rapot’un kendi veri akışında yinelenen hazı
 azaltmak ve hazır bilgiyi hızlı göstermek. 1 Aralık öğleden sonra ekran,
 alarm ve VPS ölçümleri kaydedildi. Tam seans kabulü açık.
 
-**Bir sonraki iş** Takipçi’deki değişikliklerin doğrulanmış sürümünü,
-1 Aralık ölçümüyle karşılaştırmak. İlk ziyaret ve ikinci sayfadan geri dönüş
-ayrı ölçülecek. Ardından aynı VPS’te tam seansta alarm kuyruğu, CPU ve
-sağlayıcı verisinin yaşı birlikte izlenecek.
+**Bir sonraki iş** doğrulanıp sunucuya indirilen Takipçi API imajını BIST
+kapanışından sonra devreye almak. Yayın ve bağımsız sağlık kabulünün ardından
+ilk ziyaret ve ikinci sayfadan geri dönüş, 1 Aralık ölçümüyle ayrı karşılaştırılacak.
+Aynı VPS’te alarm kuyruğu, CPU ve sağlayıcı verisinin yaşı tam seansta birlikte
+izlenecek.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
 
 | Önceki gözlem | 28 Kasım sonucu |
@@ -25,7 +26,7 @@ sağlayıcı verisinin yaşı birlikte izlenecek.
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
-| 1 | **Kaynakta hazır · üretim kabulü açık** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Sayfadan ayrılınca abonelik düşer. Aynı geçerli mumlara dönünce yeni geçmiş isteği açılmaz. İlk ziyaret ve geri dönüş ayrı ölçülür. |
+| 1 | **İmaj sunucuda hazır · API geçişi açık** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | BIST kapanışı sonrası API geçişi ve bağımsız kabul. Ardından ilk ziyaret ve geri dönüş süreleri ayrı ölçülür. |
 | 2 | **Kısmi · 1 Aralık öğleden sonra ölçüldü** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
 | 3 | **Sonraki geliştirme** | İlk kez açılan görünümde hazır satırları ve periyotları önce göster. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
 | 4 | **Ölçüme bağlı** | Aynı VPS’te en çok işlemci alan yinelenen işi azalt. | Aynı dört kural ve benzer seans penceresinde CPU p95, swap, kuyruk ve gecikme karşılaştırılır. Kuralların sonuçları ve teslim sırası korunur. |
@@ -150,6 +151,29 @@ ayrı izlenecek. Kanıtlar yerel `runtime-data/20261201-bist-session/` altında.
   canlı kabul ayrı kaydedilir. [Çalışma rehberi](../AGENTS.md) · [Dağıtım](DEPLOY.md)
 
 ## Son üretim ve yayın kanıtları
+
+**1 Aralık Takipçi API hazırlığı.** İlk CI’da ESLint’in `cross-spawn@7.0.6`
+geliştirme bağımlılığı için yeni güvenlik bildirimi çıktı. Kilit dosyasında
+yalnız bu paket `7.1.2` oldu. Yamalı
+`a1bf5f84cd50db9d20f3ba8789888a81870ae4ce` için beş CI işi,
+470 paket/0 bulgu ve temiz imaj doğrulaması geçti. İmaj
+`sha256:52e75abf9f06b927994820c82401547d92669ff35d2ba466aec8eb49088eb01e`
+**17:21:30 TSİ** itibarıyla sunucuda hazır. İndirme öncesinde ölçülen
+artımlı bütçe 12.104.339 bayt, son boş disk 3.533.811.712 bayt.
+[Kaynak CI](https://github.com/Rapto0/Rapot/actions/runs/46663032410) ·
+[Temiz imaj yayını](https://github.com/Rapto0/Rapot/actions/runs/46665051258) ·
+[Bağımlılık kaydı](FRONTEND_DEPENDENCY_SECURITY.md)
+
+**17:21:44 TSİ ön kontrolü.** API `fbdbaa4a`, frontend `d99c677`,
+Compose/current `21e39512`. Dört servis sağlıklı ve restart sayaçları
+sıfır. Dört etkin kural, tek izleme listesi ve 487 kayıtlı teslim doğrulandı.
+1.261.568 bayt SQLite yedeği 15 tabloyla bağımsız geri yüklendi. API sağlık,
+Takipçi, Alarm Merkezi, Sistem Sağlığı, anonim 401 ve kimlikli boş RSI v2
+kontrolleri geçti. Hesap koruması engelsiz, disk pilotu pasifti.
+API yeniden başladığında canlı alarm verisi yeniden hazırlandığı için
+devreye alma BIST kapanışı sonrasına bırakıldı. Bekleyen yayın yalnız API
+imajına uygulanacak ve taze ön kontrol ile yedek alınacak. Kanıtlar yerel
+`runtime-data/20261201-tracker-reuse/` altında.
 
 **28 Kasım birleşik yayın.** Frontend `d99c6774a1b4b533ed36aa46a7fd1dfd52386efb`
 11:58:31 TSİ’de yayımlandı. 11:58:37 TSİ’de bağımsız kabulde 13 sayfa,
