@@ -401,7 +401,7 @@ class CustomIndicatorData:
             jobs.items(), rule_job_keys=rule_job_keys, tracker_demands=tracker_demands
         )
         with self._lock:
-            self.tracker.prune(self.live._tracker_wanted)
+            self.tracker.prune(self.live._tracker_wanted, self._clock())
             self._job_order = tuple(sorted(key for key in jobs if self.live.admitted(key)))
             retained_jobs = set(self._job_order)
             self._history_failures = {
@@ -510,7 +510,9 @@ class CustomIndicatorData:
                         status = "unavailable"
                     elif connected and (witness := self.live.tracker_witness(key)):
                         day = witness[1]
-                        seed = self.tracker.seeds.get(key)
+                        seed = self.tracker.seeds.get(key) or self.tracker.restore_seed(
+                            key, witness[0], epoch, now
+                        )
                         point = quote.get("cells", {}).get(key[2]) if quote_ok else None
                         if point and point["bar_time"] == witness[0][-1].time:
                             value, bar_time = point["value"], point["bar_time"]
@@ -597,10 +599,14 @@ class CustomIndicatorData:
             connection = self.live._connection
             if connection is None or not connection.connected:
                 return
+            batch = None
             for member, periods in self.tracker.demands(now).items():
                 pending = []
                 for tf in sorted(periods):
                     key = (*member, tf)
+                    cached = self._native.get(key)
+                    if batch is not None and cached is None:
+                        continue
                     witness = self.live.tracker_witness(key)
                     seed = self.tracker.seeds.get(key)
                     if (
@@ -614,29 +620,31 @@ class CustomIndicatorData:
                         )
                     ):
                         continue
-                    cached = self._native.get(key)
+                    if seed is None and self.tracker.restore_seed(key, witness[0], epoch, now):
+                        continue
                     if (
                         cached
                         and cached.epoch == epoch
                         and cached.requested >= TRACKER_HISTORY_BARS
+                        and now - cached.received < TRACKER_HISTORY_REFRESH
                     ):
                         built = TrackerSeed.build(
                             cached.bars[-TRACKER_HISTORY_BARS:], epoch, cached.received
                         )
-                        if (
-                            built.matches(witness[0])
-                            and now - cached.received < TRACKER_HISTORY_REFRESH
-                        ):
+                        if built.matches(witness[0]):
                             self.tracker.install(key, built)
                             continue
-                    if len(pending) < limit:
+                    if batch is None and len(pending) < limit:
                         pending.append(tf)
                 if pending:
-                    self.tracker.next_history = now + TRACKER_HISTORY_SPACING
-                    token = self.publication_token(member)
-                    break
-            else:
+                    # Later rows can already have local history. Publish that
+                    # work before the first uncached provider batch blocks.
+                    batch = member, pending
+            if batch is None:
                 return
+            member, pending = batch
+            self.tracker.next_history = now + TRACKER_HISTORY_SPACING
+            token = self.publication_token(member)
         market, symbol = member
         try:
             exchange = "BIST" if market == "BIST" else "BINANCE"

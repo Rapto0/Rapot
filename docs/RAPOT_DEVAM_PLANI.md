@@ -2,18 +2,15 @@
 
 ## Kaldığımız nokta
 
-**1 Aralık 2026.** Aşama 1–3 ile Takipçi’nin Aşama 4.1 iyileştirmesi
-üretimde. Aşama 5 ve 6’nın ekran geliştirmeleri yayımlandı. Takipçi, Grafik
-ve dört mevcut BIST alarmı için bir açık seans öğleden sonra ölçümü alındı.
-**Tam açık seans kabulü** açık. Aşama 4.2’nin
-kalıcı kapanış özeti kodda ve yerel testlerde hazır. Gerçek BIST pilotu kaynak
-izni ve örnek veri bekliyor. Aşama 7’de veri kaynağı, VPS ve protokol kararları
-ölçümden sonra verilecek.
+**1 Aralık 2026.** Kullanıcı mevcut VPS ve veri kaynağıyla, ek harcama olmadan
+devam etmeyi seçti. Öncelik, Rapot’un kendi veri akışında yinelenen hazırlığı
+azaltmak ve hazır bilgiyi hızlı göstermek. 1 Aralık öğleden sonra ekran,
+alarm ve VPS ölçümleri kaydedildi. Tam seans kabulü açık.
 
-**Bir sonraki iş** normal BIST seansından önce elle başlayıp açılış, gün ortası
-ve kapanış ölçümlerini tamamlamak. İkinci sayfadaki RSI hazırlığı, kuyruk yaşı
-ve kaynak zamanları aynı anda izlenecek. Halka açık kaynak taraması tamamlandı.
-İzinli örnek veri ve Rapot kapsamına ait teklif bekleniyor.
+**Bir sonraki iş** Takipçi’deki değişikliklerin doğrulanmış sürümünü,
+1 Aralık ölçümüyle karşılaştırmak. İlk ziyaret ve ikinci sayfadan geri dönüş
+ayrı ölçülecek. Ardından aynı VPS’te tam seansta alarm kuyruğu, CPU ve
+sağlayıcı verisinin yaşı birlikte izlenecek.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
 
 | Önceki gözlem | 28 Kasım sonucu |
@@ -28,10 +25,10 @@ ve kaynak zamanları aynı anda izlenecek. Halka açık kaynak taraması tamamla
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
-| 1 | **Kısmi · 1 Aralık öğleden sonra ölçüldü** | Mevcut akışta ekran, alarm ve VPS gecikmesini ölç (Aşama 4.1, 5, 6 ve 7). | Sonraki normal seansta açılış, gün ortası ve kapanış. İlk tablo p95’i ve ikinci sayfanın hazırlık gecikmesi ayrı ölçülecek. |
-| 2 | **Paralel · açık kaynaklar incelendi** | Gün sonu ve geçmiş/gecikmeli gün içi BIST seçeneklerinin yazılı kullanım kapsamını, örnek dosyasını ve fiyatını araştır (Aşama 4.2 ve 7). | Rapot’a özgü yazılı izin, örnek veri, periyot kapsamı ve teklif bekleniyor. Ücretli paket veya yeni sağlayıcı için kullanıcı kararı. |
-| 3 | **Bekliyor · izinli örnek veri** | Küçük örnekten 25 sembole çıkan kalıcı son kapanış pilotunu doğrula (Aşama 4.2). | Gerçek RSI karşılaştırması, hazır tablo p95 ≤ 3 sn, kesinti ve yedekten dönüş kontrolü, dört alarm regresyonu. Sonuç uygunsa önce kullanıcı listesi değerlendirilecek. |
-| 4 | **Bekliyor · ölçüm ve karşılaştırma sonucu** | BIST canlı veri kaynağı ve VPS kapasitesine karar ver (Aşama 7). | Mevcut akış ve uygun adayın kapsama, gecikme, güvenilirlik ve maliyet farkı. Kaynak değişikliği veya yükseltme için kullanıcı kararı. |
+| 1 | **Kaynakta hazır · üretim kabulü açık** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Sayfadan ayrılınca abonelik düşer. Aynı geçerli mumlara dönünce yeni geçmiş isteği açılmaz. İlk ziyaret ve geri dönüş ayrı ölçülür. |
+| 2 | **Kısmi · 1 Aralık öğleden sonra ölçüldü** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
+| 3 | **Sonraki geliştirme** | İlk kez açılan görünümde hazır satırları ve periyotları önce göster. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
+| 4 | **Ölçüme bağlı** | Aynı VPS’te en çok işlemci alan yinelenen işi azalt. | Aynı dört kural ve benzer seans penceresinde CPU p95, swap, kuyruk ve gecikme karşılaştırılır. Kuralların sonuçları ve teslim sırası korunur. |
 
 ### 1. Açık seans ölçümü
 
@@ -83,86 +80,39 @@ ekran/kaynak ölçümü ile açılış p95’i açık.
 
 Gözlem, 25 satır ilk sayfada hazır değer gösteriminin yararını ve yeni
 kapsamın hazırlanmasındaki beklemeyi birlikte doğruluyor. Sunucu baskısı
-kesikli. Tam seans kapasitesi ve VPS yükseltmesi kararı sonraki ölçüme bağlı.
+kesikli. Tam seans boyunca darboğazın hangi süreç ve kuyrukta oluştuğu açık.
 Sağlık API’sindeki en eski kaynak saati, taze fiyatların gecikme dağılımından
 ayrı izlenecek. Kanıtlar yerel `runtime-data/20261201-bist-session/` altında.
 
-### 2. BIST kaynak araştırması
+### Mevcut kaynaklarla iyileştirme
 
-**Önce iki kapsamı karşılaştır.** Gün sonu verisi günlük ve uygun uzun
-periyotların son değerini açılışta gösterebilir. 15 ve 30 dakikalık RSI için
-geçmiş veya gecikmeli gün içi mum gerekir. Canlı 631 sembol alarmı, ancak
-ölçüm gerekçe sağlarsa, eşanlı akış ve uyumlu geçmişle ayrıca karşılaştırılır.
-Mevcut Borsapy/TradingView akışı ölçümde referans olarak kullanılır.
-Oturum doğrulaması, veri saklama veya ekran dışı kullanım iznini doğrulamaz.
-[BIST veri yayını](https://www.borsaistanbul.com/veriler/veri-yayini) ·
-[DataStore](https://www.borsaistanbul.com/veriler/gecmise-donuk-veri-satisi) ·
-[TradingView koşulları](https://www.tradingview.com/policies/)
-
-DataStore ve BIST’in yetkili dağıtıcıları üzerinden, **özel Rapot sunucusunda**
-dosya/API erişimi, geçmiş derinliği, kapsanan pay ve periyotlar, kaynak
-zamanları, seans ve kurumsal işlem düzeltmeleri, saklama/yedekleme ve türetilmiş
-RSI gösterme hakkı doğrulanır. Otomatik alarm değerlendirme hakkı, canlı veri
-kapsamında ayrı sorulur. Örnek dosya ile tek seferlik ve aylık ücret kalemleri
-ayrıca istenir. Matriks ve ForInvest ilk inceleme adaylarıdır. İzin ve örnek
-paket doğrulanınca pilot kapsamı belli olur.
-[Yetkili dağıtıcılar](https://www.borsaistanbul.com/veriler/veri-yayini/veri-dagitici-kuruluslar) ·
-[BIST lisanslama](https://www.borsaistanbul.com/sss/veri-dagitim-ve-endeks-lisanslama) ·
-[Matriks veri servisleri](https://www.matriksdata.com/website/urunlerimiz/kurumsal-hizmet-ve-servisler/veri-ve-icerik-saglayici-servisler)
-
-**1 Aralık araştırma sonucu.** DataStore, gün sonu dosyası için aday.
-Matriks Analist dokümanında günlük ve 15/30 dk dâhil tarihsel bar REST
-servisi var. Rapot’un 2–6 günlük, 2–3 haftalık ve 2 aylık sınırları örnek
-veriyle ayrıca eşleştirilmeli. Matriks test ve fiyatı kapsama göre teklif
-ediyor. ForInvest ikinci aday. Rapot’a özgü örnek, fiyat ve sunucuda
-saklama/RSI hesaplama izni bu araştırmada doğrulanmadı.
-[DataStore pay verileri](https://datastore.borsaistanbul.com/category/100856/group/100864) ·
-[Matriks bar sözleşmesi](https://analistdocs.matriksdata.com/tarihsel-tick-veriler/bar) ·
-[Matriks teklif ve test koşulları](https://www.matriksdata.com/website/egitim/sikca-sorulan-sorular/veri-ve-icerik-saglayici-servisler-sss) ·
-[ForInvest kurumsal veri](https://www.forinvest.com/business)
-
-### 3. Kalıcı son kapanış pilotu
-
-- **Mevcut durum.** Aşama 4.2 kaynakta `14c4f00` ile hazır ve üretim API’sinde
-  yayımlanmadı. Sentetik 400 seri yeniden başlatma ve bağımsız geri yükleme
-  testini geçti, özet 128 KiB altında kaldı. Kullanıcı bu kapsamda veri
-  paketi olmadığını doğruladı.
-- **Kurulum.** İzinli örnekle önce likit, seyrek işlem gören ve geçmişi kısa
-  semboller denenecek. Ardından en fazla 25 sembol × 16 periyot. Arka plan
-  işçisi 30 saniyede bir geçerli dosyayı kontrol eder. Kapanış ve Wilder
-  RSI(14) özetini ayrı SQLite dosyasında tutar, API başlangıcında ilk
-  okumadan önce yükler. Sağlayıcı kapanış saati ve sunucu alım saati ayrı
-  saklanır. Son kapanış ekran içindir. Canlı filtre ve alarm doğrulanmış
-  taze veriyi kullanır.
-- **Kabul.** Aynı kaynak ve düzeltme yöntemiyle gerçek RSI değerlerini,
-  eksik mumları ve kurumsal işlem revizyonunu doğrula. Tarayıcı 150 sn’den
-  uzun kapalı kaldığında, yeni oturumda ve izole API yeniden başlatmasında
-  hazır kapsam ilk kullanılabilir tablo **p95 ≤ 3 sn**. Her senaryoda sayısal
-  kapsam ve veri olmayan hücrelerin gerekçesi kayıtlı. Kaynak kesintisi ve
-  bağımsız SQLite geri yüklemesi geçer. Mevcut dört alarmın tanımı, canlı
-  veri koşulu ve bildirim tercihi korunur.
-- **Uygulama bağlantıları.** `RSI_TRACKER_HISTORY_SOURCE` ve
-  `RSI_TRACKER_HISTORY_SYMBOLS` onaylı kaynağı ve pilot üyelerini seçer.
-  `rsi-tracker-input.jsonl` atomik teslim edilir. Girdi sınırı 400 seri,
-  seri başına 240 mum ve toplam 6 MiB. `rsi-tracker-closed.sqlite3` ayrı
-  yedeklenir. Geri dönüşte kaynak ayarı boş bırakılır.
-  [Girdi ve saklama sözleşmesi](../infrastructure/persistence/rsi_tracker_history.py) ·
-  [API yaşam döngüsü](../api/runtime/tracker_history.py) ·
-  [Pilot testleri](../tests/test_rsi_tracker_history.py)
-
-### 4. Canlı kaynak ve VPS kararı
-
-Taze verinin Rapot’a ulaşma süresi veya sağlayıcı kapsamı yetersizse izinli
-eşanlı kaynak küçük bir örnekte paralel karşılaştırılır. Rapot içindeki
-gecikme CPU baskısıyla birlikte artıyorsa 2 vCPU’lu, swap baskısıyla birlikte
-artıyorsa en az 2 GiB RAM’li planlar maliyetle karşılaştırılır. Ayrı veri
-işçisi de ölçüm gerekçe gösterirse değerlendirilir. Ekran gecikmesi
-baskınsa önce mevcut yenileme ve çizim yolu iyileştirilir. Alarm Merkezi’nin
-kimlikten itibaren sorgusuna alternatif SSE, ancak ölçüm ekran gecikmesini
-gösterirse değerlendirilir. 631 × 16 seri talebi mevcut bağlantı kapasitesini
-aşar. Listeyi büyütme kararı ölçülen kapsama ve sağlayıcı sınırlarına bağlıdır.
-[DigitalOcean boyut değiştirme rehberi](https://docs.digitalocean.com/products/droplets/how-to/resize/) ·
-[21 Ekim kapasite kanıtı](LIVE_MARKET_CAPACITY_2026-10-21.md)
+- **Takipçi, kaynakta hazır.** Daha önce hazırlanmış en fazla bir sayfalık
+  kompakt RSI başlangıcı, aktif kapsamdan çıktıktan sonra 150 saniye bellekte
+  yeniden kullanılabilir. Geçerli sağlayıcı nesli ve güncel mum çifti tekrar
+  doğrulanır. Geri dönen sayfanın en son mum değeri yeni, geçerli fiyat
+  gözlenince canlı RSI’a geçer. Eksik verili bir satırın ağ isteğinden önce,
+  diğer satırlarda ortak belleğe alınmış geçerli geçmiş kullanılır. Canlı
+  kapsam 25 sembol, aynı geçmiş turu aralığı ve aynı sağlayıcı bütçesiyle çalışır.
+  Yerelde 2.498 test geçti, bir isteğe bağlı performans testi atlandı.
+  Strateji karşılaştırması proje Node 20 ortamında ayrıca doğrulandı.
+  [Takipçi hesap durumu](../application/services/rsi_tracker.py) ·
+  [Kapsam dönüşü testleri](../tests/test_rsi_tracker_batch.py)
+- **İlk ziyaret.** Fiyat ilk bağımsız veri olarak görünür. Hazır kayıtlar
+  periyot periyot gösterilir. İlk yüklenecek RSI için ek bağlantı açmadan
+  ortak geçmiş ve standart periyotlar önce değerlendirilir. Kuyruk yaşı ve
+  bekleme nedeni ölçülür. Tamamen yeni bir sembol ve periyotta ilk sayı
+  geçerli mumların gelmesine bağlıdır.
+- **API ve alarm motoru.** Ölçümde pahalı çıkarsa sembol kataloğundaki tekrar
+  eden REST okumalarını kısa süre paylaş ve ağ beklemesini API olay
+  döngüsünden ayır. Dört mevcut alarmın taze girdileri ve sağlayıcı bütçesi
+  önceliklidir. Aynı hesap girdisi tekrarlanıyorsa mevcut hesap paylaşımı
+  genişletilir. Farklı fiyat olaylarının sırası ve alarmın eşik geçişleri
+  korunur. Sağlık ekranında en eski kaynak zamanı ile taze akış gecikmesi
+  ayrı değerlendirilir.
+- **Kapsam.** 631 × 16 seri talebi mevcut bağlantı kapasitesini aşar.
+  Aşama 4.2’nin disk tabanlı kapanış pilotu ve ücretli kaynak araştırması
+  aktif sıradan çıkarıldı. Kaynak seçenekleri, pilot sözleşmesi ve geçmiş
+  ölçümler [önceki plan sürümünde](https://github.com/Rapto0/Rapot/blob/723e67c/docs/RAPOT_DEVAM_PLANI.md).
 
 ### İkincil ve ertelenen işler
 
@@ -189,8 +139,9 @@ aşar. Listeyi büyütme kararı ölçülen kapsama ve sağlayıcı sınırları
   geliştirme, doğrulama, commit/push ve uygun zamanda doğrulanmış yayın
   yetkisi geçerlidir. Otomatik takip önceki kullanıcı talimatıyla kapalıdır.
   Bir sonraki seans ölçümü elle yürütülür.
-- Ücretli veri paketi, plan yükseltmesi, yeni dış kabul veya bildirim/emir
-  testi ayrı kullanıcı kararıdır. Önceki bakım ve temizlik onayları kayıttaki
+- Kullanıcının 1 Aralık kararıyla ücretli veri paketi ve VPS yükseltmesi kapsam
+  dışıdır. Yeni dış kabul veya bildirim/emir testi ayrı kullanıcı kararıdır.
+  Önceki bakım ve temizlik onayları kayıttaki
   adaylara özeldir. Çalışan servisler, mevcut kurallar/listeler, veritabanları,
   özel dosyalar, yedek ve geri dönüş imajları korunur.
 - Üretim yayını öncesi exact SHA CI, taze kapasite ve bağımsız yedek kontrolü.

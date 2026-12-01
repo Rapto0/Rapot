@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from application.services.custom_indicator_data import CustomIndicatorData, Native, native_bars
-from application.services.rsi_tracker import HISTORY_BARS, NATIVE_TIMEFRAMES
+from application.services.rsi_tracker import HISTORY_BARS, IDLE_SEED_SECONDS, NATIVE_TIMEFRAMES
 from tests.test_custom_indicator_batch_data import BatchProvider
 from tests.test_custom_indicator_data import NOW, Provider, frame
 
@@ -59,6 +59,64 @@ def test_provider_without_batch_support_fetches_only_one_frame_per_turn():
     clock[0] += 2
     service._tracker_history_step()
     assert len(provider.calls) == len(service.tracker.seeds) == 2
+
+
+def test_cached_later_row_is_ready_before_the_first_provider_request():
+    clock, provider, service = tracker(symbols=("THYAO", "GARAN"))
+    key = ("BIST", "GARAN", "1D")
+    bars = native_bars(provider.data, "1D", "BIST", clock[0])
+    service._native[key] = Native(bars, clock[0], HISTORY_BARS, "cached", 1)
+    published_before_request = []
+
+    def inspect_later_row():
+        row = service.tracker_snapshot("tab", "BIST", ["THYAO", "GARAN"], tuple(NATIVE_TIMEFRAMES))[
+            "rows"
+        ]["GARAN"]
+        published_before_request.append(row["cells"]["1D"]["status"])
+
+    provider.hook = inspect_later_row
+    service._tracker_history_step()
+
+    assert published_before_request == ["candle"]
+    assert len(provider.batches) == 1
+    assert provider.batches[0][0] == "THYAO"
+
+
+@pytest.mark.parametrize("change", ("none", "expired", "revision", "epoch", "gap"))
+def test_returning_to_page_reuses_only_recent_validated_seed(change):
+    clock, provider, service = tracker()
+    key = ("BIST", "THYAO", "1D")
+    service._tracker_history_step()
+    seed = service.tracker.seeds[key]
+    pair, _ = service.live._buckets[key]
+
+    service.tracker_snapshot("tab", "BIST", ["GARAN"], ["1D"])
+    service._sync_live()
+    assert key not in service.tracker.seeds
+    assert key not in service.live._tracker_wanted
+    assert key not in service.live._buckets
+
+    clock[0] += IDLE_SEED_SECONDS if change == "expired" else 2
+    if change == "revision":
+        pair = replace(pair[0], close=pair[0].close + 1), pair[1]
+    elif change == "epoch":
+        provider.generation += 1
+    elif change == "gap":
+        service.live_gap("connection lost")
+
+    service.tracker_snapshot("tab", "BIST", ["THYAO"], ["1D"])
+    service._sync_live()
+    service.live._buckets[key] = (pair, clock[0])
+    row = service.tracker_snapshot("tab", "BIST", ["THYAO"], ["1D"])["rows"]["THYAO"]
+    assert row["price"] is None
+    if change == "none":
+        assert row["cells"]["1D"]["status"] == "candle"
+        assert service.tracker.seeds[key] is seed
+        service._tracker_history_step()
+        assert len(provider.batches) == 1
+    else:
+        assert row["cells"]["1D"]["status"] == "waiting"
+        assert key not in service.tracker.seeds
 
 
 @pytest.mark.parametrize(

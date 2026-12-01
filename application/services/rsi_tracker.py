@@ -26,6 +26,8 @@ LEASE_SECONDS = 150
 STALE_SECONDS = 30
 HISTORY_SPACING = 2
 HISTORY_REFRESH = 21600
+IDLE_SEED_SECONDS = LEASE_SECONDS
+MAX_IDLE_SEEDS = MAX_TRACKER_SYMBOLS * len(NATIVE_TIMEFRAMES)
 DISPLAY_SYMBOLS = MAX_TRACKER_SYMBOLS * MAX_TRACKER_VIEWS
 DISPLAY_SECONDS = 86400
 
@@ -108,6 +110,7 @@ class RsiTrackerData:
     def __init__(self):
         self.views = {}
         self.seeds = {}
+        self._idle_seeds = OrderedDict()
         self.rows = {}
         self.display: OrderedDict[tuple[str, str], TrackerDisplay] = OrderedDict()
         self.retry = {}
@@ -131,15 +134,35 @@ class RsiTrackerData:
             self.views[view] = (now + LEASE_SECONDS, members, periods)
         return self.demands(now)
 
-    def prune(self, wanted):
-        self.seeds = {key: seed for key, seed in self.seeds.items() if key in wanted}
+    def prune(self, wanted, now):
+        # Keep at most one page of compact seeds without keeping its subscriptions.
+        for key in [key for key in self.seeds if key not in wanted]:
+            self._idle_seeds[key] = (now + IDLE_SEED_SECONDS, self.seeds.pop(key))
+            self._idle_seeds.move_to_end(key)
+        while len(self._idle_seeds) > MAX_IDLE_SEEDS:
+            self._idle_seeds.popitem(last=False)
         self.retry = {key: retry for key, retry in self.retry.items() if key in wanted}
         members = {key[:2] for key in wanted}
         self.rows = {member: row for member, row in self.rows.items() if member in members}
 
+    def restore_seed(self, key, pair, epoch, now):
+        saved = self._idle_seeds.pop(key, None)
+        if saved is not None:
+            expires, seed = saved
+            if (
+                now < expires
+                and seed.epoch == epoch
+                and now - seed.loaded < HISTORY_REFRESH
+                and seed.matches(pair)
+            ):
+                self.seeds[key] = seed
+                return seed
+        return None
+
     def invalidate(self, member=None, key=None):
         if member is None:
             self.seeds.clear()
+            self._idle_seeds.clear()
             self.rows.clear()
             self.retry.clear()
         else:
@@ -148,9 +171,10 @@ class RsiTrackerData:
                 self.display.pop(member, None)
             elif (saved := self.display.get(member)) is not None:
                 saved.cells.pop(key[2], None)
-            for series in tuple(self.seeds):
-                if series[:2] == member and (key is None or series == key):
-                    self.seeds.pop(series)
+            for seeds in (self.seeds, self._idle_seeds):
+                for series in tuple(seeds):
+                    if series[:2] == member and (key is None or series == key):
+                        seeds.pop(series)
 
     def _display_row(self, member, epoch):
         row = self.display.get(member)
@@ -217,6 +241,7 @@ class RsiTrackerData:
 
     def advance(self, key, closed, current, now):
         self.rows.pop(key[:2], None)
+        self._idle_seeds.pop(key, None)
         seed = self.seeds.get(key)
         if seed is not None:
             advanced = seed.advance(closed, current)
@@ -229,6 +254,7 @@ class RsiTrackerData:
                 )
 
     def install(self, key, seed):
+        self._idle_seeds.pop(key, None)
         previous = self.seeds.get(key)
         if previous and previous.state != seed.state and (row := self.rows.get(key[:2])):
             row["cells"].pop(key[2], None)
