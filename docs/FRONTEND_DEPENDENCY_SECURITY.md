@@ -1,10 +1,22 @@
 # Frontend bağımlılık güvenliği
 
-İlk inceleme tarihi: **13 Eylül 2026**; son takip **25 Kasım 2026**. İlk kaynak sürümü
+İlk inceleme tarihi **13 Eylül 2026**. Son takip **1 Aralık 2026**. İlk kaynak sürümü
 `d79f4cc841b3de411777730eb91a245ade96cd6e`; frontend kodu ve lock,
 P3-1 dördüncü adım kapanışındaki durumdur. İş sırası ve üretim kabulü
 [devam planında](RAPOT_DEVAM_PLANI.md#p1-g2--frontend-bağımlılık-güvenliği-takibi)
 tutulur.
+
+## 1 Aralık 2026 — ESLint bağımlılığı cross-spawn
+
+Takipçi RSI düzeltmesinin ilk CI çalışmasında kilitli `cross-spawn@7.0.6`
+için GHSA-ghv9-86vm-4v8m bildirimi çıktı. Python, lint ve Python güvenlik
+işleri geçti. npm denetimi bir kritik bulguyla durdu ve Docker işi başlamadı.
+Kilit dosyasında ESLint’in mevcut `^7.0.6` aralığı içinde yalnız bu paket
+`7.1.2` sürümüne güncellendi. İlk yamalı 7.x sürümü `7.1.0`.
+Yerel tam npm denetiminde 470 paket ve 0 bulgu doğrulandı. Üretim ön yüzünün
+standalone ortamında bu geliştirme bağımlılığı çözümlenemiyor.
+[İlk CI](https://github.com/Rapto0/Rapot/actions/runs/46658810278) ·
+[GitHub güvenlik duyurusu](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
 
 ## 25 Kasım 2026 — Aşama 1–3 yayınlarının bağımlılık denetimi
 
