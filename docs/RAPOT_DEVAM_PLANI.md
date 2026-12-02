@@ -9,7 +9,7 @@ sabahı ekran, alarm ve VPS ölçümleri kaydedildi. Tam seans kabulü açık.
 
 **Bir sonraki iş** doğrulanıp sunucuya indirilen Takipçi API imajını BIST
 kapanışından sonra devreye almak. Yayın ve bağımsız sağlık kabulünün ardından
-ilk ziyaret ve ikinci sayfadan geri dönüş, 1 Aralık ölçümüyle ayrı karşılaştırılacak.
+ilk ziyaret ve ikinci sayfadan geri dönüş, 1–2 Aralık ölçümleriyle ayrı karşılaştırılacak.
 Aynı VPS’te alarm kuyruğu, CPU ve sağlayıcı verisinin yaşı tam seansta birlikte
 izlenecek.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
@@ -28,7 +28,7 @@ izlenecek.
 |---|---|---|---|
 | 1 | **İmaj sunucuda hazır · API geçişi açık** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | BIST kapanışı sonrası API geçişi ve bağımsız kabul. Ardından ilk ziyaret ve geri dönüş süreleri ayrı ölçülür. |
 | 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
-| 3 | **Sonraki geliştirme** | İlk kez açılan görünümde hazır satırları ve periyotları önce göster. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
+| 3 | **Abonelik planı ayrı dalda doğrulandı** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
 | 4 | **Ölçüme bağlı** | Aynı VPS’te en çok işlemci alan yinelenen işi azalt. | Aynı dört kural ve benzer seans penceresinde CPU p95, swap, kuyruk ve gecikme karşılaştırılır. Kuralların sonuçları ve teslim sırası korunur. |
 
 ### 1. Açık seans ölçümü
@@ -122,6 +122,31 @@ saklama süresine sığar. Ham örnekler yerel
   ortak geçmiş ve standart periyotlar önce değerlendirilir. Kuyruk yaşı ve
   bekleme nedeni ölçülür. Tamamen yeni bir sembol ve periyotta ilk sayı
   geçerli mumların gelmesine bağlıdır.
+- **BIST sayfa değişiminde abonelik planı, ayrı dalda hazır.** Alarmların
+  zaten bağlantı yeri olan payları, toplam kapasiteye sığdığında tek adımda
+  planlanıyor. Yeni üyeler ve kapasiteyi aşan istekler mevcut sırayla tek tek
+  değerlendiriliyor. 631 alarm sembolü ve 25 × 16 Takipçi hücresiyle 12 yerel
+  geçişte planlayıcı çağrısı 26’dan 2’ye, toplam planlama medyanı 285,60’tan
+  57,19 ms’ye indi. 585 hedefli test, kapasiteye sığmayan istek sırası ve alarm
+  yerleşimi dahil geçti. 540 yapay kapasite karşılaştırmasında aynı yerleşim ve
+  kabul kararları elde edildi. Bu süre sunucu içindeki hesaplamaya ait. İlk RSI
+  gecikmesi ve alarm kuyruğu üretim kabulünde ayrı ölçülecek. Ayrı aday
+  imajı, hazır API imajının yayını ve ölçümünden sonra ele alınacak.
+  Yerel ölçüm `runtime-data/20261202-live-review/tracker-plan-before-after.json`
+  altında. Tam yerel tur 2.500 geçti ve isteğe bağlı performans testi atlandı.
+  [Taslak PR](https://github.com/Rapto0/Rapot/pull/20)
+- **Temiz derleme düzeltmesi, aynı taslak PR’da.** İlk GitHub turunda PyPI
+  dizininde `tradingview-screener==3.2.2` bulunamadı. CI ve temiz Docker
+  derlemesi, kilit sürümünü değiştirmeden resmî wheel adresini SHA-256 ile
+  kullanıyor. PyPI denetiminde 124 sabit paket, OSV denetiminde bu bir paket
+  doğrulandı. 107 yerel CI ve dağıtım testi geçti. Ardından ön yüz denetimindeki
+  yedi bulgunun ortak `minimatch` düğümü `11.0.8` ile yamalandı. Temiz Node
+  20 ortamında iki parser uyumluluk testi geçti. GitHub’da 356 ön yüz testi,
+  derleme ve 470 paketlik sıfır bulgulu denetim geçti. Hazır Takipçi imajının
+  kaynağı ayrı duruyor.
+  [İlk CI](https://github.com/Rapto0/Rapot/actions/runs/46837351553) ·
+  [Python düzeltmesinin CI turu](https://github.com/Rapto0/Rapot/actions/runs/46838332253) ·
+  [Son CI](https://github.com/Rapto0/Rapot/actions/runs/46839190732)
 - **API ve alarm motoru.** Ölçümde pahalı çıkarsa sembol kataloğundaki tekrar
   eden REST okumalarını kısa süre paylaş ve ağ beklemesini API olay
   döngüsünden ayır. Dört mevcut alarmın taze girdileri ve sağlayıcı bütçesi
