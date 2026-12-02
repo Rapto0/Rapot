@@ -192,6 +192,43 @@ def test_security_runs_second_scan_after_first_failure_and_preserves_summary(tmp
     assert "not evidence of zero" in (reports / "summary.md").read_text(encoding="utf-8")
 
 
+def test_security_audits_an_unlisted_wheel_pin_via_osv(tmp_path, monkeypatch):
+    (tmp_path / "requirements-dev.lock").write_text(
+        "demo==1.0\ntradingview-screener==3.2.2\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(quality, "tracked_python_files", lambda root: ["a.py"])
+    monkeypatch.setattr(quality, "version", lambda name: "test-version")
+
+    def run(command, root, log):
+        if "bandit" in command:
+            report = bandit_report()
+        else:
+            index = command[command.index("--vulnerability-service") + 1]
+            pins = Path(command[command.index("--requirement") + 1]).read_text(encoding="utf-8")
+            if index == "pypi":
+                assert pins == "demo==1.0\n"
+                report = audit_report()
+            else:
+                assert index == "osv"
+                assert pins == "tradingview-screener==3.2.2\n"
+                report = {
+                    "dependencies": [
+                        {"name": "tradingview-screener", "version": "3.2.2", "vulns": []}
+                    ],
+                    "fixes": [],
+                }
+        target = Path(command[command.index("--output") + 1])
+        target.write_text(json.dumps(report), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(quality, "run_scanner", run)
+    reports = tmp_path / "reports"
+    assert quality.run_security(tmp_path, reports) == 0
+    summary = quality.read_report(reports / "summary.json")
+    assert summary["pip-audit"]["packages_scanned"] == 1
+    assert summary["pip-audit-osv"]["packages_scanned"] == 1
+
+
 def test_summary_warns_for_findings_without_failing_or_hiding_counts(tmp_path, capsys):
     results = {"bandit": {"status": "complete", "findings": 3}}
     assert quality.write_security_summary(tmp_path, results) is False

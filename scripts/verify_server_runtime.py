@@ -55,6 +55,7 @@ SOURCE_INPUTS = frozenset(
         "requirements.txt",
         "requirements-security.txt",
         "requirements-dev.lock",
+        "requirements-wheel-links.txt",
         "api/main.py",
         "scripts/runtime.py",
         "settings.py",
