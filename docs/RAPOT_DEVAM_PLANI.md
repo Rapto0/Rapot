@@ -2,10 +2,10 @@
 
 ## Kaldığımız nokta
 
-**1 Aralık 2026.** Kullanıcı mevcut VPS ve veri kaynağıyla, ek harcama olmadan
+**2 Aralık 2026.** Kullanıcı mevcut VPS ve veri kaynağıyla, ek harcama olmadan
 devam etmeyi seçti. Öncelik, Rapot’un kendi veri akışında yinelenen hazırlığı
-azaltmak ve hazır bilgiyi hızlı göstermek. 1 Aralık öğleden sonra ekran,
-alarm ve VPS ölçümleri kaydedildi. Tam seans kabulü açık.
+azaltmak ve hazır bilgiyi hızlı göstermek. 1 Aralık öğleden sonra ve 2 Aralık
+sabahı ekran, alarm ve VPS ölçümleri kaydedildi. Tam seans kabulü açık.
 
 **Bir sonraki iş** doğrulanıp sunucuya indirilen Takipçi API imajını BIST
 kapanışından sonra devreye almak. Yayın ve bağımsız sağlık kabulünün ardından
@@ -27,7 +27,7 @@ izlenecek.
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
 | 1 | **İmaj sunucuda hazır · API geçişi açık** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | BIST kapanışı sonrası API geçişi ve bağımsız kabul. Ardından ilk ziyaret ve geri dönüş süreleri ayrı ölçülür. |
-| 2 | **Kısmi · 1 Aralık öğleden sonra ölçüldü** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
+| 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
 | 3 | **Sonraki geliştirme** | İlk kez açılan görünümde hazır satırları ve periyotları önce göster. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
 | 4 | **Ölçüme bağlı** | Aynı VPS’te en çok işlemci alan yinelenen işi azalt. | Aynı dört kural ve benzer seans penceresinde CPU p95, swap, kuyruk ve gecikme karşılaştırılır. Kuralların sonuçları ve teslim sırası korunur. |
 
@@ -85,6 +85,25 @@ kesikli. Tam seans boyunca darboğazın hangi süreç ve kuyrukta oluştuğu aç
 Sağlık API’sindeki en eski kaynak saati, taze fiyatların gecikme dağılımından
 ayrı izlenecek. Kanıtlar yerel `runtime-data/20261201-bist-session/` altında.
 
+#### 2 Aralık sabah ölçümü
+
+**10:39–10:41 TSİ.** Üretim API `fbdbaa4a`, frontend `d99c677`.
+BIST açıktı ve dört kural etkindi. Hazır API imajı kapanış sonrasını bekliyor.
+
+| Ölçüm | Sonuç |
+|---|---|
+| Takipçi ilk ziyaret | Saat 10:42 civarında yeniden yüklemede fiyat 0,86 sn, ilk sayısal RSI 1,07 sn. O anda 378/400 sayısal hücrenin 368’i son kayıttı. İkinci sayfada fiyat 0,25 sn, 13 saniyede 0/400 sayısal RSI. Daha uzun ikinci denemede ikinci sayfanın ilk RSI’ı 20,85 sn’de görüldü. 34. saniyede 40/400 sayısal ve 15 güncel hücre vardı. |
+| Takipçi geri dönüş | Tarayıcının sorgu belleği içindeki dönüşte 378 sayısal değer 0,14 sn’de göründü. İkinci sayfada 34 saniye geçirilen ayrı denemede ilk sayfanın 394 son kaydı 0,54 sn’de döndü. Dönüşten sonraki 26 saniyede ilk sayfada güncel RSI görülmedi. |
+| Dört kural ve veri akışı | 631 aboneliğin 476–519’unda taze fiyat, canlı kuyrukta 8–31 iş vardı. Taşma ve yeniden bağlantı sıfır. Standart RSI kurallarından birinin 631 üyeyi kontrol ettiği örneklerde 324–333 üye hazırdı. O sabah görülen sekiz doğal BIST olayının tamamı `sent`, biri ölçüm sırasında oluştu. Son teslim sayacı 496 `sent`, sıfır bekleyen ve sıfır hataydı. |
+| VPS | Sekiz beş saniyelik örnekte CPU %36,55–93,79, medyan %57,43. Kullanılabilir RAM 220,46–258,48 MiB. Örneklerde 80 swap sayfa girişi ve sıfır çıkış kaydedildi. |
+
+İkinci sayfanın ilk RSI beklemesi yeniden gözlendi. Yeni sürümde ilk ziyaret,
+tarayıcı belleği dışındaki geri dönüş ve tamamlanma ayrı ölçülecek. İlk sayfanın
+yeniden kullanım ölçümünde, ikinci sayfada 30–45 saniye kalıp aynı sekmede geri
+dön. Bu süre tarayıcının 20 saniyelik belleğini aşar ve sunucunun 150 saniyelik
+saklama süresine sığar. Ham örnekler yerel
+`runtime-data/20261202-live-review/` altında.
+
 ### Mevcut kaynaklarla iyileştirme
 
 - **Takipçi, kaynakta hazır.** Daha önce hazırlanmış en fazla bir sayfalık
@@ -117,6 +136,22 @@ ayrı izlenecek. Kanıtlar yerel `runtime-data/20261201-bist-session/` altında.
 
 ### İkincil ve ertelenen işler
 
+- **Python paket güncellemesi, yerel aday.** 1 Aralık CI taramasındaki 73 ham
+  bulgu kaydının 37’si üretim API’sinde yüklü sekiz pakete, 36’sı iki
+  geliştirme aracına aitti. Yama adayları aynı Python 3.12.8 için ayrı ortamda
+  hazırlandı. API bağımlılıkları Linux hedefi için, geliştirme bağımlılıkları
+  Windows için çözümlendi. Yeni taramada Linux API listesindeki 110 dağıtımdan
+  109’u, Windows geliştirme listesindeki 125 dağıtımdan 124’ü eşleşen bildirim
+  vermedi. İki listede de PyPI’den taranamayan `tradingview-screener@3.2.2`
+  resmî dosya adresinden SHA-256 doğrulanarak alındı ve OSV’de ayrıca sorgulandı.
+  OSV eşleşme döndürmedi. Temiz Windows Python 3.12.8 kurulumunda 125 paketin
+  uyumluluk kontrolü ve oturum, alarm, Takipçi ve Borsapy’yi kapsayan 332
+  test geçti. Hazır Takipçi imajı eski Python paket sürümlerini içeriyor.
+  Paket değişikliğinin yayın kabulü ayrı temiz Linux imajı ve CI ile
+  yürütülecek. Yerel adaylar ve taramalar
+  `runtime-data/20261202-live-review/` altında.
+  [CI taraması](https://github.com/Rapto0/Rapot/actions/runs/46663032410#artifacts) ·
+  [Resmî paket dosyası ve hash](https://pypi.org/project/tradingview-screener/3.2.2/#files)
 - Resmî 2027 BIST takvimi teyit edilince tatil ve yarım gün kuralları güncellenir.
   Araştırma/Takvim’de kullanılan sağlayıcıların gerçek yanıt süreleri ve hata
   durumları ayrıca denenir. Gerçek ücretli AI çağrısı ilgili kullanım ve bütçe
