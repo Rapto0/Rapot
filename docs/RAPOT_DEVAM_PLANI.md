@@ -10,8 +10,9 @@ sabahı ekran, alarm ve VPS ölçümleri kaydedildi. Tam seans kabulü açık.
 **Bir sonraki iş** doğrulanıp sunucuya indirilen Takipçi API imajını BIST
 kapanışından sonra devreye almak. Yayın ve bağımsız sağlık kabulünün ardından
 ilk ziyaret ve ikinci sayfadan geri dönüş, 1–2 Aralık ölçümleriyle ayrı karşılaştırılacak.
-Aynı VPS’te alarm kuyruğu, CPU ve sağlayıcı verisinin yaşı tam seansta birlikte
-izlenecek.
+Kapanış sonrasında sayısal değer ve son kayıt görünümü, BIST açıkken ilk güncel
+RSI ayrıca ölçülür. Aynı VPS’te alarm kuyruğu, CPU ve sağlayıcı verisinin yaşı
+tam seansta birlikte izlenecek.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
 
 | Önceki gözlem | 28 Kasım sonucu |
@@ -28,7 +29,7 @@ izlenecek.
 |---|---|---|---|
 | 1 | **İmaj sunucuda hazır · API geçişi açık** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | BIST kapanışı sonrası API geçişi ve bağımsız kabul. Ardından ilk ziyaret ve geri dönüş süreleri ayrı ölçülür. |
 | 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
-| 3 | **Abonelik planı ayrı dalda doğrulandı** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
+| 3 | **Abonelik planı ve beş CI işi geçti · taslak** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
 | 4 | **Ölçüme bağlı** | Aynı VPS’te en çok işlemci alan yinelenen işi azalt. | Aynı dört kural ve benzer seans penceresinde CPU p95, swap, kuyruk ve gecikme karşılaştırılır. Kuralların sonuçları ve teslim sırası korunur. |
 
 ### 1. Açık seans ölçümü
@@ -143,7 +144,9 @@ saklama süresine sığar. Ham örnekler yerel
   yedi bulgunun ortak `minimatch` düğümü `11.0.8` ile yamalandı. Temiz Node
   20 ortamında iki parser uyumluluk testi geçti. GitHub’da 356 ön yüz testi,
   derleme ve 470 paketlik sıfır bulgulu denetim geçti. Hazır Takipçi imajının
-  kaynağı ayrı duruyor.
+  kaynağı ayrı duruyor. Son CI beş işle geçti. 2.501 Python testi geçti, isteğe bağlı
+  performans testi atlandı. Linux API ve ön yüz imajları, bağımsız başlatma,
+  geçici PostgreSQL şema geçişi ve standalone sunumu doğrulandı.
   [İlk CI](https://github.com/Rapto0/Rapot/actions/runs/46837351553) ·
   [Python düzeltmesinin CI turu](https://github.com/Rapto0/Rapot/actions/runs/46838332253) ·
   [Son CI](https://github.com/Rapto0/Rapot/actions/runs/46839190732)
@@ -161,7 +164,7 @@ saklama süresine sığar. Ham örnekler yerel
 
 ### İkincil ve ertelenen işler
 
-- **Python paket güncellemesi, yerel aday.** 1 Aralık CI taramasındaki 73 ham
+- **Python paket güncellemesi, ayrı dalda doğrulandı.** 1 Aralık CI taramasındaki 73 ham
   bulgu kaydının 37’si üretim API’sinde yüklü sekiz pakete, 36’sı iki
   geliştirme aracına aitti. Yama adayları aynı Python 3.12.8 için ayrı ortamda
   hazırlandı. API bağımlılıkları Linux hedefi için, geliştirme bağımlılıkları
@@ -170,12 +173,15 @@ saklama süresine sığar. Ham örnekler yerel
   vermedi. İki listede de PyPI’den taranamayan `tradingview-screener@3.2.2`
   resmî dosya adresinden SHA-256 doğrulanarak alındı ve OSV’de ayrıca sorgulandı.
   OSV eşleşme döndürmedi. Temiz Windows Python 3.12.8 kurulumunda 125 paketin
-  uyumluluk kontrolü ve oturum, alarm, Takipçi ve Borsapy’yi kapsayan 332
-  test geçti. Hazır Takipçi imajı eski Python paket sürümlerini içeriyor.
-  Paket değişikliğinin yayın kabulü ayrı temiz Linux imajı ve CI ile
-  yürütülecek. Yerel adaylar ve taramalar
-  `runtime-data/20261202-live-review/` altında.
-  [CI taraması](https://github.com/Rapto0/Rapot/actions/runs/46663032410#artifacts) ·
+  uyumluluk kontrolü ve ilk 332 test geçti. Ardından 13 kilit sürümü ayrı
+  dalda güncellendi. Linux çözümlemesi 110 API ve 125 geliştirme paketiyle
+  doğrulandı. 441 hedefli test geçti. Katı paket taramasında 124 PyPI ve bir
+  OSV paketi bilinen bildirimle eşleşmedi. Tarihsel eklemeli imajın sürüm
+  doğrulaması kendi bağımlılık kayıtlarıyla sürüyor. Hazır Takipçi imajı eski
+  Python paket sürümlerini içeriyor. Bu dalın ayrıca temiz Linux imajı ve CI
+  kabulü gerekiyor. Yerel kanıtlar `runtime-data/20261202-live-review/` altında.
+  [Python yama dalı](https://github.com/Rapto0/Rapot/tree/codex/rapot-python-patches) ·
+  [İlk CI taraması](https://github.com/Rapto0/Rapot/actions/runs/46663032410#artifacts) ·
   [Resmî paket dosyası ve hash](https://pypi.org/project/tradingview-screener/3.2.2/#files)
 - Resmî 2027 BIST takvimi teyit edilince tatil ve yarım gün kuralları güncellenir.
   Araştırma/Takvim’de kullanılan sağlayıcıların gerçek yanıt süreleri ve hata
