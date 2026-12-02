@@ -263,3 +263,63 @@ def test_full_page_fits_alongside_631_alarm_symbols_without_moving_them():
     assert len(alarms | tracker) <= MAX_LIVE_SERIES
     assert all(new_slots[member] == slot for member, slot in old_slots.items())
     assert all(len(persistent_keys(keys)) + 32 <= 500 for keys in groups.values())
+
+
+def test_tracker_plans_a_full_incumbent_bist_page_in_one_pass(monkeypatch):
+    from application.services import custom_indicator_live
+    from application.services.bist_share_universe import share_universe
+
+    _, provider, service, _, key = configured("smi_votes", all_timeframes=True)
+    symbols = sorted(share_universe().symbols)
+    jobs = [(("BIST", symbol, key[2]), service.live._configs[key]) for symbol in symbols]
+    service.live.configure(jobs)
+    original_slots = service.live._member_slots.copy()
+    planner = custom_indicator_live.plan_native_subscriptions
+    planned_sizes = []
+
+    def counted(requested, previous_slots):
+        planned_sizes.append(len(requested))
+        return planner(requested, previous_slots)
+
+    monkeypatch.setattr(custom_indicator_live, "plan_native_subscriptions", counted)
+    for offset in (0, 25):
+        tracker_demands = {
+            ("BIST", symbol): tuple(NATIVE_TIMEFRAMES.values())
+            for symbol in symbols[offset : offset + 25]
+        }
+        service.live.configure(jobs, tracker_demands=tracker_demands)
+        assert service.live._member_slots == original_slots
+        assert service.live._tracker_wanted == {
+            (*member, timeframe)
+            for member, periods in tracker_demands.items()
+            for timeframe in periods
+        }
+        assert not service.live._tracker_refused
+    assert len(planned_sizes) == 4
+    assert not provider.calls
+
+
+def test_tracker_keeps_member_admission_order_when_a_combined_plan_does_not_fit(monkeypatch):
+    from infrastructure.providers import custom_indicator_stream
+
+    _, provider, service, _, key = configured()
+    config = {
+        **service.live._configs[key],
+        "chart_timeframe": "1D",
+        "requirements": ({"timeframe": "1D"},),
+    }
+    members = [("BIST", f"STOCK{index}") for index in range(8)]
+    jobs = [((*member, key[2]), config) for member in members]
+    monkeypatch.setattr(custom_indicator_stream, "MAX_CHARTS_PER_CONNECTION", 3)
+    service.live.configure(jobs)
+    slots = service.live._member_slots.copy()
+    assert len(slots) == 8
+    first, second = reversed([member for member in members if slots[member] == 0])
+
+    service.live.configure(jobs, tracker_demands={first: ("15",), second: ("15", "1D")})
+
+    assert service.live._member_slots == slots
+    assert len(service.live._configs) == len(jobs)
+    assert service.live._tracker_wanted == {(*first, "15"), (*second, "1D")}
+    assert service.live._tracker_refused == {(*second, "15")}
+    assert not provider.calls
