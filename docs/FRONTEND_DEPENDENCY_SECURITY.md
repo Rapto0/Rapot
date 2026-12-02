@@ -571,3 +571,15 @@ yalnız bu Windows platformuna kurulmuş 391 paketlik npm ci özetinden ayrıdı
 Düzeltme `0e7489ce` frontend imajıyla **14 Kasım 18:32:59 UTC**'de yayımlandı.
 GitHub kontrolleri ve temiz imaj yayını geçti. Ayrı yayın kabulü
 [devam planında](RAPOT_DEVAM_PLANI.md#14-kasım--yayın-ve-kabul) kayıtlıdır.
+
+## 2 Aralık 2026 — TypeScript ESLint minimatch yaması
+
+Tam GitHub taramasındaki yedi bulgu, TypeScript ESLint altında tek
+`minimatch@11.0.1` düğümüne bağlandı. Kayıt iki bakımcı bildirimini ve bunların
+üst bağımlılıklara yansımasını içeriyor. Yalnız mevcut dar override ve ona ait
+kilit düğümü `11.0.8` sürümüne taşındı. Node 20.20.2 yeni paketle uyumlu.
+Mevcut parser sözleşmesi testi yeni sürümün CommonJS çağrısını, glob eşlemesini
+ve proje dışı dosya davranışını doğruluyor.
+[İlk GitHub taraması](https://github.com/Rapto0/Rapot/actions/runs/46838332253) ·
+[GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw) ·
+[GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)
