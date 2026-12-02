@@ -38,30 +38,63 @@ def snapshots():
     return inventory(verifier.BASE_PINS), inventory(verifier.BASE_PINS | verifier.ADDED_PINS)
 
 
+# Inputs captured for the historical additive image, independent of the clean build.
+_HISTORICAL_REQUIREMENTS = """\
+# Security floors for transitive dependencies; exact versions are in the dev lock.
+-c requirements-security.txt
+
+fastapi>=0.133.0
+uvicorn[standard]>=0.27.0
+pandas>=2.0.0
+numpy<2.0.0
+sqlalchemy>=2.0.0
+pydantic>=2.5.0
+pydantic-settings>=2.14.2
+requests>=2.33.0
+PyJWT>=2.14.0,<3
+passlib[bcrypt]>=1.7.4
+slowapi>=0.1.9
+aiohttp>=3.14.3
+beautifulsoup4>=4.12.0
+google-genai>=0.4.0
+ta>=0.10.0
+watchfiles
+python-binance>=1.0.0
+isyatirimhisse>=1.2.0
+lxml>=6.1.0
+yfinance>=1.2.1
+python-dotenv>=1.2.2
+alembic>=1.13.2
+psycopg[binary]>=3.2.0
+# Reviewed borsapy API contract; upgrades require the offline provider contract tests.
+borsapy[twitter]==0.11.0
+cryptography>=46.0.0
+"""
+_HISTORICAL_SECURITY = """\
+# Minimum fixes reviewed in P1-G1 (2026-09-11).
+# Constraints do not install packages; requirements-dev.lock pins the tested set.
+click>=8.3.3
+curl-cffi>=0.15.0
+idna>=3.15
+mako>=1.3.12
+# The 6.x branch has a separate fix floor; keep the tested 5.x branch.
+protobuf>=5.29.6,<6
+pyasn1>=0.6.4
+soupsieve>=2.8.4
+starlette>=1.3.1
+urllib3>=2.7.0
+werkzeug>=3.1.6
+"""
+
+
 @pytest.fixture
 def inputs():
-    result = {
-        "requirements": (ROOT / "requirements.txt").read_text(encoding="utf-8"),
-        "lock": (ROOT / "requirements-dev.lock").read_text(encoding="utf-8"),
-        "security": (ROOT / "requirements-security.txt").read_text(encoding="utf-8"),
+    pins = verifier.BASE_PINS | verifier.ADDED_PINS
+    return {
+        "requirements": _HISTORICAL_REQUIREMENTS,
+        "lock": "\n".join(f"{name}=={version}" for name, version in sorted(pins.items())),
+        "security": _HISTORICAL_SECURITY,
     }
-    # Historical proof fixtures retain the exact old pins; the current clean
-    # server lock must reject that image instead of silently blessing its bot.
-    removed = {
-        "blinker",
-        "feedparser",
-        "flask",
-        "itsdangerous",
-        "jinja2",
-        "python-telegram-bot",
-        "schedule",
-        "sgmllib3k",
-        "werkzeug",
-    }
-    result["lock"] += "\n" + "\n".join(
-        f"{name}=={verifier.BASE_PINS[name]}" for name in sorted(removed)
-    )
-    return result
 
 
 def refresh(snapshot):
