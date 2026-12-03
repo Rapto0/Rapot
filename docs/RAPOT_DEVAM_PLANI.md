@@ -2,17 +2,15 @@
 
 ## Kaldığımız nokta
 
-**2 Aralık 2026.** Kullanıcı mevcut VPS ve veri kaynağıyla, ek harcama olmadan
-devam etmeyi seçti. Öncelik, Rapot’un kendi veri akışında yinelenen hazırlığı
-azaltmak ve hazır bilgiyi hızlı göstermek. 1 Aralık öğleden sonra ve 2 Aralık
-sabahı ekran, alarm ve VPS ölçümleri kaydedildi. Tam seans kabulü açık.
+**3 Aralık 2026.** Takipçi API’si `a1bf5f84` BIST kapanışından sonra
+yayımlandı ve bağımsız kabul geçti. Dört etkin alarm, 471 olay ve 15 tablo
+doğrulandı. Kapalı seans tarayıcı ölçümü aşağıda kayıtlı.
 
-**Bir sonraki iş** doğrulanıp sunucuya indirilen Takipçi API imajını BIST
-kapanışından sonra devreye almak. Yayın ve bağımsız sağlık kabulünün ardından
-ilk ziyaret ve ikinci sayfadan geri dönüş, 1–2 Aralık ölçümleriyle ayrı karşılaştırılacak.
-Kapanış sonrasında sayısal değer ve son kayıt görünümü, BIST açıkken ilk güncel
-RSI ayrıca ölçülür. Aynı VPS’te alarm kuyruğu, CPU ve sağlayıcı verisinin yaşı
-tam seansta birlikte izlenecek.
+**Bir sonraki iş**, açık BIST seansında ilk fiyatı, ilk sayısal RSI’ı ve
+ilk güncel RSI’ı ayrı ölçmek. İkinci sayfaya ilk giriş ve tarayıcı belleği
+dışındaki geri dönüş, 1–2 Aralık örnekleriyle karşılaştırılacak. Dört alarmın
+veri hazırlığı, sağlayıcı veri yaşı, kuyruk ve VPS kaynakları aynı pencerede
+izlenecek. Mevcut VPS ve veri kaynağı kullanılacak.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
 
 | Önceki gözlem | 28 Kasım sonucu |
@@ -27,7 +25,7 @@ tam seansta birlikte izlenecek.
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
-| 1 | **İmaj sunucuda hazır · API geçişi açık** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | BIST kapanışı sonrası API geçişi ve bağımsız kabul. Ardından ilk ziyaret ve geri dönüş süreleri ayrı ölçülür. |
+| 1 | **API yayımlandı · açık seans ölçümü bekliyor** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Bağımsız kabul ve kapanış sonrası tarayıcı ölçümü tamam. Açık seansta ilk sayısal RSI, ilk güncel RSI ve geri dönüş ayrı ölçülür. |
 | 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
 | 3 | **Abonelik planı ve beş CI işi geçti · taslak** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
 | 4 | **Ölçüme bağlı** | Aynı VPS’te en çok işlemci alan yinelenen işi azalt. | Aynı dört kural ve benzer seans penceresinde CPU p95, swap, kuyruk ve gecikme karşılaştırılır. Kuralların sonuçları ve teslim sırası korunur. |
@@ -105,9 +103,24 @@ dön. Bu süre tarayıcının 20 saniyelik belleğini aşar ve sunucunun 150 san
 saklama süresine sığar. Ham örnekler yerel
 `runtime-data/20261202-live-review/` altında.
 
+#### 3 Aralık kapanış sonrası Takipçi ölçümü
+
+**23:13–23:15 TSİ.** API `a1bf5f84`, frontend `d99c677`. Aynı tarayıcı
+sekmesinde 25 × 16 BIST tablosunda bir kez ölçüldü.
+
+| İşlem | İlk fiyat | İlk sayısal RSI | Gözlem |
+|---|---:|---:|---|
+| Birinci sayfayı yenileme | 0,88 sn | 1,18 sn | İlk anda 1/400 sayısal, ikinci sayfaya geçmeden önce 8/400. |
+| İkinci sayfaya geçiş | 0,18 sn | 35 sn içinde görülmedi | 25 fiyat ve 0/400 sayısal RSI. |
+| 42,39 sn sonra birinci sayfaya dönüş | 0,11 sn | 0,31 sn | İlk anda 48/400, 25 sn sonra 66/400 sayısal. Tarayıcının 20 sn’lik sorgu belleği aşılmıştı. |
+
+Açık seanstaki ilk güncel RSI, alarm değerlendirmesi ve p95 bu ölçümde
+değerlendirilmedi. İkinci sayfanın geçmiş hazırlığı açık iş. Ham tarayıcı
+kanıtı `runtime-data/20261201-tracker-reuse/postclose-browser-20261203.json`.
+
 ### Mevcut kaynaklarla iyileştirme
 
-- **Takipçi, kaynakta hazır.** Daha önce hazırlanmış en fazla bir sayfalık
+- **Takipçi, 3 Aralık’ta yayımlandı.** Daha önce hazırlanmış en fazla bir sayfalık
   kompakt RSI başlangıcı, aktif kapsamdan çıktıktan sonra 150 saniye bellekte
   yeniden kullanılabilir. Geçerli sağlayıcı nesli ve güncel mum çifti tekrar
   doğrulanır. Geri dönen sayfanın en son mum değeri yeni, geçerli fiyat
@@ -132,7 +145,7 @@ saklama süresine sığar. Ham örnekler yerel
   yerleşimi dahil geçti. 540 yapay kapasite karşılaştırmasında aynı yerleşim ve
   kabul kararları elde edildi. Bu süre sunucu içindeki hesaplamaya ait. İlk RSI
   gecikmesi ve alarm kuyruğu üretim kabulünde ayrı ölçülecek. Ayrı aday
-  imajı, hazır API imajının yayını ve ölçümünden sonra ele alınacak.
+  imajı, 3 Aralık API yayınının açık seans ölçümünden sonra ele alınacak.
   Yerel ölçüm `runtime-data/20261202-live-review/tracker-plan-before-after.json`
   altında. Tam yerel tur 2.500 geçti ve isteğe bağlı performans testi atlandı.
   [Taslak PR](https://github.com/Rapto0/Rapot/pull/20)
@@ -143,9 +156,9 @@ saklama süresine sığar. Ham örnekler yerel
   doğrulandı. 107 yerel CI ve dağıtım testi geçti. Ardından ön yüz denetimindeki
   yedi bulgunun ortak `minimatch` düğümü `11.0.8` ile yamalandı. Temiz Node
   20 ortamında iki parser uyumluluk testi geçti. GitHub’da 356 ön yüz testi,
-  derleme ve 470 paketlik sıfır bulgulu denetim geçti. Hazır Takipçi imajının
-  kaynağı ayrı duruyor. Son CI beş işle geçti. 2.501 Python testi geçti, isteğe bağlı
-  performans testi atlandı. Linux API ve ön yüz imajları, bağımsız başlatma,
+  derleme ve 470 paketlik sıfır bulgulu denetim geçti. Taslak dalın son CI
+  turunda beş iş ve 2.501 Python testi geçti, isteğe bağlı performans testi
+  atlandı. Linux API ve ön yüz imajları, bağımsız başlatma,
   geçici PostgreSQL şema geçişi ve standalone sunumu doğrulandı.
   [İlk CI](https://github.com/Rapto0/Rapot/actions/runs/46837351553) ·
   [Python düzeltmesinin CI turu](https://github.com/Rapto0/Rapot/actions/runs/46838332253) ·
@@ -177,8 +190,8 @@ saklama süresine sığar. Ham örnekler yerel
   dalda güncellendi. Linux çözümlemesi 110 API ve 125 geliştirme paketiyle
   doğrulandı. 441 hedefli test geçti. Katı paket taramasında 124 PyPI ve bir
   OSV paketi bilinen bildirimle eşleşmedi. Tarihsel eklemeli imajın sürüm
-  doğrulaması kendi bağımlılık kayıtlarıyla sürüyor. Hazır Takipçi imajı eski
-  Python paket sürümlerini içeriyor. Bu dalın ayrıca temiz Linux imajı ve CI
+  doğrulaması kendi bağımlılık kayıtlarıyla sürüyor. 3 Aralık API yayını eski
+  Python paket sürümlerini içeriyor. Yama dalının ayrıca temiz Linux imajı ve CI
   kabulü gerekiyor. Yerel kanıtlar `runtime-data/20261202-live-review/` altında.
   [Python yama dalı](https://github.com/Rapto0/Rapot/tree/codex/rapot-python-patches) ·
   [İlk CI taraması](https://github.com/Rapto0/Rapot/actions/runs/46663032410#artifacts) ·
@@ -218,6 +231,29 @@ saklama süresine sığar. Ham örnekler yerel
 
 ## Son üretim ve yayın kanıtları
 
+**3 Aralık yalnız API yayını.** Kaynak
+`a1bf5f84cd50db9d20f3ba8789888a81870ae4ce`, **23:12:18 TSİ** yayın ve
+**23:12:26 TSİ** bağımsız kabul. Yayımdan önce alınan 1.163.264 bayt SQLite
+yedeği ayrı veritabanına geri yüklendi. Dört etkin alarm, tek izleme listesi,
+15 tablo ve 471 olay korundu. Bekleyen veya hatalı teslim yoktu. Frontend
+`d99c677`, Compose/current `21e39512`, middleware ve PostgreSQL korundu.
+Yayın sonrası dört servis sağlıklıydı ve restart sayaçları sıfırdı.
+Sağlık, Takipçi, Alarm Merkezi ve Sistem Sağlığı sayfaları, iki anonim
+401 ve kimlikli RSI v2 geçti. Sağlayıcı oturumu doğrulandı, koruma engelsizdi.
+Yayın makbuzu SHA-256
+`4b9cbaf598d79287cf599245ef6aa27a537b584fe79d2aeefa6c92e1af8b83db`.
+[Kaynak CI](https://github.com/Rapto0/Rapot/actions/runs/46663032410) ·
+[Temiz imaj](https://github.com/Rapto0/Rapot/actions/runs/46665051258)
+
+**23:12:53–23:13:54 TSİ** başlangıç örneğinde dört native akışta fiziksel
+seri 82’den 183’e çıktı. İlk dört okumada normal BIST fiyat aboneliği
+ve güncel fiyat sıfırdı. Canlı kuyruk, taşma ve yeniden bağlantı sayacı
+sıfırdı. Dört 5 saniyelik örnekte CPU medyanı %20,42 ve kullanılabilir RAM
+309–328 MiB. **23:18:16 TSİ** kontrolünde 631 BIST fiyat aboneliği tamamlandı.
+Kapanış sonrası güncel fiyat sıfır, dört native akışta fiziksel seri 674 ve
+kuyruk taşması sıfırdı. Sağlayıcı oturumu doğrulanmış ve koruma engelsizdi.
+Kanıtlar `runtime-data/20261201-tracker-reuse/` altında.
+
 **1 Aralık Takipçi API hazırlığı.** İlk CI’da ESLint’in `cross-spawn@7.0.6`
 geliştirme bağımlılığı için yeni güvenlik bildirimi çıktı. Kilit dosyasında
 yalnız bu paket `7.1.2` oldu. Yamalı
@@ -237,9 +273,8 @@ sıfır. Dört etkin kural, tek izleme listesi ve 487 kayıtlı teslim doğrulan
 Takipçi, Alarm Merkezi, Sistem Sağlığı, anonim 401 ve kimlikli boş RSI v2
 kontrolleri geçti. Hesap koruması engelsiz, disk pilotu pasifti.
 API yeniden başladığında canlı alarm verisi yeniden hazırlandığı için
-devreye alma BIST kapanışı sonrasına bırakıldı. Bekleyen yayın yalnız API
-imajına uygulanacak ve taze ön kontrol ile yedek alınacak. Kanıtlar yerel
-`runtime-data/20261201-tracker-reuse/` altında.
+devreye alma 3 Aralık BIST kapanışı sonrasında yapıldı. 1 Aralık ön kontrolünün
+kanıtları yerel `runtime-data/20261201-tracker-reuse/` altında.
 
 **28 Kasım birleşik yayın.** Frontend `d99c6774a1b4b533ed36aa46a7fd1dfd52386efb`
 11:58:31 TSİ’de yayımlandı. 11:58:37 TSİ’de bağımsız kabulde 13 sayfa,
