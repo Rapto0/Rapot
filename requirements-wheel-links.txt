@@ -1,0 +1,2 @@
+# Immutable official wheel for the existing lock pin absent from the PyPI index.
+--find-links https://files.pythonhosted.org/packages/78/f9/4a19f4eb7fc69dd4e41f8855761854bde511c1342124815af8815fc08e11/tradingview_screener-3.2.2-py3-none-any.whl#sha256=e2e46332c1c4102ea2eb986538b0e3a901731804b5084be091c9af317fb2d9f6

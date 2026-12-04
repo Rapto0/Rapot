@@ -112,8 +112,22 @@ class LiveIndicatorData:
             wanted = {key for key in wanted if key[:2] in member_slots}
             cells = sum(estimates[key[2]] for key in configs)
         indicator_wanted = wanted.copy()
+        tracker_demands = tracker_demands or {}
+        tracker_requested = {
+            (*member, tf) for member, periods in tracker_demands.items() for tf in periods
+        }
         tracker_wanted = set()
-        for member, periods in (tracker_demands or {}).items():
+        unplanned = tracker_demands
+        if tracker_demands and tracker_demands.keys() <= member_slots.keys():
+            # Existing members keep their slots. If the combined demand fits,
+            # every intermediate addition fits the same limits as well.
+            combined = wanted | tracker_requested | {(*member, "1D") for member in tracker_demands}
+            if len(combined) <= MAX_LIVE_SERIES and (
+                combined == wanted or not plan_native_subscriptions(combined, member_slots)[2]
+            ):
+                wanted, tracker_wanted = combined, tracker_requested
+                unplanned = {}
+        for member, periods in unplanned.items():
             requested_keys = {(*member, tf) for tf in periods}
             proposed = wanted | requested_keys | {(*member, "1D")}
             if len(proposed) > MAX_LIVE_SERIES:
@@ -133,11 +147,7 @@ class LiveIndicatorData:
             self._admitted_rule_jobs = len(set(configs).intersection(rule_job_keys))
             self._configs, self._members = configs, members
             self._tracker_wanted = tracker_wanted
-            self._tracker_refused = {
-                (*member, tf)
-                for member, periods in (tracker_demands or {}).items()
-                for tf in periods
-            } - tracker_wanted
+            self._tracker_refused = tracker_requested - tracker_wanted
             self._tracker_members = {key[:2] for key in tracker_wanted}
             self._indicator_wanted = indicator_wanted
             self._previous_quotes = {

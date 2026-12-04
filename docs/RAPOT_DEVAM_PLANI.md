@@ -343,7 +343,7 @@ Node yürütücüsünün tam yolu seçilir.
 
 ```powershell
 uv venv --python 3.12 .venv # Yalnız .venv yoksa
-uv pip sync --python .venv/Scripts/python.exe requirements-dev.lock
+uv pip sync --python .venv/Scripts/python.exe requirements-wheel-links.txt requirements-dev.lock
 uv pip check --python .venv/Scripts/python.exe
 .venv/Scripts/python.exe -X utf8 -B -m pytest
 .venv/Scripts/python.exe -m scripts.ci_quality lint

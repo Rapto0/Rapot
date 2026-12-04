@@ -205,6 +205,38 @@ def write_security_summary(directory: Path, results: dict[str, dict]) -> bool:
     return failed
 
 
+def pip_audit_scan(directory: Path, pins: dict[str, str], service: str):
+    name = "pip-audit" if service == "pypi" else "pip-audit-osv"
+    inputs = directory / f"{name}-requirements.txt"
+    inputs.write_text(
+        "".join(f"{package}=={release}\n" for package, release in sorted(pins.items())),
+        encoding="utf-8",
+    )
+    command = [
+        sys.executable,
+        "-m",
+        "pip_audit",
+        "--requirement",
+        str(inputs),
+        "--no-deps",
+        "--disable-pip",
+        "--strict",
+        "--vulnerability-service",
+        service,
+        "--progress-spinner",
+        "off",
+        "--desc",
+        "off",
+        "--timeout",
+        "15",
+        "--format",
+        "json",
+        "--output",
+        str(directory / f"{name}.json"),
+    ]
+    return name, command, lambda report, code: validate_pip_audit(report, pins, code)
+
+
 def run_security(root: Path, directory: Path) -> int:
     directory.mkdir(parents=True, exist_ok=False)
     results: dict[str, dict] = {}
@@ -239,36 +271,22 @@ def run_security(root: Path, directory: Path) -> int:
             ],
             lambda report, code: validate_bandit(report, files, code),
         ),
-        (
-            "pip-audit",
-            [
-                sys.executable,
-                "-m",
-                "pip_audit",
-                "--requirement",
-                "requirements-dev.lock",
-                "--no-deps",
-                "--disable-pip",
-                "--strict",
-                "--vulnerability-service",
-                "pypi",
-                "--progress-spinner",
-                "off",
-                "--desc",
-                "off",
-                "--timeout",
-                "15",
-                "--format",
-                "json",
-                "--output",
-                str(directory / "pip-audit.json"),
-            ],
-            lambda report, code: validate_pip_audit(report, pins, code),
-        ),
     ]
+    # The wheel remains available from the official file host, but this exact
+    # release is absent from the PyPI version API. Scan its lock pin via OSV.
+    osv_pins = {
+        package: release
+        for package, release in pins.items()
+        if (package, release) == ("tradingview-screener", "3.2.2")
+    }
+    pypi_pins = {package: release for package, release in pins.items() if package not in osv_pins}
+    if pypi_pins:
+        scans.append(pip_audit_scan(directory, pypi_pins, "pypi"))
+    if osv_pins:
+        scans.append(pip_audit_scan(directory, osv_pins, "osv"))
     for name, command, validate in scans:
         try:
-            tool_version = version(name)
+            tool_version = version("pip-audit" if name == "pip-audit-osv" else name)
             code = run_scanner(command, root, directory / f"{name}.log")
             results[name] = {
                 "status": "complete",

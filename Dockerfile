@@ -16,8 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install python dependencies
-COPY requirements.txt requirements-security.txt requirements-dev.lock ./
-RUN pip install --no-cache-dir -r requirements.txt -c requirements-dev.lock \
+COPY requirements.txt requirements-security.txt requirements-dev.lock requirements-wheel-links.txt ./
+RUN pip install --no-cache-dir -r requirements-wheel-links.txt -r requirements.txt -c requirements-dev.lock \
     && pip check
 
 # Copy project files
