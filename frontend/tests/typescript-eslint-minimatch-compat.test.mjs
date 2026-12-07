@@ -12,7 +12,7 @@ const { minimatch } = consumerRequire('minimatch');
 
 test('patched minimatch keeps the exact typescript-estree CommonJS matching contract', () => {
   const packageInfo = consumerRequire('minimatch/package.json');
-  assert.equal(packageInfo.version, '11.0.8');
+  assert.equal(packageInfo.version, '11.0.10');
   assert.equal(packageInfo.engines.node, '20 || >=22');
   const source = readFileSync(consumerRequire.resolve('./dist/useProgramFromProjectService.js'), 'utf8');
   assert.match(source, /minimatch_1\.minimatch\)\(filePath, pattern, \{ dot: true \}\)/);

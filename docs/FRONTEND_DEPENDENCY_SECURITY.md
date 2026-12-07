@@ -583,3 +583,9 @@ ve proje dışı dosya davranışını doğruluyor.
 [İlk GitHub taraması](https://github.com/Rapto0/Rapot/actions/runs/46838332253) ·
 [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw) ·
 [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+
+## 7 Aralık 2026 — Borsapy kaldırma yayını
+
+Temiz yayın denetimi önceki iki bildirimin yanında minimatch 11.0.8'i de
+etkileyen yeni bir bildirim buldu. TypeScript ESLint altındaki dar kilit
+11.0.10 sürümüne güncellendi. [GitHub Advisory](https://github.com/advisories/GHSA-3924-r96c-gp9w)
