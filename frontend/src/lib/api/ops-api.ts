@@ -25,7 +25,7 @@ export async function fetchRsiSnapshot(
 ): Promise<RsiSnapshot> {
     const timeout = AbortSignal.timeout(8_000);
     try {
-        return await fetchApi(`${API_BASE_URL}/borsapy/market/rsi-tracker`, {
+        return await fetchApi(`${API_BASE_URL}/market/rsi-tracker`, {
             method: 'POST', body: JSON.stringify({ view, market, symbols, periods }),
             signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });

@@ -44,20 +44,6 @@ test('BIST history offsets and UTC stream epochs both display 10:00 without shif
   assert.equal(istanbul.label, 'Türkiye saati (UTC+3)');
 });
 
-test('merging live and historical BIST bars retains one unchanged UTC epoch', () => {
-  const api = load(read('../src/lib/api/borsapy-chart-api.ts'), { './core': { API_BASE_URL: '/api', fetchApi() { assert.fail('No provider request'); } } });
-  const prices = { open: 10, high: 12, low: 9, close: 11, volume: 100 };
-  const history = Object.freeze([Object.freeze({ ...prices, time: '2026-10-02T10:00:00+03:00' })]);
-  const stream = Object.freeze([Object.freeze({ ...prices, close: 12, time: epoch })]);
-  const merged = api.mergeBorsapyCandles(history, stream);
-  assert.equal(merged.length, 1);
-  assert.equal(parser.formatTime(merged[0].time), epoch);
-  assert.equal(merged[0].close, 12);
-  assert.equal(tick(istanbul, parser.formatTime(merged[0].time)), '10:00');
-  assert.equal(history[0].time, '2026-10-02T10:00:00+03:00');
-  assert.equal(stream[0].time, epoch);
-});
-
 test('day and year boundaries follow Istanbul for instants and UTC for crypto', () => {
   const boundary = Date.parse('2025-12-31T21:30:00Z') / 1000;
   assert.equal(tick(istanbul, boundary), '00:30');

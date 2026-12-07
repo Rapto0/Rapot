@@ -24,7 +24,6 @@ import numpy as np
 import pandas as pd
 from ta.momentum import rsi, williams_r
 
-from settings import settings
 from signals import calculate_combo_signal, calculate_hunter_signal
 
 _ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -63,7 +62,7 @@ class AlarmDataProvider(Protocol):
 
 
 class PublicAlarmDataProvider:
-    """Bounded market-data calls; BIST defaults to the private Borsapy gateway.
+    """Bounded public market-data calls for the configured Binance feed.
 
     Binance market data is public. No exchange account or order API is used.
     """
@@ -92,36 +91,7 @@ class PublicAlarmDataProvider:
             frame.index = pd.DatetimeIndex(index)
             frame.attrs["source"] = "binance"
         else:
-            if settings.borsapy_use_for_bist:
-                from application.services.borsapy_gateway import get_borsapy_gateway
-
-                try:
-                    frame = get_borsapy_gateway().history(symbol, interval=timeframe, period="2y")
-                except Exception:
-                    raise AlarmEvaluationError(
-                        "TradingView bağlantısı veya mum verisi alınamadı; başka kaynağa geçilmedi."
-                    ) from None
-                frame = frame.copy()
-                if timeframe == "1d":
-                    frame.index = frame.index.tz_convert(_ISTANBUL).normalize()
-                frame.attrs.update(source="borsapy_tradingview", timeframe=timeframe)
-                return frame.tail(301).copy()
-
-            import yfinance as yf
-
-            ticker = symbol if symbol.endswith(".IS") else f"{symbol}.IS"
-            frame = yf.Ticker(ticker).history(
-                period="2y" if timeframe == "1d" else "60d",
-                interval=timeframe,
-                auto_adjust=False,
-                actions=False,
-                timeout=10,
-                raise_errors=True,
-            )
-            if frame is None or frame.empty:
-                raise AlarmEvaluationError("Sağlayıcı mum verisi döndürmedi.")
-            frame = frame.copy()
-            frame.attrs["source"] = "yfinance_bist"
+            raise AlarmEvaluationError("BIST alarmı için veri kaynağı yapılandırılmadı.")
         frame.attrs["timeframe"] = timeframe
         return frame.tail(301).copy()
 
@@ -335,13 +305,8 @@ class ServerAlarmEvaluator:
 
     async def _fetch(self, symbol: str, market_type: str, timeframe: str) -> pd.DataFrame:
         key = (symbol, market_type, timeframe)
-        # The account gateway owns credential-revision-aware caching. An extra
-        # cache here could continue evaluating the old account after disconnect.
-        cache_allowed = not (market_type == "BIST" and settings.borsapy_use_for_bist)
         with self._lock:
-            if not cache_allowed:
-                self._cache.pop(key, None)
-            cached = self._cache.get(key) if cache_allowed else None
+            cached = self._cache.get(key)
             if cached and time.monotonic() - cached[0] < self.cache_seconds:
                 return cached[1].copy(deep=True)
             future = self._inflight.get(key)
@@ -377,12 +342,11 @@ class ServerAlarmEvaluator:
             ) from exc
         if not isinstance(raw, pd.DataFrame) or raw.empty:
             raise AlarmEvaluationError("Sağlayıcı mum verisi döndürmedi.")
-        if cache_allowed:
-            with self._lock:
-                self._cache[key] = (time.monotonic(), raw.copy(deep=True))
-                self._cache.move_to_end(key)
-                while len(self._cache) > 128:
-                    self._cache.popitem(last=False)
+        with self._lock:
+            self._cache[key] = (time.monotonic(), raw.copy(deep=True))
+            self._cache.move_to_end(key)
+            while len(self._cache) > 128:
+                self._cache.popitem(last=False)
         return raw.copy(deep=True)
 
     async def evaluate(

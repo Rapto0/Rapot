@@ -35,7 +35,10 @@ from application.services.advanced_alarm_conditions import (
     prepare_condition,
 )
 from application.services.advanced_alarm_data_cache import MAX_BARS, MarketCache
-from application.services.advanced_alarm_data_provider import NativeMarketProvider
+from application.services.advanced_alarm_data_provider import (
+    BistDataUnavailable,
+    NativeMarketProvider,
+)
 from application.services.advanced_alarm_series import (
     SECONDS,
     Series,
@@ -45,7 +48,6 @@ from application.services.advanced_alarm_series import (
     utc,
     validate_frame,
 )
-from application.services.borsapy_gateway import BorsapyGatewayError
 from settings import get_settings
 
 MAX_HOT_SERIES = 128
@@ -346,7 +348,7 @@ class AdvancedMarketData:
         desired = active | set(self._chart_leases)
         self._active = active
         self._requested_total = len(desired)
-        paused = self._tradingview_paused()
+        paused = self._bist_unavailable()
         allowed = {key for key in desired if key[0] != "BIST" or not paused}
         ordered = sorted(active & allowed)[:MAX_REQUESTS]
         ordered.extend(sorted(allowed - active)[: max(0, MAX_REQUESTS - len(ordered))])
@@ -362,13 +364,11 @@ class AdvancedMarketData:
                 if key not in self._requests:
                     store.pop(key, None)
 
-    def _tradingview_paused(self) -> bool:
-        check = getattr(self._provider, "tradingview_paused", None)
+    def _bist_unavailable(self) -> bool:
+        check = getattr(self._provider, "bist_unavailable", None)
         if check is not None:
             return check()
-        return self._provider is None and not getattr(
-            self.settings, "borsapy_tradingview_enabled", True
-        )
+        return self._provider is None
 
     def _forget_series(self, key: Key) -> None:
         self._series.pop(key, None)
@@ -504,7 +504,7 @@ class AdvancedMarketData:
     def connection_step(self) -> None:
         """One deterministic I/O step; called only by the connection worker in production."""
         now = self._clock()
-        paused = self._tradingview_paused()
+        paused = self._bist_unavailable()
         epoch = self._provider.epoch()
         with self._lock:
             if epoch != self._epoch:
@@ -552,9 +552,7 @@ class AdvancedMarketData:
                 self._connection = None
                 self._subscriptions = ()
                 self._state = "provider_paused"
-                self._message = (
-                    "Hesap koruması: TradingView veri erişimi kapalı; BIST alarmları veri bekliyor."
-                )
+                self._message = "BIST veri kaynağı yapılandırılmadı. Alarm veri bekliyor."
             connection = None
             wanted = ()
         if connection and (not connection.connected or wanted != self._subscriptions):
@@ -592,7 +590,7 @@ class AdvancedMarketData:
                     auth = getattr(exc, "status_code", None) in {401, 403, 409}
                     self._state = "auth_required" if auth else "reconnecting"
                     self._message = (
-                        "TradingView hesabı doğrulanmalı; otomatik yeniden deneme bekleniyor."
+                        "Veri sağlayıcı erişimi doğrulanmalı; otomatik yeniden deneme bekleniyor."
                         if auth
                         else "Fiyat sağlayıcısına yeniden bağlanılacak."
                     )
@@ -676,7 +674,7 @@ class AdvancedMarketData:
 
     def _take_work(self) -> tuple[Key, list[dict], int, Work] | None:
         now = self._clock()
-        paused = self._tradingview_paused()
+        paused = self._bist_unavailable()
         with self._lock:
             if any(expires <= now for expires in self._chart_leases.values()):
                 self._rebuild_requests()
@@ -731,7 +729,7 @@ class AdvancedMarketData:
         try:
             if obsolete():
                 return
-            if market == "BIST" and self._tradingview_paused():
+            if market == "BIST" and self._bist_unavailable():
                 return
             provider_epoch = self._provider.epoch() if market == "BIST" else None
             if key not in self._hot:
@@ -883,13 +881,13 @@ class AdvancedMarketData:
 
     def _unknown(self, market: str, symbol: str, reason: str) -> dict:
         messages = {
-            "auth": "TradingView hesabı doğrulanmalı.",
+            "auth": "Veri sağlayıcı erişimi doğrulanmalı.",
             "stale": "Veri eski; alarm için taze gözlem bekleniyor.",
             "gap": "Mum veya fiyat dizisi kesintili; yeni başlangıç bekleniyor.",
             "warming": "Koşul için yeterli ve kapanışı doğrulanmış veri bekleniyor.",
             "capacity": "Bu periyodun verisi sınırlı iş kuyruğunda bekliyor.",
             "provider": "Sağlayıcı verisi şu anda kullanılamıyor.",
-            "provider_paused": "Hesap koruması: TradingView veri erişimi kapalı; alarm için veri bekleniyor.",
+            "provider_paused": "BIST veri kaynağı yapılandırılmadı. Alarm veri bekliyor.",
             "invalid_data": "Sağlayıcının mum verisi doğrulanamadı.",
         }
         return {
@@ -919,7 +917,7 @@ class AdvancedMarketData:
     def _snapshot(self, rule: dict, market: str, name: str, timeframe: str, now: float) -> dict:
         if not self.enabled or self._stop.is_set():
             return self._unknown(market, name, "provider")
-        if market == "BIST" and self._tradingview_paused():
+        if market == "BIST" and self._bist_unavailable():
             return self._unknown(market, name, "provider_paused")
         memory_epoch = getattr(self._provider, "memory_epoch", None)
         if market == "BIST" and memory_epoch is not None and memory_epoch() != self._epoch:
@@ -1198,10 +1196,8 @@ class AdvancedMarketData:
         ):
             raise ValueError("Geçersiz mum isteği.")
         key = (market_type, symbol, timeframe)
-        if market_type == "BIST" and self._tradingview_paused():
-            raise BorsapyGatewayError(
-                "Hesap koruması: TradingView veri erişimi kapalı; BIST mumları alınmıyor.", 503
-            )
+        if market_type == "BIST" and self._bist_unavailable():
+            raise BistDataUnavailable("BIST mumları için veri kaynağı yapılandırılmadı.")
         with self._lock:
             self._chart_leases[key] = self._clock() + CHART_LEASE_SECONDS
             self._chart_leases.move_to_end(key)
@@ -1265,7 +1261,7 @@ class AdvancedMarketData:
             )
             return {
                 "candles": candles(frame, max(1, min(int(limit), MAX_BARS))) if available else [],
-                "source": "borsapy_tradingview" if market_type == "BIST" else "binance",
+                "source": "bist_provider" if market_type == "BIST" else "binance",
                 "state": state,
                 "reason": None
                 if ready
@@ -1372,7 +1368,7 @@ class AdvancedMarketData:
                 "observed_at": utc(now),
                 "market": self.status(),
                 "universe": {
-                    "source": "borsapy_kap_company_codes",
+                    "source": "kap_share_universe",
                     "classification": "unverified_candidates",
                     "subscription_limit": self.settings.advanced_alarm_max_symbols,
                     "provider_source_total_known": False,
@@ -1422,7 +1418,7 @@ class AdvancedMarketData:
             if invalidated:
                 fresh, valid_series = 0, []
             tracked = len(self._subscriptions) + len(self._crypto)
-            paused = self._tradingview_paused()
+            paused = self._bist_unavailable()
             state = "provider_paused" if paused else "ok" if fresh else self._state
             if self._storage_error:
                 state = "storage_error"
@@ -1432,7 +1428,7 @@ class AdvancedMarketData:
                 "state": state,
                 "message": "Piyasa geçmişi diske kaydedilemiyor; kapasite ve disk rezervi kontrol edilmeli."
                 if self._storage_error
-                else "Hesap koruması: TradingView kapalı. Yalnız bağımsız veri kaynakları kullanılabilir."
+                else "BIST veri kaynağı yapılandırılmadı."
                 if paused
                 else "Taze gözlemler alınıyor; gecikmesiz piyasa kabulü yapılmadı."
                 if fresh

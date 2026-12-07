@@ -131,7 +131,8 @@ export function RsiTracker() {
             return fetchRsiSnapshot(view, market, tracked, columns, signal)
         },
         enabled: allowed && Boolean(view) && preferencesLoaded && !!symbols.data && (!listId || !!watchlists.data),
-        refetchInterval: query => query.state.status === "error" ? TRACKER_REFRESH_MS
+        refetchInterval: query => query.state.data?.source === null && !query.state.data?.closed_source ? false
+            : query.state.status === "error" ? TRACKER_REFRESH_MS
             : trackerPollInterval(query.state.data, preparation.startedAt, Date.now()),
         refetchIntervalInBackground: false, retry: false, staleTime: 0, gcTime: 20_000,
         // The view has one server lease. Returning to a cached page must register it again.
@@ -192,6 +193,7 @@ export function RsiTracker() {
         }
     }, [columns, preferencesLoaded])
 
+    const liveRsiUnavailable = rsi.data?.source === null
     const rsiStale = rsi.isError || rsi.isPaused || (expiredRsiAt > 0 && expiredRsiAt === rsi.dataUpdatedAt)
     const rsiTimedOut = rsi.error && "status" in rsi.error && rsi.error.status === 408
     const observedAt = useRsiClock(rsi.data, rsi.dataUpdatedAt)
@@ -318,7 +320,8 @@ export function RsiTracker() {
             {filtering && <p role="status">{resultRows.length} / {tracked.length} sembol bütün RSI koşullarını karşılıyor. Diğer sayfalar değerlendirilmedi.</p>}
         </div>
 
-        {readiness.total > 0 && <div className="space-y-1.5 border-b border-border bg-background/30 px-4 py-2.5 text-xs" aria-label="RSI hazırlık özeti">
+        {liveRsiUnavailable && <p role="status" className="border-b border-border px-4 py-3 text-xs text-muted-foreground">Canlı RSI kaynağı yapılandırılmadı.</p>}
+        {!liveRsiUnavailable && readiness.total > 0 && <div className="space-y-1.5 border-b border-border bg-background/30 px-4 py-2.5 text-xs" aria-label="RSI hazırlık özeti">
             <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
                 <span className="tabular-nums">
                     <strong className="text-foreground">{readiness.numeric} / {readiness.total}</strong> hücre sayısal
@@ -409,7 +412,6 @@ export function RsiTracker() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4"><p className="text-[11px] text-muted-foreground">{visible.matched ? `${visible.page * TRACKER_PAGE_SIZE + 1}–${Math.min((visible.page + 1) * TRACKER_PAGE_SIZE, visible.matched)} / ${visible.matched}` : "0 sembol"} · Sayfa başına {TRACKER_PAGE_SIZE} sembol</p><nav aria-label="Takipçi sayfaları" className="flex items-center gap-3"><button type="button" className={control} disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>Önceki</button><span className="font-mono text-xs">{visible.page + 1} / {visible.pages}</span><button type="button" className={control} disabled={visible.page + 1 >= visible.pages} onClick={() => setPage(visible.page + 1)}>Sonraki</button></nav></div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
-            <span>RSI kaynağı · {market === "BIST" ? "Borsapy / BIST" : "TradingView / Binance"}</span>
             {rsi.data?.closed_source && <span>Kapanış kaynağı · {rsi.data.closed_source}</span>}
             <span className="text-sky-300">RSI ≤ 30</span><span className="text-amber-300">RSI ≥ 70</span>
         </div>

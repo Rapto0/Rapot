@@ -303,7 +303,9 @@ def test_actual_watchlist_engine_records_intrabar_transient_without_timer(tmp_pa
         advanced_alarm_max_symbols=2000,
         advanced_alarm_quote_stale_seconds=120,
     )
-    hub = AdvancedMarketData(settings, cache=MemoryCache(), clock=lambda: clock[0])
+    hub = AdvancedMarketData(
+        settings, provider=SimpleNamespace(), cache=MemoryCache(), clock=lambda: clock[0]
+    )
     hub._custom = service
     watchlist = repository.save_watchlist(
         "admin", {"name": "Synthetic live list", "symbols": selected["symbols"]}

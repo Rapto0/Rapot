@@ -301,9 +301,7 @@ class LiveIndicatorData:
                 self._connection = None
                 self._subscribed.clear()
                 self.invalidate()
-                self.owner.live_gap(
-                    "TradingView otomatik veri erişimi hesap koruması için duraklatıldı."
-                )
+                self.owner.live_gap("Bu gösterge için veri kaynağı yapılandırılmadı.")
             return
         self.owner._sync_live()
         now = self.owner._clock()

@@ -91,7 +91,7 @@ export async function fetchApi<T>(
     const generation = coreApi ? getSessionGeneration() : null;
     if (
         coreApi
-        && /\/(?:borsapy(?:\/|\?|$)|calendar(?:\?|$))/.test(new URL(url, window.location.origin).pathname)
+        && /\/(?:market\/(?:rsi-tracker|overview|indices|metrics|ticker)|candles\/[^/]+|research\/saved|calendar)$/.test(new URL(url, window.location.origin).pathname)
         && !activeSession
         && !headers.has('Authorization')
     ) {

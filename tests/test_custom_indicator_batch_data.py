@@ -1,14 +1,10 @@
 """Batch prefetch preserves native validation, account boundaries and seed atomicity."""
 
 from dataclasses import replace
-from types import SimpleNamespace
 
-import pandas as pd
 import pytest
 
-from application.services.borsapy_gateway import BorsapyGateway, BorsapyGatewayError
 from application.services.custom_indicator_data import CustomIndicatorData
-from tests.test_advanced_alarm_gateway import Module, authenticate
 from tests.test_custom_indicator_data import NOW, Provider, frame, rule
 
 
@@ -133,52 +129,3 @@ def test_bad_batch_cannot_publish_partial_indicator_seed(mode):
     assert job[0] not in service.live._compiled
     assert service._results[job[0]]["error"]
     assert service._history_retries[job[0]] == NOW + 30
-
-
-def test_gateway_batch_is_atomic_and_checks_account_after_all_frames(tmp_path, monkeypatch):
-    settings = SimpleNamespace(
-        borsapy_tradingview_enabled=True,
-        borsapy_credentials_path=str(tmp_path / "credentials.enc"),
-        jwt_secret_key="synthetic-account-key-never-a-real-key",
-        database_path=str(tmp_path / "main.sqlite3"),
-        borsapy_max_streams=3,
-        borsapy_stream_idle_seconds=120,
-    )
-    gateway = BorsapyGateway(settings, loader=lambda: Module(), version_reader=lambda: "0.11.0")
-    authenticate(gateway)
-    frames = {"1D": frame(), "2D": frame("2D")}
-    transport = SimpleNamespace(get_histories=lambda *_args, **_kw: frames, close=lambda: None)
-    monkeypatch.setattr(
-        "infrastructure.providers.native_indicator_history.NativeIndicatorHistory",
-        lambda **_kwargs: transport,
-    )
-    try:
-        result = gateway.custom_indicator_histories(
-            "THYAO", exchange="BIST", requests={"1D": 60, "2D": 60}
-        )
-        for tf in frames:
-            pd.testing.assert_frame_equal(result[tf], frames[tf][["Open", "High", "Low", "Close"]])
-            assert result[tf].attrs["native_timeframe"] == tf
-        frames["2D"].iloc[0, 1] = -1
-        with pytest.raises(BorsapyGatewayError) as error:
-            gateway.custom_indicator_histories(
-                "THYAO", exchange="BIST", requests={"1D": 60, "2D": 60}
-            )
-        assert error.value.status_code == 502
-        frames["2D"] = frame("2D")
-        original = gateway._validated_custom_history
-
-        def changed_account(frame):
-            result = original(frame)
-            if frame.attrs["native_timeframe"] == "2D":
-                gateway.clear()
-            return result
-
-        monkeypatch.setattr(gateway, "_validated_custom_history", changed_account)
-        with pytest.raises(BorsapyGatewayError) as error:
-            gateway.custom_indicator_histories(
-                "THYAO", exchange="BIST", requests={"1D": 60, "2D": 60}
-            )
-        assert error.value.status_code == 409
-    finally:
-        gateway.close()

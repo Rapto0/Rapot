@@ -174,7 +174,7 @@ export default function LandingPage() {
         <QuickLinkCard
           href="/research"
           title="Araştırma Merkezi"
-          description="Borsapy araçları ve veri bağlantıları"
+          description="Kayıtlı araştırma çalışmaları"
           icon={Compass}
         />
         <QuickLinkCard
@@ -213,7 +213,7 @@ export default function LandingPage() {
         <h2 className="label-uppercase mb-2">Verileri okurken</h2>
         <p>
           Süreler, tarayıcının son mesajı veya yanıtı aldığı zamanı gösterir; borsadaki işlem zamanı değildir.
-          BIST, ABD, emtia ve döviz Borsapy/TradingView bağlantısından; kripto Binance USDT akışından alınır.
+          Kripto fiyatları Binance USDT akışından alınır. BIST canlı veri kaynağı yapılandırılmadı.
           Sağlayıcı zamanı varsa ayrıca gösterilir; gecikmesiz fiyat kabulü henüz doğrulanmadı.
           Akış veya yenileme kesilirse son alınan fiyatlar uyarıyla birlikte gösterilir.
         </p>

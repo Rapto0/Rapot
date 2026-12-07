@@ -116,7 +116,9 @@ def setup_engine(tmp_path):
         advanced_alarm_max_symbols=2000,
         advanced_alarm_quote_stale_seconds=120,
     )
-    hub = AdvancedMarketData(settings, cache=MemoryCache(), clock=lambda: clock[0])
+    hub = AdvancedMarketData(
+        settings, provider=SimpleNamespace(), cache=MemoryCache(), clock=lambda: clock[0]
+    )
     hub._custom = CustomIndicatorData(provider=provider, clock=lambda: clock[0])
     engine = AdvancedAlarmEngine(
         hub, clock=lambda: 10, wall_clock=lambda: datetime.fromtimestamp(clock[0], UTC)

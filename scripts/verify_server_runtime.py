@@ -32,10 +32,18 @@ RETIRED_FILES = (
     "async_scanner.py",
     "health_api.py",
     "prometheus_metrics.py",
+    "api/calendar_service.py",
+    "api/routes/borsapy_connection_routes.py",
+    "api/routes/borsapy_market_routes.py",
+    "api/routes/borsapy_routes.py",
+    "application/services/borsapy_gateway.py",
+    "application/services/borsapy_market_data.py",
+    "infrastructure/providers/tradingview_session_auth.py",
 )
 RETIRED_DISTRIBUTIONS = frozenset(
     {
         "blinker",
+        "borsapy",
         "feedparser",
         "flask",
         "itsdangerous",
@@ -43,10 +51,11 @@ RETIRED_DISTRIBUTIONS = frozenset(
         "python-telegram-bot",
         "schedule",
         "sgmllib3k",
+        "tradingview-screener",
         "werkzeug",
     }
 )
-RETIRED_MODULES = ("flask", "telegram", "schedule")
+RETIRED_MODULES = ("borsapy", "flask", "telegram", "schedule", "tradingview_screener")
 BASE_PINS = {"pip": "24.3.1"}
 SOURCE_INPUTS = frozenset(
     {
@@ -128,7 +137,7 @@ def verify_dependencies(root: Path, inventory: dict[str, dict], environment: dic
     require(bool(direct), "empty_runtime_requirements")
     pending = direct[:]
     # Check all installed dependency metadata, including extras propagated by
-    # runtime roots (borsapy[twitter], uvicorn[standard], psycopg[binary]).
+    # runtime roots (uvicorn[standard], psycopg[binary]).
     pending += [Requirement(name) for name in inventory]
     checked = set()
     while pending:

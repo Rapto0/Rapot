@@ -1,5 +1,7 @@
 # Borsapy araştırma ve kişisel veri altyapısı
 
+> Tarihsel entegrasyon kaydı. Bu veri toplama yolu 7 Aralık 2026 kararıyla kaynak koddan kaldırıldı. Güncel yayın durumu [devam planında](RAPOT_DEVAM_PLANI.md).
+
 4 Ekim 2026. Kullanıcı, mevcut TradingView Premium ve BIST gerçek zamanlı veri
 paketiyle kişisel Rapot sitesinde borsapy README'sindeki özellik ailelerini
 istedi. Sonraki kapsam grafik, dashboard, izleme listesi, scanner ve ekonomik

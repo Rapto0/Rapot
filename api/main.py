@@ -25,11 +25,10 @@ from api.realtime import router as realtime_router  # noqa: E402
 from api.routes.advanced_alarm_routes import router as advanced_alarm_router
 from api.routes.alarm_routes import router as alarm_router
 from api.routes.auth_routes import router as auth_router  # noqa: E402
-from api.routes.borsapy_connection_routes import router as borsapy_connection_router
-from api.routes.borsapy_market_routes import router as borsapy_market_router
-from api.routes.borsapy_routes import router as borsapy_router
 from api.routes.calendar_routes import router as calendar_router  # noqa: E402
+from api.routes.research_routes import router as research_router
 from api.routes.retired_history_routes import router as retired_history_router
+from api.routes.rsi_tracker_routes import router as rsi_tracker_router
 from api.routes.symbols_routes import router as symbols_router  # noqa: E402
 from api.routes.system_routes import router as system_router  # noqa: E402
 from api.runtime.advanced_alarms import start_advanced_alarms, stop_advanced_alarms
@@ -97,11 +96,6 @@ async def lifespan(app: FastAPI):
                 await stop_server_alarms()
         finally:
             await _stop_realtime_services()
-            from application.services.borsapy_gateway import get_borsapy_gateway
-            from application.services.borsapy_market_data import get_borsapy_market_data
-
-            await asyncio.to_thread(get_borsapy_market_data().close)
-            await asyncio.to_thread(get_borsapy_gateway().close)
         logger.info("API shutting down.")
         logger.info("Otonom Analiz API kapatildi")
 
@@ -132,6 +126,8 @@ app.add_middleware(
 
 # Include Real-time WebSocket Router
 app.include_router(realtime_router)
+app.include_router(rsi_tracker_router)
+app.include_router(research_router)
 app.include_router(auth_router)
 app.include_router(advanced_alarm_router)
 app.include_router(calendar_router)
@@ -139,9 +135,6 @@ app.include_router(symbols_router)
 app.include_router(system_router)
 app.include_router(retired_history_router)
 app.include_router(alarm_router)
-app.include_router(borsapy_router)
-app.include_router(borsapy_market_router)
-app.include_router(borsapy_connection_router)
 
 
 def private_openapi():
@@ -685,16 +678,19 @@ async def get_analysis(analysis_id: int):
 @app.get("/market/overview", response_model=MarketOverviewResponse, tags=["Market Data"])
 @limiter.limit("5/minute")
 async def get_market_overview(
-    request: Request, source: str = Query("borsapy", pattern="^(borsapy|legacy)$")
+    request: Request, source: str = Query("default", pattern="^(default|legacy)$")
 ):
-    if source == "borsapy":
-        from application.services.borsapy_gateway import BorsapyGatewayError
-        from application.services.borsapy_market_data import get_borsapy_market_data
-
-        try:
-            return await asyncio.to_thread(get_borsapy_market_data().overview)
-        except BorsapyGatewayError as exc:
-            raise HTTPException(exc.status_code, str(exc)) from None
+    if source == "default":
+        quotes = await asyncio.to_thread(_fetch_binance_24h_metrics, ["BTCUSDT"])
+        quote = quotes.get("BTCUSDT", {})
+        return {
+            "bist": {"currentValue": None, "change": None, "history": [], "status": "unavailable"},
+            "crypto": {
+                "currentValue": quote.get("latest_price"),
+                "change": quote.get("change_pct"),
+                "history": [],
+            },
+        }
 
     """
     Piyasa genel bakış verilerini döndürür (BIST 100 ve Bitcoin).
@@ -726,7 +722,7 @@ async def get_market_overview(
 @limiter.limit("240/minute")
 async def get_market_indices(
     request: Request,
-    source: str = Query("borsapy", pattern="^(borsapy|legacy)$"),
+    source: str = Query("default", pattern="^(default|legacy)$"),
     symbol: list[str] = Query(
         default=["^GSPC", "^NDX", "XU100.IS"],
         description="Global endeks sembolleri. Örnek: ?symbol=^GSPC&symbol=^NDX&symbol=XU100.IS",
@@ -735,14 +731,10 @@ async def get_market_indices(
     """
     Landing sayfası için global endeks özet verisi döndürür.
     """
-    if source == "borsapy":
-        from application.services.borsapy_gateway import BorsapyGatewayError
-        from application.services.borsapy_market_data import get_borsapy_market_data
-
-        try:
-            return await asyncio.to_thread(get_borsapy_market_data().quotes, symbol)
-        except BorsapyGatewayError as exc:
-            raise HTTPException(exc.status_code, str(exc)) from None
+    if source == "default":
+        symbol = [value for value in symbol if not value.upper().endswith(".IS")]
+        if not symbol:
+            return []
 
     try:
         from application.services.market_data_service import build_market_indices_payload
@@ -764,28 +756,14 @@ async def get_market_indices(
 @app.get("/market/ticker", response_model=list[MarketTickerResponse], tags=["Market Data"])
 @limiter.limit("20/minute")
 async def get_market_ticker(
-    request: Request, source: str = Query("borsapy", pattern="^(borsapy|legacy)$")
+    request: Request, source: str = Query("default", pattern="^(default|legacy)$")
 ):
-    if source == "borsapy":
-        from application.services.borsapy_market_data import get_borsapy_market_data
-
-        rows = await asyncio.to_thread(
-            get_borsapy_market_data().quotes, ["XU100.IS", "THYAO.IS", "GARAN.IS", "AKBNK.IS"]
-        )
-        return [
-            {
-                **row,
-                "symbol": row["symbol"].removesuffix(".IS"),
-                "name": row["shortName"],
-                "price": row["regularMarketPrice"],
-                "changePercent": row["regularMarketChangePercent"],
-            }
-            for row in rows
-        ]
-
     """
     Header ticker için popüler sembol verilerini döndürür.
     """
+    if source == "default":
+        return []
+
     global _market_ticker_cache
     now = datetime.now()
     if _market_ticker_cache and now - _market_ticker_cache[0] <= _MARKET_TICKER_CACHE_TTL:
@@ -944,7 +922,7 @@ def _get_market_data_provider():
 @limiter.limit("30/minute")
 async def get_market_metrics(
     request: Request,
-    source: str = Query("borsapy", pattern="^(borsapy|legacy)$"),
+    source: str = Query("default", pattern="^(default|legacy)$"),
     key: list[str] | None = Query(
         None,
         description="Market key listesi (ornek: BIST:THYAO, Kripto:BTCUSDT)",
@@ -954,24 +932,16 @@ async def get_market_metrics(
     Scanner icin toplu piyasa metrikleri dondurur.
     Tek cagriyla birden fazla sembolun latest/change/perf7/perf30 degerini verir.
     """
-    if source == "borsapy":
-        from application.services.borsapy_gateway import BorsapyGatewayError
-        from application.services.borsapy_market_data import get_borsapy_market_data
-
+    if source == "default":
         if not key:
             return {}
         if len(key) > 50 or any(not value.startswith(("BIST:", "Kripto:")) for value in key):
             raise HTTPException(422, "Bir istekte en fazla 50 BIST/Kripto sembolü gerekir.")
-        service = get_borsapy_market_data()
-        result = {}
-        try:
-            for prefix, method in (("BIST:", service.metrics), ("Kripto:", service.crypto_metrics)):
-                group = [value for value in key if value.startswith(prefix)]
-                if group:
-                    result.update(await asyncio.to_thread(method, group))
-            return result
-        except BorsapyGatewayError as exc:
-            raise HTTPException(exc.status_code, str(exc)) from None
+        symbols = [value.removeprefix("Kripto:") for value in key if value.startswith("Kripto:")]
+        if not symbols:
+            return {}
+        metrics = await asyncio.to_thread(_fetch_binance_24h_metrics, symbols)
+        return {f"Kripto:{symbol}": row for symbol, row in metrics.items()}
 
     from application.services.market_data_service import build_market_metrics_payload
 
@@ -1141,7 +1111,7 @@ def get_market_analysis(
 async def get_candles(
     request: Request,
     symbol: str,
-    source: str = Query("borsapy", pattern="^(borsapy|legacy)$"),
+    source: str = Query("default", pattern="^(default|legacy)$"),
     market_type: str = Query("BIST", description="Piyasa türü (BIST/Kripto)"),
     timeframe: str = Query(
         "1d",
@@ -1149,16 +1119,8 @@ async def get_candles(
     ),
     limit: int = Query(500, description="Number of candles (max 2000)"),
 ):
-    if market_type == "BIST" and source == "borsapy":
-        from application.services.borsapy_gateway import BorsapyGatewayError
-        from application.services.borsapy_market_data import get_borsapy_market_data
-
-        try:
-            return await asyncio.to_thread(
-                get_borsapy_market_data().candles, symbol, timeframe, limit
-            )
-        except BorsapyGatewayError as exc:
-            raise HTTPException(exc.status_code, str(exc)) from None
+    if market_type == "BIST" and source == "default":
+        raise HTTPException(503, "BIST mumları için veri kaynağı yapılandırılmadı.")
 
     from application.services.market_data_service import build_candles_payload
 

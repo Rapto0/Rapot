@@ -1,12 +1,12 @@
 """Public Binance sessions remain bounded, worker-owned and disposable after errors."""
 
 import threading
-from types import SimpleNamespace
 
 import pytest
 
 from application.services.advanced_alarm_data_provider import (
     MAX_PUBLIC_CLIENTS,
+    BistDataUnavailable,
     NativeMarketProvider,
 )
 
@@ -55,7 +55,7 @@ def provider():
         clients.append(client)
         return client
 
-    result = NativeMarketProvider(SimpleNamespace(), client_factory=factory)
+    result = NativeMarketProvider(client_factory=factory)
     yield result, clients
     result.close()
 
@@ -154,13 +154,8 @@ def test_close_is_idempotent_and_later_worker_lifecycle_uses_new_session(provide
     assert len(clients) == 2 and clients[1].closed == 0
 
 
-def test_bist_gateway_failure_does_not_create_anonymous_binance_fallback(provider):
+def test_unconfigured_bist_never_constructs_a_binance_client(provider):
     adapter, clients = provider
-
-    def fail(*args, **kwargs):
-        raise ValueError("synthetic BIST failure")
-
-    adapter.gateway.alarm_history = fail
-    with pytest.raises(ValueError, match="synthetic BIST failure"):
+    with pytest.raises(BistDataUnavailable, match="yapılandırılmadı"):
         adapter.history("THYAO", "BIST", "1m")
     assert not clients

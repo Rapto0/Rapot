@@ -231,8 +231,7 @@ ALL_BIST_TICKERS = list(share_universe().symbols)
 def get_all_bist_symbols() -> list[str]:
     """Approved 631-share snapshot, independent of the selected price provider.
 
-    This is the explicit dated membership source, not a fallback for a failed
-    company query. General KAP company/issuer research remains available separately.
+    Membership follows the dated, locally stored KAP share list.
     """
     return list(share_universe().symbols)
 
@@ -570,29 +569,11 @@ def resample_market_data(
 
 
 def get_bist_data(
-    symbol: str, start_date: str = "01-01-2015", *, use_borsapy: bool | None = None
+    symbol: str, start_date: str = "01-01-2015", *, historical: bool = False
 ) -> pd.DataFrame | None:
-    """
-    BIST daily primary source. Borsapy errors never fall back to another source.
-    Setting use_borsapy=False explicitly selects the legacy retry/fallback path.
-    """
-    if settings.borsapy_use_for_bist if use_borsapy is None else use_borsapy:
-        from application.services.borsapy_gateway import get_borsapy_gateway
-
-        # Explicit provider selection never silently falls back to delayed data.
-        start = pd.to_datetime(start_date, format="%d-%m-%Y").to_pydatetime()
-        frame = get_borsapy_gateway().history(symbol, interval="1d", start=start)
-        frame = frame.copy()
-        frame.index = frame.index.tz_convert("Europe/Istanbul").normalize().tz_localize(None)
-        frame.attrs.update(
-            source="borsapy_tradingview",
-            source_hint="borsapy_tradingview",
-            open_quality="provider",
-            adjustment="splits",
-        )
-        frame.attrs.setdefault("fetched_at_ts", time.time())
-        frame.attrs.setdefault("fetched_at_iso", utc_now_naive().isoformat())
-        return frame
+    """Read the legacy historical sources when a caller explicitly selects them."""
+    if not historical:
+        return None
 
     ensure_isyatirim_ca_bundle()
 
@@ -732,7 +713,7 @@ def get_bist_data_secondary(symbol: str, start_date: str = "01-01-2015") -> pd.D
 def bist_source_policy() -> dict[str, str | bool]:
     """Selection and independent confirmation policy, not a validation result."""
     return {
-        "primary_source": "borsapy_tradingview" if settings.borsapy_use_for_bist else "legacy",
+        "primary_source": "unavailable",
         "independent_confirmation_source": "yfinance_bist",
         "independent_confirmation_required": signal_guard_settings.BIST_REQUIRE_SECOND_SOURCE_CONFIRMATION,
         "independent_confirmation_scope": "special_signal_ai_and_notifications",

@@ -57,7 +57,7 @@ MAX_HISTORY_RETRY_SECONDS = 1800
 MAX_SEED_CHECKS_PER_TURN = 64
 MAX_COVERAGE_SYMBOLS = 4000
 MAX_COVERAGE_PAIRS = 4096
-PROVIDER_PAUSED_MESSAGE = "TradingView otomatik veri erişimi hesap koruması için duraklatıldı."
+PROVIDER_PAUSED_MESSAGE = "Bu gösterge için veri kaynağı yapılandırılmadı."
 
 
 def custom_configuration_ids(condition, timeframe):
@@ -438,7 +438,7 @@ class CustomIndicatorData:
                 self._job_cursor = 0
                 for key in self._job_order:
                     if key not in self._results or not self.live.has_seed(
-                        key, self.provider.memory_epoch()
+                        key, self._provider_epoch()
                     ):
                         self._queue_seed(key)
 
@@ -457,21 +457,20 @@ class CustomIndicatorData:
 
     @property
     def provider(self):
-        if self._provider is None:
-            from application.services.borsapy_gateway import get_borsapy_gateway
-
-            self._provider = get_borsapy_gateway()
         return self._provider
+
+    def _provider_epoch(self) -> int:
+        return self.provider.memory_epoch() if self.provider is not None else 0
 
     def provider_paused(self):
         """Local configuration only; never obtain an auth token or touch the provider."""
-        return getattr(self.provider, "tradingview_enabled", True) is False
+        return self.provider is None or getattr(self.provider, "native_enabled", True) is False
 
     def tracker_snapshot(self, view, market, symbols, periods):
         """Renew only the visible selection. Request threads do no provider I/O."""
         now = self._clock()
         paused = self.provider_paused()
-        epoch = self.provider.memory_epoch()
+        epoch = self._provider_epoch()
         members = tuple((market, symbol) for symbol in symbols)
         with self._lock:
             previous = self.tracker.views.get(view)
@@ -557,7 +556,7 @@ class CustomIndicatorData:
             "rows": rows,
             "observed_at": now,
             "length": RSI_LENGTH,
-            "source": "borsapy_tradingview" if market == "BIST" else "tradingview_binance",
+            "source": None if paused else "native_provider",
         }
 
     def invalidate_tracker(self, member=None, key=None):
@@ -572,11 +571,7 @@ class CustomIndicatorData:
 
     def publish_tracker(self, member, *, source, received, price, epoch, now):
         with self._lock:
-            if (
-                self._stop.is_set()
-                or self.provider_paused()
-                or self.provider.memory_epoch() != epoch
-            ):
+            if self._stop.is_set() or self.provider_paused() or self._provider_epoch() != epoch:
                 return
             periods = self.tracker.demands(now).get(member)
             if periods:
@@ -590,7 +585,7 @@ class CustomIndicatorData:
 
         if self.provider_paused():
             return
-        now, epoch = self._clock(), self.provider.memory_epoch()
+        now, epoch = self._clock(), self._provider_epoch()
         fetch = getattr(self.provider, "custom_indicator_histories", None)
         limit = MAX_BATCH_CHARTS if callable(fetch) else 1
         with self._lock:
@@ -673,11 +668,7 @@ class CustomIndicatorData:
             except Exception:
                 seeds[tf] = None
         with self._lock:
-            if (
-                self._stop.is_set()
-                or self.provider_paused()
-                or self.provider.memory_epoch() != epoch
-            ):
+            if self._stop.is_set() or self.provider_paused() or self._provider_epoch() != epoch:
                 return
             demanded = self.tracker.demands(self._clock()).get(member, ())
             for tf, seed in seeds.items():
@@ -762,7 +753,7 @@ class CustomIndicatorData:
             observation = entry.get("observation")
             if (
                 self._stop.is_set()
-                or entry["epoch"] != self.provider.memory_epoch()
+                or entry["epoch"] != self._provider_epoch()
                 or not observation
                 or observation["publication"] != self.publication_token(key[:2])
                 or max(now - observation["source_timestamp"], now - observation["received_at"]) > 30
@@ -1073,7 +1064,7 @@ class CustomIndicatorData:
                 if (
                     key in self._seed_due
                     or not cached
-                    or not self.live.has_seed(key, self.provider.memory_epoch())
+                    or not self.live.has_seed(key, self._provider_epoch())
                     or not cached.get("history_replayed")
                     or bool(cached.get("history_retry_at"))
                     or cached.get("error")
@@ -1124,7 +1115,7 @@ class CustomIndicatorData:
                     # bootstrap, or after a preparation loses its publication
                     # token. That result must not hide an absent compact seed
                     # until the periodic history reconciliation six hours later.
-                    or not self.live.has_seed(key, self.provider.memory_epoch())
+                    or not self.live.has_seed(key, self._provider_epoch())
                     or bool(cached.get("history_retry_at"))
                     or cached.get("error")
                     and not cached.get("native_witness_wait")
@@ -1206,7 +1197,7 @@ class CustomIndicatorData:
         with self._publication_lock, self._lock:
             if (
                 self._stop.is_set()
-                or self.provider.memory_epoch() != epoch
+                or self._provider_epoch() != epoch
                 or expected_generation is not None
                 and expected_generation != self._generation
             ):
@@ -1309,7 +1300,7 @@ class CustomIndicatorData:
                 or generation != self._generation
                 or job_key is not None
                 and not self.live.admitted(job_key)
-                or self.provider.memory_epoch() != epoch
+                or self._provider_epoch() != epoch
                 or self.publication_token((market, symbol)) != publication_epoch
             ):
                 raise ValueError("Native geçmiş talebi artık güncel değil.")
@@ -1436,7 +1427,7 @@ class CustomIndicatorData:
                 generation=generation,
                 job_key=key,
             )
-            if self.provider.memory_epoch() != epoch:
+            if self._provider_epoch() != epoch:
                 raise ValueError("Hesap değişti; yeni native geçmiş bekleniyor.")
             if publication_epoch != self.publication_token(key[:2]):
                 raise ValueError("Native geçmiş yenilendi; yeni tanıklarla hazırlık bekleniyor.")
@@ -1537,7 +1528,7 @@ class CustomIndicatorData:
                 result["error"]
                 and live_result
                 and live_result.get("live")
-                and self.live.has_seed(key, self.provider.memory_epoch())
+                and self.live.has_seed(key, self._provider_epoch())
             ):
                 # A history HTTP failure is not a live transport gap. Retain
                 # current quote/range/edge state and retry history at a bound.
@@ -1786,10 +1777,10 @@ class CustomIndicatorData:
                 publication_epoch != self.publication_token(updates[0][0][:2])
                 or live_generation != self.live._generation
                 or self._stop.is_set()
-                or expected_epoch != self.provider.memory_epoch()
+                or expected_epoch != self._provider_epoch()
             ):
                 return False
-            epoch = self.provider.memory_epoch()
+            epoch = self._provider_epoch()
             for key, config, point in updates:
                 prior = self._results.get(key)
                 continuity = f"{self._process_epoch}:{self._symbol_epochs.get(key[:2], 0)}"
@@ -1872,9 +1863,9 @@ class CustomIndicatorData:
                 )
         if result is None:
             return None, "waiting", "Gösterge için native mum verisi sırada."
-        memory_epoch = self.provider.memory_epoch()
+        memory_epoch = self._provider_epoch()
         if self._stop.is_set() or result["epoch"] != memory_epoch:
-            return result, "unknown", "TradingView bağlantısı değişti; yeni veri bekleniyor."
+            return result, "unknown", "Veri sağlayıcı bağlantısı değişti. Yeni veri bekleniyor."
         if result["error"]:
             return result, "unknown", result["error"]
         if (
@@ -1955,7 +1946,7 @@ class CustomIndicatorData:
                 "market_type": market_type,
                 "state": state,
                 "reason": reason,
-                "source": f"borsapy_tradingview:{'BIST' if market_type == 'BIST' else 'BINANCE'}",
+                "source": f"native_provider:{'BIST' if market_type == 'BIST' else 'BINANCE'}",
                 "received_at": _iso(result["received"]) if result else None,
                 "source_timestamp": _iso(result["source_time"]) if result else None,
                 "observation_price": result.get("live_price") if result else None,
@@ -2151,7 +2142,7 @@ class CustomIndicatorData:
                             if (
                                 self.live._enabled
                                 and trigger != "bar_close"
-                                and not self.live.has_seed(key, self.provider.memory_epoch())
+                                and not self.live.has_seed(key, self._provider_epoch())
                             ):
                                 reason = "native_refused" if refused else "seed_wait"
                                 break
@@ -2230,7 +2221,7 @@ class CustomIndicatorData:
             return "native_refused"
         if result is None:
             return "seed_wait"
-        if self._stop.is_set() or result["epoch"] != self.provider.memory_epoch():
+        if self._stop.is_set() or result["epoch"] != self._provider_epoch():
             return "account_or_transport_changed"
         if result.get("error"):
             return "history_or_continuity_error"
@@ -2317,7 +2308,7 @@ class CustomIndicatorData:
                 "history_worker_count": 1,
                 "calculation_worker_count": 1,
                 "connection_worker_count": 1,
-                "source": "borsapy_tradingview native BIST/BINANCE",
+                "source": "native_provider" if not self.provider_paused() else None,
                 "limits": {
                     "native_series": MAX_NATIVE_SERIES,
                     "native_rows": MAX_NATIVE_ROWS,

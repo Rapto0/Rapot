@@ -129,8 +129,8 @@ try {
   const research = await localFetch(origin + '/research');
   assert.equal(research.status, 200);
   assert.ok((await research.text()).includes('Araştırma'));
-  const researchProxy = await localFetch(origin + '/api/borsapy/catalog', { headers: { Authorization: 'Bearer local-research-smoke' } });
-  assert.deepEqual(await researchProxy.json(), { service: 'api', path: '/borsapy/catalog', authorization: 'Bearer local-research-smoke' });
+  const researchProxy = await localFetch(origin + '/api/research/saved', { headers: { Authorization: 'Bearer local-research-smoke' } });
+  assert.deepEqual(await researchProxy.json(), { service: 'api', path: '/research/saved', authorization: 'Bearer local-research-smoke' });
   // Exercise Next's actual async searchParams contract, not just the page function.
   for (const [query, symbol, market] of [
     ['symbol=BTCUSDT&market=Kripto', 'BTCUSDT', 'Kripto'],

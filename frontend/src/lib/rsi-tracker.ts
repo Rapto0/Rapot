@@ -85,7 +85,7 @@ export interface RsiCell {
 export interface RsiSnapshot {
     snapshot_version?: number
     closed_source?: string
-    source: "borsapy_tradingview" | "tradingview_binance"
+    source: string | null
     length: number
     observed_at: number
     rows: Record<string, {
@@ -104,7 +104,7 @@ export const RSI_CELL_STATUS: Record<RsiCellStatus, string> = {
     waiting: "Veri hazırlanıyor",
     insufficient: "Yetersiz mum geçmişi",
     capacity: "Takip kapasitesi dolu",
-    paused: "Veri erişimi duraklatıldı",
+    paused: "Veri kaynağı yok",
     unavailable: "Periyot verisi alınamadı",
 }
 

@@ -3,28 +3,24 @@ from __future__ import annotations
 from typing import Any
 
 from api.realtime import (
-    broadcast_bist_update,
     broadcast_kline,
     broadcast_ticker,
     broadcast_trade,
 )
-from settings import settings
 
-_providers: tuple[Any, Any] | None = None
+_provider: Any = None
 _status_state: dict[str, Any] = {}
 
 
 def get_realtime_status() -> dict[str, Any]:
     """Safe operational state; no SQL, provider response bodies or credentials."""
-    crypto, bist = _providers if _providers is not None else (None, None)
-    socket = getattr(crypto, "_ws", None)
+    socket = getattr(_provider, "_ws", None)
     return {
         "providers": {
             "started": bool(_status_state.get("market_realtime_ready")),
             "binance_connected": bool(socket is not None and not socket.closed),
-            "bist_running": bool(getattr(bist, "_running", False)),
-            "bist_source": "borsapy_tradingview" if settings.borsapy_use_for_bist else "legacy",
-            "bist_account_stream": "on_demand" if settings.borsapy_use_for_bist else None,
+            "bist_running": False,
+            "bist_source": "unavailable",
             "startup_failed": bool(_status_state.get("market_realtime_error")),
         },
     }
@@ -45,8 +41,8 @@ def _update_readiness(runtime_state: dict[str, Any]) -> None:
 
 async def start_realtime_services(*, runtime_state: dict[str, Any], logger: Any) -> None:
     """Start only market streams; retired signal history is never polled."""
-    global _providers, _status_state
-    if _providers is not None:
+    global _provider, _status_state
+    if _provider is not None:
         return
     _status_state = runtime_state
     runtime_state.update(
@@ -58,34 +54,17 @@ async def start_realtime_services(*, runtime_state: dict[str, Any], logger: Any)
 
     errors = []
     try:
-        from bist_service import bist_service
         from websocket_manager import ws_manager
 
-        # Authenticated BIST streams are demand-driven by the private gateway.
-        # Missing account setup is a connection state, not an API health failure.
-        legacy_bist = None if settings.borsapy_use_for_bist else bist_service
-        _providers = (ws_manager, legacy_bist)
+        _provider = ws_manager
         ws_manager.on("ticker", broadcast_ticker)
         ws_manager.on("kline", _on_kline)
         ws_manager.on("trade", _on_trade)
-        if legacy_bist is not None:
-            legacy_bist.on_update(broadcast_bist_update)
-
-        for name, provider in (("binance", ws_manager), ("bist", legacy_bist)):
-            if provider is None:
-                continue
-            try:
-                await provider.start()
-            except Exception as exc:
-                errors.append(f"{name}: {type(exc).__name__}: {exc}")
-                logger.exception("Market realtime provider failed to start: %s", name)
-                try:
-                    await provider.stop()
-                except Exception:
-                    logger.exception("Unable to clean up failed provider: %s", name)
+        await ws_manager.start()
     except Exception as exc:
         errors.append(f"{type(exc).__name__}: {exc}")
         logger.exception("Market realtime setup failed.")
+        await stop_realtime_services(runtime_state=runtime_state, logger=logger)
     except BaseException:
         await stop_realtime_services(runtime_state=runtime_state, logger=logger)
         raise
@@ -97,24 +76,18 @@ async def start_realtime_services(*, runtime_state: dict[str, Any], logger: Any)
 
 async def stop_realtime_services(*, runtime_state: dict[str, Any], logger: Any) -> None:
     """Stop every owned task and remove exactly the callbacks registered here."""
-    global _providers
+    global _provider
     runtime_state["market_realtime_ready"] = False
     try:
-        if _providers is not None:
-            ws_manager, bist_service = _providers
-            ws_manager.off("ticker", broadcast_ticker)
-            ws_manager.off("kline", _on_kline)
-            ws_manager.off("trade", _on_trade)
-            if bist_service is not None:
-                bist_service.off_update(broadcast_bist_update)
-            for provider in _providers:
-                if provider is None:
-                    continue
-                try:
-                    await provider.stop()
-                except Exception:
-                    logger.exception("Error stopping market realtime provider.")
+        if _provider is not None:
+            _provider.off("ticker", broadcast_ticker)
+            _provider.off("kline", _on_kline)
+            _provider.off("trade", _on_trade)
+            try:
+                await _provider.stop()
+            except Exception:
+                logger.exception("Error stopping Binance realtime provider.")
     finally:
-        _providers = None
+        _provider = None
         runtime_state["realtime_ready"] = False
     logger.info("Real-time services stopped")

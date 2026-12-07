@@ -13,7 +13,6 @@ import pytest
 import data_loader
 import infrastructure.time as clock
 import migrate_db
-from api.calendar_service import CalendarService
 from db_session import get_engine, get_session
 from infrastructure.persistence import ops_repository, signal_repository
 from models import AIAnalysis, BotStat, Order, ScanHistory, Signal, Trade
@@ -270,7 +269,7 @@ def test_provider_fetch_metadata_retains_offsetless_utc(
             }
         )
         monkeypatch.setattr(data_loader, "fetch_stock_data", lambda **_kwargs: raw)
-        frame = data_loader.get_bist_data("OFFLINE", use_borsapy=False)
+        frame = data_loader.get_bist_data("OFFLINE", historical=True)
     else:
         import yfinance
 
@@ -283,32 +282,6 @@ def test_provider_fetch_metadata_retains_offsetless_utc(
     assert frame is not None
     assert frame.attrs["fetched_at_iso"] == fixed_clock["now"].replace(tzinfo=None).isoformat()
     assert datetime.fromisoformat(frame.attrs["fetched_at_iso"]).tzinfo is None
-
-
-def test_calendar_metadata_and_cache_use_utc_and_refetch_at_boundary(
-    fixed_clock: dict[str, datetime],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = []
-    service = CalendarService()
-    service.cache_ttl_seconds = 60
-
-    def run(*_args: Any, **_kwargs: Any) -> pd.DataFrame:
-        calls.append(True)
-        return pd.DataFrame()
-
-    monkeypatch.setattr("api.calendar_service._utc_now", lambda: fixed_clock["now"])
-    monkeypatch.setattr(
-        "api.calendar_service.get_borsapy_gateway", lambda: SimpleNamespace(run_public=run)
-    )
-    first = service.get_economic_calendar()
-    assert first["meta"]["fetched_at"] == "2026-09-11T01:02:03.456789Z"
-    fixed_clock["now"] += timedelta(seconds=59)
-    assert service.get_economic_calendar()["meta"]["cache_hit"] is True
-    assert len(calls) == 1
-    fixed_clock["now"] += timedelta(seconds=1)
-    assert service.get_economic_calendar()["meta"]["fetched_at"] == "2026-09-11T01:03:03.456789Z"
-    assert len(calls) == 2
 
 
 @pytest.mark.parametrize(

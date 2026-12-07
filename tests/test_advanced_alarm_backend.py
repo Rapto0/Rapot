@@ -508,15 +508,15 @@ def test_private_history_is_memory_only(client, engine, monkeypatch):
     assert client.get("/advanced-alarms/history?symbol=THYAO&limit=1501").status_code == 422
 
     def paused(*args, **kwargs):
-        from application.services.borsapy_gateway import BorsapyGatewayError
+        from application.services.advanced_alarm_data_provider import BistDataUnavailable
 
-        raise BorsapyGatewayError("TradingView hesap koruması için duraklatıldı.", 503)
+        raise BistDataUnavailable("BIST veri kaynağı yapılandırılmadı.")
 
     monkeypatch.setattr(hub, "history", paused)
     response = client.get("/advanced-alarms/history?symbol=THYAO")
     assert response.status_code == 503
     assert response.headers["cache-control"] == "private, no-store"
-    assert "hesap koruması" in response.json()["detail"]
+    assert "yapılandırılmadı" in response.json()["detail"]
 
 
 def test_once_per_bar_first_false_arms_same_bar_and_invalid_boolean_breaks_continuity():

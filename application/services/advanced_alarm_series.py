@@ -165,7 +165,7 @@ def calculate_series(
             and market == "BIST"
             and frame.attrs.get("volume_verified") is not True
         ):
-            # borsapy fills an omitted native volume field with zero. An absent
+            # A provider may fill an omitted volume field with zero. An absent
             # entitlement must not satisfy a user's low/zero-volume condition.
             for item in values:
                 item[key] = None
@@ -225,7 +225,7 @@ def calculate_series(
         points=tuple(points),
         received=now,
         source_time=frame.index[-1].timestamp(),
-        source="borsapy_tradingview" if market == "BIST" else "binance",
+        source="bist_provider" if market == "BIST" else "binance",
         version=version,
         changed=now,
         gaps=tuple(gaps[-1:]),

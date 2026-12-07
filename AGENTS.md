@@ -1,5 +1,11 @@
 # AGENTS.md — Rapot kod tabanı rehberi
 
+**7 Aralık — Borsapy kaldırma.** Kullanıcı talimatıyla otomatik TradingView
+veri erişimi önce üretimde kapatıldı. Kaldırma değişikliği paket, veri
+uçları, hesap bağlantısı, taşıma kodu ve ek imaj yolunu kaldırır. Binance
+piyasa verisi, alarmlar, izleme listeleri ve kayıtlı araştırmalar korunur.
+Üretim kaynak ve ayrı kabul kaydı [devam planında](docs/RAPOT_DEVAM_PLANI.md).
+
 **25 Kasım Aşama 1–3 yayımlandı:** Güncel API/frontend kaynağı
 `6e489b52651920b05bfb07fb463d63942e65b425` (**16:37:07 UTC / 19:37:07 TSİ**
 yayın, **16:37:28 UTC** ayrı kabul; önceki ara yayınlar: Aşama 1 API/frontend

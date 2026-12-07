@@ -7,7 +7,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.routes.borsapy_market_routes import router
+from api.private_data_access import PrivateDataAccessMiddleware
+from api.routes.rsi_tracker_routes import router
 from application.services import advanced_alarm_market_data
 from application.services.custom_indicator_data import CustomIndicatorData, native_bars
 from application.services.custom_indicators.core import rsi_values
@@ -174,6 +175,7 @@ def test_display_only_labels_witnessed_rollover_closed_and_is_bounded():
 
 def test_private_route_rejects_unauthorized_or_excess_demand(monkeypatch, api_auth_users):
     app = FastAPI()
+    app.add_middleware(PrivateDataAccessMiddleware)
     app.include_router(router)
     calls = []
 
@@ -186,7 +188,7 @@ def test_private_route_rejects_unauthorized_or_excess_demand(monkeypatch, api_au
         "get_advanced_market_data",
         lambda: SimpleNamespace(custom=SimpleNamespace(tracker_snapshot=snapshot)),
     )
-    path = "/borsapy/market/rsi-tracker"
+    path = "/market/rsi-tracker"
     payload = {
         "view": "test-view-12345678",
         "market": "BIST",

@@ -35,7 +35,7 @@ test('shared market status returns guests to the current page after login', () =
     'react/jsx-runtime': jsxRuntime,
     'next/link': { default: props => React.createElement('a', props) },
     'next/navigation': { usePathname: () => pathname },
-    '@/lib/hooks/use-private-market': { usePrivateMarket: () => ({ allowed, connection: {} }) },
+    '@/lib/hooks/use-private-market': { usePrivateMarket: () => ({ allowed }) },
   });
   for (const current of ['/scanner', '/calendar', '/chart', '/', null]) {
     pathname = current;
@@ -43,29 +43,24 @@ test('shared market status returns guests to the current page after login', () =
     assert.ok(html.includes(`href="/login?next=${encodeURIComponent(current || '/')}"`), String(current));
   }
   allowed = true;
-  assert.match(renderToStaticMarkup(React.createElement(MarketDataStatus)), /href="\/research\?tab=connection"/);
+  assert.match(renderToStaticMarkup(React.createElement(MarketDataStatus)), /BIST canlı veri kaynağı yapılandırılmadı/);
 });
 
-test('private connection queries require an enabled admin and isolate their cache by session', () => {
-  let session = null, query;
+test('private market access is restricted to active admins and cache keys follow the session', () => {
+  let session = null;
   const hook = load('../src/lib/hooks/use-private-market.ts', {
     './use-session': { useSession: () => session },
-    '@/lib/api/borsapy-api': { fetchResearchConnection() { assert.fail('Queries are not executed during render'); } },
-    '@tanstack/react-query': { useQuery(options) { query = options; return {}; } },
   });
   assert.equal(hook.usePrivateMarket().allowed, false);
-  assert.equal(query.enabled, false);
   session = { user: { username: 'reader', is_admin: false }, expiresAt: 1 };
   assert.equal(hook.usePrivateMarket().allowed, false);
   session = { user: { username: 'admin', is_admin: true }, expiresAt: 2 };
   assert.equal(hook.usePrivateMarket().allowed, true);
-  const firstKey = [...query.queryKey];
+  assert.equal(hook.usePrivateMarket().sessionKey, 'admin:2');
   session = { ...session, expiresAt: 3 };
-  hook.usePrivateMarket();
-  assert.notDeepEqual([...query.queryKey], firstKey);
+  assert.equal(hook.usePrivateMarket().sessionKey, 'admin:3');
   session.user.disabled = true;
   assert.equal(hook.usePrivateMarket().allowed, false);
-  assert.equal(query.enabled, false);
 });
 const plain = value => JSON.parse(JSON.stringify(value));
 const now = 1_800_000_000_000;
@@ -121,7 +116,7 @@ test('partial and empty successful responses never carry omitted symbols forward
 
 test('waiting and stale metadata survives normalization without inventing a price or a realtime claim', () => {
   const quotes = plain(feed.normalizeMarketQuotes([
-    { symbol: 'THYAO', regularMarketPrice: null, regularMarketChangePercent: null, state: 'waiting', source: 'borsapy', realtime_verified: false, message: 'Veri bekleniyor' },
+    { symbol: 'THYAO', regularMarketPrice: null, regularMarketChangePercent: null, state: 'waiting', source: 'test-provider', realtime_verified: false, message: 'Veri bekleniyor' },
     { symbol: 'GARAN', regularMarketPrice: 0, regularMarketChangePercent: 0, state: 'stale', provider_time: '2026-10-02T15:00:00Z' },
   ], ['THYAO', 'GARAN']));
   assert.equal(quotes.THYAO.state, 'waiting');
@@ -132,7 +127,7 @@ test('waiting and stale metadata survives normalization without inventing a pric
   assert.equal(quotes.GARAN.provider_time, '2026-10-02T15:00:00Z');
 });
 
-test('market client separates BIST and Binance metric providers and never calls legacy fallback', async () => {
+test('market client sends Binance metrics and uses the shared candle contract', async () => {
   const calls = [];
   const abort = new AbortController();
   const api = load('../src/lib/api/market-api.ts', {
@@ -143,14 +138,14 @@ test('market client separates BIST and Binance metric providers and never calls 
     } },
   }, { URLSearchParams });
   const result = await api.fetchMarketMetrics(['BIST:THYAO', 'Kripto:BTCUSDT'], { signal: abort.signal });
-  assert.deepEqual(calls.map(call => call.url.pathname), ['/api/borsapy/market/metrics', '/api/borsapy/market/crypto-metrics']);
+  assert.deepEqual(calls.map(call => call.url.pathname), ['/api/market/metrics']);
   assert.ok(calls.every(call => call.options.signal === abort.signal));
-  assert.equal(result['BIST:THYAO'].latest_price, null);
+  assert.equal(Object.hasOwn(result, 'BIST:THYAO'), false);
   assert.equal(result['Kripto:BTCUSDT'].state, 'waiting');
   await api.fetchCandles('THYAO', 'BIST', '1h', 320, { signal: abort.signal });
   await api.fetchCandles('BTCUSDT', 'Kripto', '1h', 320, { signal: abort.signal });
-  assert.equal(calls[2].url.pathname, '/api/borsapy/candles/THYAO');
-  assert.equal(calls[3].url.pathname, '/api/candles/BTCUSDT');
+  assert.equal(calls[1].url.pathname, '/api/candles/THYAO');
+  assert.equal(calls[2].url.pathname, '/api/candles/BTCUSDT');
   const count = calls.length;
   await assert.rejects(api.fetchMarketMetrics(Array.from({ length: 51 }, (_, i) => `BIST:S${i}`)), /50/);
   await assert.rejects(api.fetchGlobalIndices(Array(51).fill('THYAO')), /50/);
@@ -482,6 +477,6 @@ test('the market API forwards the cancellation signal and repeated symbol query 
   await api.fetchGlobalIndices(['^GSPC', 'EURUSD=X'], { signal: controller.signal });
   assert.equal(request.options.signal, controller.signal);
   const url = new URL(request.url, 'https://example.invalid');
-  assert.equal(url.pathname, '/api/borsapy/market/indices');
+  assert.equal(url.pathname, '/api/market/indices');
   assert.deepEqual(url.searchParams.getAll('symbol'), ['^GSPC', 'EURUSD=X']);
 });

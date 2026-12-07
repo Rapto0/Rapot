@@ -89,7 +89,9 @@ def test_clean_runtime_matches_lock_without_requiring_development_packages(
 @pytest.mark.parametrize("name", verifier.RETIRED_FILES)
 def test_each_retired_runtime_file_blocks_even_when_unimported(clean, name):
     root, _ = clean
-    (root / name).write_text("# old runtime")
+    retired = root / name
+    retired.parent.mkdir(parents=True, exist_ok=True)
+    retired.write_text("# old runtime")
     with pytest.raises(verifier.VerificationError, match="retired_runtime_file_present"):
         verifier.verify(root, SHA)
 

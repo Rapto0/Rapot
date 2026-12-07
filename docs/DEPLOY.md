@@ -150,7 +150,7 @@ server SHA, image IDs and services. Local health alone does not prove TLS/login/
 API health is separate from proving that alarm evaluation and its market input are
 ready. Read authenticated `/advanced-alarms/status` and `/alarms` runtime metadata,
 including freshness/backlog/errors; do not create test rules or send Telegram as
-an implicit health check. The site AI and Borsapy scanner are user-requested features.
+an implicit health check. The manual AI workflow has its own acceptance.
 
 For this transition, the deployment plan must remove the obsolete `bot` service
 and its image override without changing the protected middleware/PostgreSQL runtime,
@@ -208,6 +208,10 @@ reserve. Exact evidence hashes and acceptance boundaries are in the
 [continuation plan](RAPOT_DEVAM_PLANI.md#son-üretim-ve-yayın-kanıtları).
 
 ### Historical Borsapy runtime extension
+
+The 7 December 2026 removal deletes these build inputs and the publication job.
+This section records the former workflow and its verification. Use the ordinary
+clean API and frontend build for the removal release.
 
 The following recipe and dated evidence belong to the former runtime. They do not
 authorize retaining removed dependencies or bypassing changed `Dockerfile` guards.

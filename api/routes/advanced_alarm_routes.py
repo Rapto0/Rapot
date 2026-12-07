@@ -13,11 +13,11 @@ from api.auth import User, get_current_admin_user
 from api.rate_limit import limiter
 from api.routes.alarm_routes import AlarmSymbol
 from application.services.advanced_alarm_conditions import prepare_condition, validate_condition
+from application.services.advanced_alarm_data_provider import BistDataUnavailable
 from application.services.advanced_alarm_service import (
     get_advanced_alarm_engine,
     telegram_configured,
 )
-from application.services.borsapy_gateway import BorsapyGatewayError
 from infrastructure.repositories import advanced_alarm_repository as repository
 
 
@@ -227,8 +227,8 @@ def history(
         return get_advanced_alarm_engine().hub.history(
             selected.symbol, market_type=selected.market_type, timeframe=timeframe, limit=limit
         )
-    except BorsapyGatewayError as exc:
-        raise HTTPException(exc.status_code, str(exc)) from None
+    except BistDataUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
 
 
 @router.post("/watchlists", status_code=201)

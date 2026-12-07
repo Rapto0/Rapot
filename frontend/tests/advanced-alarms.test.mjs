@@ -187,15 +187,14 @@ function harness({ allowed = true, ruleRows = [], listRows = [], localLists = []
 
 test('provider pause is visible outside collapsed details and does not alter saved alarms', () => {
   const view = harness({ marketStatus: { state: 'provider_paused' } });
-  const banner = view.elements().find(element => element.props.role === 'alert' && /hesap koruması/.test(text(element)));
+  const banner = view.elements().find(element => element.props.role === 'alert' && /BIST canlı veri kaynağı/.test(text(element)));
   assert.ok(banner);
-  assert.match(text(banner), /alarmlar şu anda değerlendirilmez/);
-  assert.match(text(banner), /ayarlarınız korunuyor/);
+  assert.match(text(banner), /alarmlar değerlendirme yapamıyor/);
   const detailElements = view.elements().filter(element => element.type === 'details').flatMap(allElements);
   assert.ok(!detailElements.includes(banner));
   assert.deepEqual(view.requests, []);
-  assert.doesNotMatch(harness().text(), /hesap koruması için duraklatıldı/);
-  assert.doesNotMatch(harness({ allowed: false, marketStatus: { state: 'provider_paused' } }).text(), /hesap koruması için duraklatıldı/);
+  assert.doesNotMatch(harness().text(), /BIST canlı veri kaynağı yapılandırılmadı/);
+  assert.doesNotMatch(harness({ allowed: false, marketStatus: { state: 'provider_paused' } }).text(), /BIST canlı veri kaynağı yapılandırılmadı/);
 });
 
 test('custom worker status separates pending results from standard chart history and cache totals', () => {

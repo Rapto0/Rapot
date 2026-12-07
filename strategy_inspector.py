@@ -140,7 +140,7 @@ def normalize_market_type(market_type: str | None) -> str | None:
 def _load_market_data(symbol: str, market_type: str) -> tuple[str, str, pd.DataFrame | None]:
     if market_type == "BIST":
         normalized_symbol = symbol.replace(".IS", "")
-        return normalized_symbol, "BIST", get_bist_data(normalized_symbol)
+        return normalized_symbol, "BIST", get_bist_data(normalized_symbol, historical=True)
 
     normalized_symbol = symbol
     if not normalized_symbol.endswith(("USDT", "BTC", "TRY")):

@@ -10,25 +10,16 @@ from typing import Any
 import pandas as pd
 
 from application.services.bist_share_universe import share_universe
-from application.services.borsapy_gateway import get_borsapy_gateway
 
-PERIODS = {
-    "1m": "5d",
-    "5m": "1mo",
-    "15m": "3mo",
-    "30m": "6mo",
-    "1h": "6mo",
-    "4h": "6mo",
-    "1d": "2y",
-    "1wk": "10y",
-    "1mo": "max",
-}
 MAX_PUBLIC_CLIENTS = 5  # Four fixed history workers plus the quote/connection worker.
 
 
+class BistDataUnavailable(RuntimeError):
+    """The live BIST market has no configured data provider."""
+
+
 class NativeMarketProvider:
-    def __init__(self, gateway=None, *, client_factory: Callable | None = None):
-        self.gateway = gateway or get_borsapy_gateway()
+    def __init__(self, *, client_factory: Callable | None = None):
         self._client_factory = client_factory
         self._clients: dict[threading.Thread, Any] = {}
         self._clients_lock = threading.Lock()
@@ -87,13 +78,13 @@ class NativeMarketProvider:
             self._close_client(client)
 
     def epoch(self) -> int:
-        return self.gateway.data_epoch()
+        return 0
 
     def memory_epoch(self) -> int:
-        return self.gateway.memory_epoch()
+        return 0
 
-    def tradingview_paused(self) -> bool:
-        return not self.gateway.tradingview_enabled
+    def bist_unavailable(self) -> bool:
+        return True
 
     def universe(self) -> list[str]:
         return list(self._share_universe.symbols)
@@ -109,28 +100,18 @@ class NativeMarketProvider:
     def universe_metadata(self) -> dict:
         return self._share_universe.metadata()
 
-    def open_quotes(self, symbols: list[str], callback):
-        return self.gateway.create_alarm_quote_stream(symbols, callback)
-
-    def reset_auth(self, epoch: int) -> None:
-        self.gateway.reset_alarm_auth(epoch)
-
     def history(self, symbol: str, market_type: str, timeframe: str) -> pd.DataFrame:
         if market_type == "BIST":
-            frame = self.gateway.alarm_history(
-                symbol, interval=timeframe, period=PERIODS[timeframe]
-            )
-        else:
-            # Binance is explicit: borsapy/BtcTurk is never a crypto substitute.
-            interval = {"1wk": "1w", "1mo": "1M"}.get(timeframe, timeframe)
-            raw = self._public_request("get_klines", symbol=symbol, interval=interval, limit=500)
-            frame = pd.DataFrame(
-                [[row[1], row[2], row[3], row[4], row[5]] for row in raw],
-                index=pd.to_datetime([row[0] for row in raw], unit="ms", utc=True),
-                columns=["Open", "High", "Low", "Close", "Volume"],
-                dtype=float,
-            )
-            frame.attrs["source"] = "binance"
+            raise BistDataUnavailable("BIST mumları için veri kaynağı yapılandırılmadı.")
+        interval = {"1wk": "1w", "1mo": "1M"}.get(timeframe, timeframe)
+        raw = self._public_request("get_klines", symbol=symbol, interval=interval, limit=500)
+        frame = pd.DataFrame(
+            [[row[1], row[2], row[3], row[4], row[5]] for row in raw],
+            index=pd.to_datetime([row[0] for row in raw], unit="ms", utc=True),
+            columns=["Open", "High", "Low", "Close", "Volume"],
+            dtype=float,
+        )
+        frame.attrs["source"] = "binance"
         frame.attrs["timeframe"] = timeframe
         return frame
 

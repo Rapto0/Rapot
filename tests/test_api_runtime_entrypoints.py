@@ -11,7 +11,7 @@ import pytest
 
 import api.main as api_main
 import db_session
-from application.services import borsapy_gateway, borsapy_market_data, server_alarm_service
+from application.services import server_alarm_service
 from infrastructure.persistence import ops_repository
 from scripts import runtime
 from settings import Settings
@@ -100,16 +100,6 @@ async def test_lifespan_owns_website_alarm_startup_and_shutdown(monkeypatch, fai
                 raise RuntimeError("synthetic startup failure")
 
         monkeypatch.setattr(api_main, name, operation)
-    monkeypatch.setattr(
-        borsapy_gateway,
-        "get_borsapy_gateway",
-        lambda: SimpleNamespace(close=lambda: seen.append("gateway_close")),
-    )
-    monkeypatch.setattr(
-        borsapy_market_data,
-        "get_borsapy_market_data",
-        lambda: SimpleNamespace(close=lambda: seen.append("market_close")),
-    )
     calls = refuse_retired_imports(monkeypatch)
     if fail_advanced_start:
         with pytest.raises(RuntimeError, match="synthetic startup"):
@@ -127,8 +117,6 @@ async def test_lifespan_owns_website_alarm_startup_and_shutdown(monkeypatch, fai
     if not fail_advanced_start:
         expected.append("serving")
     expected += ["stop_advanced_alarms", "stop_server_alarms", "_stop_realtime_services"]
-    if not fail_advanced_start:
-        expected += ["market_close", "gateway_close"]
     assert seen == expected
     assert calls == []
 

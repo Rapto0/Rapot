@@ -29,15 +29,10 @@ def test_frontend_has_no_hardcoded_local_backend_urls():
     )
 
 
-def test_economic_calendar_page_uses_shared_api_client():
-    source = ECONOMIC_CALENDAR_PAGE.read_text(encoding="utf-8", errors="ignore")
-
-    assert (
-        'import { fetchEconomicCalendar, type EconomicCalendarEvent } from "@/lib/api/client"'
-        in source
-    )
-    assert "queryFn: ({ signal }) => fetchEconomicCalendar(" in source
-    assert "http://localhost:8000" not in source
+def test_unconfigured_economic_calendar_shows_status_without_polling():
+    source = ECONOMIC_CALENDAR_PAGE.read_text(encoding="utf-8")
+    assert "Ekonomik takvim için veri kaynağı yapılandırılmadı." in source
+    assert "useQuery(" not in source
 
 
 def test_api_client_normalizes_public_base_urls():

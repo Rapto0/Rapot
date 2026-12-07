@@ -1,7 +1,7 @@
 # Rapot
 
-Rapot provides BIST and crypto charts, on-demand Borsapy screening, COMBO/HUNTER
-indicators, manual Gemini analysis and persistent server alarms through a Next.js
+Rapot provides Binance crypto charts, BIST watchlists, COMBO/HUNTER indicators,
+manual Gemini analysis and persistent server alarms through a Next.js
 dashboard and Python/FastAPI API. Telegram is optional for alarms explicitly created
 on the site. A separate Binance Spot middleware handles TradingView webhooks and
 order accounting.
@@ -30,7 +30,7 @@ separates this acceptance from live-market and full-session capacity claims; the
 
 | Component | Entry points and data |
 |---|---|
-| On-demand screening | `/scanner` and `/research` → Borsapy research API; no scheduled Telegram scanner |
+| Market workspace | `/scanner` lists symbols and watchlists. `/research` shows saved work. |
 | Signal engine | `signals.py`, `strategy_inspector.py`, `data_loader.py` |
 | Historical signal compatibility | `application/scanner/`, `domain/events/`, `infrastructure/persistence/`; preserved without an automatic bot entry point |
 | Main API | `api/main.py`, `api/routes/` → `application/services/` → `infrastructure/repositories/` |
@@ -43,7 +43,7 @@ Main dashboard trades/stats and middleware orders/positions are separate dataset
 The dashboard prioritizes server watchlists and alarms. `/signals` redirects to
 `/alarms`; legacy signal/scan REST endpoints return authenticated `410` and are
 excluded from OpenAPI. Trades remain readable; `/stats` contains trade metrics.
-Interactive Borsapy screening and user-created COMBO/HUNTER alarms remain available.
+BIST live prices, native indicator data, and the economic calendar require a configured feed.
 The `/alarms` page manages 1,000 each of price, technical and watchlist alarms,
 including compound conditions and intrabar or confirmed-candle triggers. The API
 owns bounded market tracking and evaluation even when the browser is closed;
@@ -82,7 +82,7 @@ the supported dashboard is Next.js. Tests additionally use httpx2 for Starlette'
 TestClient; application SDKs still use httpx. Both transports are blocked from
 external I/O in the isolated test harness.
 The stack includes FastAPI, SQLAlchemy, pandas/NumPy/ta, python-binance,
-isyatirimhisse/yfinance, Borsapy, google-genai, cryptography, Alembic and psycopg.
+isyatirimhisse/yfinance, google-genai, cryptography, Alembic and psycopg.
 Gemini uses `google.genai` first; the old SDK is an optional code fallback.
 The locked environment uses the `ta` compatibility accessor in `signals.py`;
 installing optional `pandas_ta` can change the calculation path.
@@ -103,14 +103,10 @@ Install the selected Python 3.12 / Node 20.20.2 / npm 10.9.9 development environ
    database path. `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` may remain empty; set both
    only if you want Telegram delivery for explicitly enabled website alarms.
    Tests below need none of these real credentials.
-3. Optional AI uses `GEMINI_API_KEY` with `AI_ENABLED`. BIST charts and the default
-   BIST history/daily-alarm source use the server-side Borsapy/TradingView connection
-   configured by an admin in `/research`. `BORSAPY_USE_FOR_BIST` defaults to true;
-   false explicitly selects legacy history/daily-alarm providers. Provider or account
-   failure never silently selects a different BIST source. The economic calendar
-   uses public Borsapy/Doviz.com data without Finnhub or TradingView credentials.
-   Binance market data preserves its exchange identity and does not require enabling
-   the middleware's order execution.
+3. Optional AI uses `GEMINI_API_KEY` with `AI_ENABLED`. Binance supplies crypto
+   prices and candles independently of order execution. The dashboard shows the
+   unavailable state for BIST live data, native RSI and the economic calendar.
+   Explicit legacy historical queries remain available through their existing API option.
 4. Run services with the selected virtual environment activated:
    - API: `python -m uvicorn api.main:app --reload --port 8000`
    - Frontend, in `frontend/`: `npm ci`, then `npm run dev`
@@ -194,16 +190,12 @@ input guards; those guards must not be bypassed.
   | `GET /logs` | Admin JWT; 1–500 rows | 30/minute |
   | `GET /ops/strategy-inspector` | Admin JWT | 30/minute |
   | `GET /market/analysis`, `GET /api/market/analysis` | Admin JWT | Shared 2/minute |
-  | `/borsapy/*` research, saved inputs and provider connections | Admin JWT; private, no-store | Query 20/minute; candles 30/minute; stream 120/minute |
+  | GET /research/saved and POST /market/rsi-tracker | Admin JWT; private, no-store | 30/minute and 40/minute |
   | Other personal dashboard HTTP reads and actions | Admin JWT; private, no-store | Route-specific |
   | Backend WebSocket / SSE data | Admin JWT; rechecked during delivery | WS auth within 5 seconds |
 
-- The private `/research` workspace exposes the reviewed borsapy feature catalog;
-  `/chart`, dashboard quotes and watchlists use authenticated BIST TradingView data
-  through Borsapy. Provider credentials
-  are encrypted on the server and are never returned to the browser. See the
-  [integration contract](docs/BORSAPY_INTEGRATION.md) for feature coverage and pending
-  live-market acceptance.
+- Saved research remains visible only to its owner through the private research archive.
+  The retired provider has no active account configuration or data route in this release.
 
 - Main API HTTP access defaults to admin-only, including stored analyses and market
   data. Only `/`, `/health`, `/auth/token`, `/auth/me`, `/docs`, `/redoc` and

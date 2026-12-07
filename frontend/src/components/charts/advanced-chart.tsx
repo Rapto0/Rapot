@@ -8,7 +8,6 @@ import type { ISeriesApi, Time } from "lightweight-charts"
 import {
     fetchBistSymbols,
     fetchCryptoSymbols,
-    fetchEconomicCalendar,
     fetchTicker,
 } from "@/lib/api/client"
 import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
@@ -17,7 +16,6 @@ import { useLastMarketQuote, useMarketSnapshot } from "@/lib/hooks/use-market-sn
 import { useSession, useSessionChecked } from "@/lib/hooks/use-session"
 import { finiteNumber } from "@/lib/market-feed"
 import { MarketDataStatus } from "@/components/market-data-status"
-import { BORSAPY_INTERVALS, borsapyVolumeWarning, mergeBorsapyCandles } from "@/lib/api/borsapy-chart-api"
 import { paintPriceBars, type PriceBar } from "@/lib/chart-price-series"
 import { ServerWatchlistPanel } from "./server-watchlist-panel"
 import { ChartDataError, hasDisplayableCandles } from "./chart-data-error"
@@ -87,10 +85,8 @@ import {
     TIMEFRAME_CATEGORIES,
     WATCHLIST_PANEL_STORAGE_KEY,
     WATCHLIST_STORAGE_KEY,
-    WATCHLIST_UTILITY_CALENDAR_REFRESH_MS,
     WATCHLIST_UTILITY_ITEMS,
     buildMarkerHash,
-    buildUtilityCalendarItems,
     chartColors,
     formatTime,
     getDefaultActiveIndicators,
@@ -130,7 +126,6 @@ const EMPTY_CANDLES: Candle[] = []
 const EMPTY_WORKER_RESULT: WorkerComputationState = {
     requestId: 0, computeMs: 0, panes: {}, overlays: { combo: [], hunter: [] },
 }
-const INITIAL_BIST_CANDLES = 160
 
 interface ChartPageProps {
     initialSymbol?: string
@@ -156,9 +151,9 @@ export function AdvancedChartPage({
     const [timeframe, setTimeframe] = useState("1d")
     const session = useSession()
     const sessionChecked = useSessionChecked()
-    const useBorsapy = marketType === "BIST"
-    const canUseBorsapy = Boolean(session?.user.is_admin && !session.user.disabled)
-    const bistTimeframes = useBorsapy ? BORSAPY_INTERVALS : BIST_ALLOWED_TIMEFRAMES
+    const isBist = marketType === "BIST"
+    const isAdmin = Boolean(session?.user.is_admin && !session.user.disabled)
+    const bistTimeframes = BIST_ALLOWED_TIMEFRAMES
     const [showSymbolSearch, setShowSymbolSearch] = useState(false)
     const [showTimeframeMenu, setShowTimeframeMenu] = useState(false)
     const [searchQuery, setSearchQuery] = useState("")
@@ -174,7 +169,6 @@ export function AdvancedChartPage({
     const [watchlistSource, setWatchlistSource] = useState<"server" | "local">("server")
     const [watchlistNotice, setWatchlistNotice] = useState<string | null>(null)
     const [watchlistDialog, setWatchlistDialog] = useState<WatchlistDialogState>(null)
-    const [serverClockLabel, setServerClockLabel] = useState("--")
     const [watchlistAlarmRules, setWatchlistAlarmRules] = useState<WatchlistAlarmRule[]>([])
     // Indicator state
     const [showIndicatorSearch, setShowIndicatorSearch] = useState(false)
@@ -331,13 +325,6 @@ export function AdvancedChartPage({
 
     const onDrawingMode = useCallback((active: boolean) => setActiveTool(active ? "drawing" : "none"), [])
     const onDrawingCountChange = useCallback((count: number) => { hasProjectedDrawingsRef.current = count > 0 }, [])
-
-    useEffect(() => {
-        const updateClock = () => setServerClockLabel(new Date().toLocaleString("tr-TR"))
-        updateClock()
-        const timer = window.setInterval(updateClock, 1000)
-        return () => window.clearInterval(timer)
-    }, [])
 
     useEffect(() => () => {
         if (overlaySyncRafRef.current !== null) window.cancelAnimationFrame(overlaySyncRafRef.current)
@@ -534,8 +521,8 @@ export function AdvancedChartPage({
         }
     }, [activeIndicators, indicatorStateHydrated])
 
-    const { history, stream: chartStream, streamEnabled, historySupported, scope: chartScope } =
-        useChartCandles(symbol, marketType, timeframe, canUseBorsapy, session?.user.username, session?.expiresAt)
+    const { history, historySupported, scope: chartScope } =
+        useChartCandles(symbol, marketType, timeframe, isAdmin, session?.user.username, session?.expiresAt)
     const {
         data: candlesResponse,
         isError: isCandlesError,
@@ -553,7 +540,7 @@ export function AdvancedChartPage({
         queryKey: ['bist-symbols'],
         queryFn: ({ signal }) => fetchBistSymbols(signal),
         staleTime: 300000,
-        enabled: canUseBorsapy,
+        enabled: isAdmin,
     })
 
     // Fetch all Binance USDT pairs
@@ -561,7 +548,7 @@ export function AdvancedChartPage({
         queryKey: ['binance-symbols'],
         queryFn: async () => (await fetchCryptoSymbols()).symbols,
         staleTime: 3600000,
-        enabled: canUseBorsapy,
+        enabled: isAdmin,
     })
 
     // Fetch BIST tickers for watchlist
@@ -569,7 +556,7 @@ export function AdvancedChartPage({
         queryKey: ['watchlist-ticker', session?.user.username, session?.expiresAt],
         queryFn: fetchTicker,
         refetchInterval: 30000,
-        enabled: canUseBorsapy && showRightPanel && watchlistSource === "local",
+        enabled: isAdmin && showRightPanel && watchlistSource === "local",
     })
 
     const activeWatchlistBistSymbolsForQuery = useMemo(() => {
@@ -587,33 +574,7 @@ export function AdvancedChartPage({
     }, [watchlists, activeWatchlistId])
 
     const { data: activeWatchlistBistQuotes, refetch: refetchActiveWatchlistBistQuotes } =
-        useMarketSnapshot(canUseBorsapy && showRightPanel && watchlistSource === "local" ? activeWatchlistBistSymbolsForQuery : [])
-
-    const utilityCalendarRange = useMemo(() => {
-        const now = new Date()
-        const from = now.toISOString().slice(0, 10)
-        const toDate = new Date(now)
-        toDate.setDate(toDate.getDate() + 7)
-        const to = toDate.toISOString().slice(0, 10)
-        return { from, to }
-    }, [])
-
-    const {
-        data: utilityCalendarResponse,
-        isFetching: isUtilityCalendarFetching,
-        dataUpdatedAt: utilityCalendarUpdatedAt,
-        refetch: refetchUtilityCalendar,
-    } = useQuery({
-        queryKey: ['chart-watchlist-calendar', session?.user.username, session?.expiresAt, utilityCalendarRange.from, utilityCalendarRange.to],
-        queryFn: ({ signal }) =>
-            fetchEconomicCalendar({
-                from_date: utilityCalendarRange.from,
-                to_date: utilityCalendarRange.to,
-            }, { signal }),
-        refetchInterval: WATCHLIST_UTILITY_CALENDAR_REFRESH_MS,
-        staleTime: 30_000,
-        enabled: canUseBorsapy,
-    })
+        useMarketSnapshot(isAdmin && showRightPanel && watchlistSource === "local" ? activeWatchlistBistSymbolsForQuery : [])
 
     const watchlistCryptoSymbols = useMemo(() => {
         const symbols = new Set<string>()
@@ -632,7 +593,7 @@ export function AdvancedChartPage({
 
     // Live crypto prices for watchlist
     const cryptoFeed = useBinanceTickerFeed(watchlistCryptoSymbols, {
-        paused: !canUseBorsapy,
+        paused: !isAdmin,
         flushIntervalMs: 320,
     })
     const cryptoPrices = cryptoFeed.prices
@@ -640,11 +601,7 @@ export function AdvancedChartPage({
     const hasFullHistory = useMemo(() => hasDisplayableCandles(candlesResponse?.candles ?? EMPTY_CANDLES), [candlesResponse?.candles])
     const candles: Candle[] = useMemo(() => {
         if (!historySupported) return EMPTY_CANDLES
-        const historyCandles = hasFullHistory ? candlesResponse?.candles ?? EMPTY_CANDLES : EMPTY_CANDLES
-        const merged = streamEnabled
-            ? mergeBorsapyCandles(historyCandles, chartStream.data?.candles ?? [])
-            : historyCandles
-        const rawCandles = streamEnabled && !hasFullHistory ? merged.slice(-INITIAL_BIST_CANDLES) : merged
+        const rawCandles = hasFullHistory ? candlesResponse?.candles ?? EMPTY_CANDLES : EMPTY_CANDLES
         if (rawCandles.length === 0) return EMPTY_CANDLES
 
         const deduped = new Map<number, Candle>()
@@ -656,17 +613,14 @@ export function AdvancedChartPage({
         return Array.from(deduped.entries())
             .sort((a, b) => a[0] - b[0])
             .map((entry) => entry[1])
-    }, [historySupported, hasFullHistory, candlesResponse?.candles, streamEnabled, chartStream.data?.candles])
+    }, [historySupported, hasFullHistory, candlesResponse?.candles])
     // Query keys include symbol, market, timeframe and session; only this selection's
-    // merged history/stream may keep a failed refresh from covering the chart.
+    // history may keep a failed refresh from covering the chart.
     const hasChartCandles = useMemo(() => hasDisplayableCandles(candles), [candles])
-    const previewOnly = hasChartCandles && !hasFullHistory
     const calculationCandles = hasFullHistory ? candles : EMPTY_CANDLES
     const workerComputationState = hasFullHistory && workerResult?.scope === chartScope
         ? workerResult : EMPTY_WORKER_RESULT
-    const volumeWarning = useBorsapy && hasChartCandles
-        ? borsapyVolumeWarning(candlesResponse?.volume_quality, chartStream.data?.volume_quality) : null
-    const dataSource = previewOnly ? chartStream.data?.source || "TradingView / Borsapy" : candlesResponse?.source || "loading"
+    const dataSource = isBist ? "Veri kaynağı yok" : candlesResponse?.source || "Binance"
 
     const signalsSignature = useMemo(() => {
         if (!showSignals || signals.length === 0) return "signals-off"
@@ -812,7 +766,7 @@ export function AdvancedChartPage({
     const candleClose = candles.at(-1)?.close
     const candlePrice = finiteNumber(candleClose) ? candleClose : undefined
     const prevPrice = candles.at(-2)?.close
-    const lastBistPrice = useLastMarketQuote(useBorsapy && canUseBorsapy && candlePrice == null ? `${symbol.toUpperCase()}.IS` : "")
+    const lastBistPrice = useLastMarketQuote(isBist && isAdmin && candlePrice == null ? `${symbol.toUpperCase()}.IS` : "")
     const lastBistPriceTime = timeFormatters.timeFormatter(lastBistPrice?.provider_time)
     const cryptoSymbol = symbol.toUpperCase()
     const cryptoPrice = marketType === "Kripto" ? cryptoPrices[cryptoSymbol]?.price : undefined
@@ -1338,7 +1292,7 @@ export function AdvancedChartPage({
         const map = new Map<string, { priceText: string; change: number; status?: string; providerTime?: string | null }>()
         for (const ticker of bistTickers || []) {
             const quote = {
-                status: ticker.message || ticker.source || "Borsapy / TradingView",
+                status: ticker.message || ticker.source || "BIST veri kaynağı yok",
                 providerTime: ticker.provider_time,
                 priceText: ticker.price?.toFixed(2) || "---",
                 change: ticker.changePercent ?? Number.NaN,
@@ -1349,7 +1303,7 @@ export function AdvancedChartPage({
         for (const [raw, quote] of Object.entries(activeWatchlistBistQuotes ?? {})) {
             const normalized = raw.endsWith(".IS") ? raw.slice(0, -3) : raw
             const payload = {
-                status: quote.message || quote.source || "Borsapy / TradingView",
+                status: quote.message || quote.source || "BIST veri kaynağı yok",
                 providerTime: quote.provider_time,
                 priceText: quote.value?.toFixed(2) ?? "---",
                 change: quote.change ?? Number.NaN,
@@ -1386,19 +1340,6 @@ export function AdvancedChartPage({
         [watchlistAlarmRules, activeWatchlist]
     )
 
-    const utilityCalendarItems = useMemo(
-        () => buildUtilityCalendarItems(utilityCalendarResponse?.events ?? []),
-        [utilityCalendarResponse]
-    )
-
-    const utilityCalendarUpcoming = useMemo(() => {
-        return utilityCalendarItems.slice(0, 8)
-    }, [utilityCalendarItems])
-
-    const utilityCalendarUpdatedLabel = useMemo(() => {
-        if (!utilityCalendarUpdatedAt) return "--"
-        return new Date(utilityCalendarUpdatedAt).toLocaleString("tr-TR")
-    }, [utilityCalendarUpdatedAt])
 
 
     const updateActiveWatchlist = useCallback(
@@ -1884,9 +1825,7 @@ export function AdvancedChartPage({
 
                     {/* Timeframe & Controls */}
                     <div className="flex flex-wrap items-center gap-3">
-                        {marketType === "BIST" && <span className="text-xs text-muted-foreground">Borsapy / TradingView</span>}
                         <span className="rounded border border-border px-2 py-1 text-xs text-muted-foreground">{timeFormatters.label}</span>
-                        {useBorsapy && sessionChecked && <Link className="text-xs text-primary underline" href={canUseBorsapy ? "/research?tab=connection" : "/login?next=%2Fchart"}>{canUseBorsapy ? "Hesap bağlantısı" : "Grafik için yönetici girişi"}</Link>}
                         {/* Quick Timeframes */}
                         <div className="flex items-center bg-muted/30 rounded-sm p-1">
                             {availableQuickTimeframes.map((tf) => (
@@ -2068,12 +2007,6 @@ export function AdvancedChartPage({
                     <ChartDataError mode="refresh" message={candlesErrorMessage}
                         fetching={isCandlesFetching} onRetry={() => void refetchCandles()} />
                 )}
-                {previewOnly && !isCandlesError && <p role="status" className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
-                    {history.isPending || isCandlesFetching
-                        ? "Son mumlar gösteriliyor · Gösterge geçmişi yükleniyor"
-                        : "Son mumlar gösteriliyor · Gösterge geçmişi bulunamadı"}
-                </p>}
-
                 {/* Chart Area */}
                 <div className={cn("relative flex-1 min-h-[320px] overflow-hidden", visiblePanelIndicators.length > 0 && "mb-3")}>
                     {visibleOverlayIndicators.length > 0 && (
@@ -2127,7 +2060,7 @@ export function AdvancedChartPage({
                         style={{ touchAction: 'none' }}
                     />
 
-                    {canUseBorsapy && <ChartDrawingTools
+                    {isAdmin && <ChartDrawingTools
                         key={`${marketType}:${symbol}:${timeframe}:${session?.user.username ?? "anonymous"}`}
                         chartRef={chartInstance}
                         seriesRef={seriesInstance}
@@ -2169,12 +2102,11 @@ export function AdvancedChartPage({
                 <CustomIndicatorPanel symbol={symbol} market={marketType} timeframe={timeframe} />
 
                 {/* Status Bar */}
-                <MarketDataStatus compact metadata={marketType === "Kripto" ? { ...candlesResponse, source: "Binance" } : candlesResponse} />
-                {volumeWarning && <p role="status" className="shrink-0 border-t border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">{volumeWarning}</p>}
+                <MarketDataStatus compact metadata={marketType === "Kripto" ? { ...candlesResponse, source: "Binance" } : { message: "BIST mumları için veri kaynağı yapılandırılmadı." }} />
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-border/30 text-xs text-muted-foreground">
                     <div className="flex flex-wrap items-center gap-4">
-                        <span className="flex items-center gap-1.5">{!sessionChecked ? "Oturum kontrol ediliyor…" : useBorsapy
-                            ? !canUseBorsapy ? "Yönetici girişi gerekli" : chartStream.isError ? "Akış alınamadı · son mumlar gösteriliyor" : chartStream.data?.message || "TradingView akışı bekleniyor"
+                        <span className="flex items-center gap-1.5">{!sessionChecked ? "Oturum kontrol ediliyor…" : isBist
+                            ? "BIST mumları için veri kaynağı yapılandırılmadı."
                             : isCandlesError ? hasChartCandles ? "Yenileme başarısız · son mumlar gösteriliyor" : "Veri alınamadı" : isCandlesFetching ? "Güncelleniyor" : "Periyodik veri"}</span>
                         <span>{candles.length} mum</span>
                         <span>Periyot: {currentTimeframeLabel}</span>
@@ -2182,7 +2114,6 @@ export function AdvancedChartPage({
                     </div>
                     <div className="flex items-center gap-4">
                         <span>Kaynak: {dataSource}</span>
-                        <span className="text-primary/60">TradingView Charts</span>
                     </div>
                 </div>
             </div>
@@ -2335,7 +2266,7 @@ export function AdvancedChartPage({
                                         : row.rawSymbol
                                 const change = quote?.change ?? Number.NaN
                                 const priceText = quote?.priceText ?? "---"
-                                const quoteStatus = row.marketType === "Kripto" ? "Binance · USDT" : bistQuoteMap.get(row.rawSymbol)?.status || "Borsapy · veri bekleniyor"
+                                const quoteStatus = row.marketType === "Kripto" ? "Binance · USDT" : bistQuoteMap.get(row.rawSymbol)?.status || "BIST veri kaynağı yok"
                                 const quoteTime = row.marketType === "BIST" ? bistQuoteMap.get(row.rawSymbol)?.providerTime : null
 
                                 return (
@@ -2494,61 +2425,8 @@ export function AdvancedChartPage({
                                 )}
                                 {activeUtilityPanel === "calendar" && (
                                     <div className="space-y-2 text-muted-foreground">
-                                        <div className="flex items-center justify-between">
-                                            <span>Ekonomik takvim · Borsapy</span>
-                                            <button
-                                                onClick={() => refetchUtilityCalendar()}
-                                                disabled={!session?.user.is_admin}
-                                                className={cn(
-                                                    "rounded border border-border px-2 py-0.5 text-[10px] hover:bg-raised",
-                                                    isUtilityCalendarFetching && "opacity-70"
-                                                )}
-                                            >
-                                                {isUtilityCalendarFetching ? "Yenileniyor" : "Yenile"}
-                                            </button>
-                                        </div>
-                                        <div className="text-[11px]">
-                                            Son guncelleme: {utilityCalendarUpdatedLabel}
-                                        </div>
-                                        <div className="text-[11px]">Sunucu saati: {serverClockLabel}</div>
-                                        <div className="text-[11px]">Grafik periyodu: {currentTimeframeLabel}</div>
-                                        <div className="text-[11px]">Saatler kaynağın bildirdiği şekildedir; saat dilimi doğrulanmadı.</div>
-                                        {utilityCalendarResponse?.meta.warnings.map(warning => <p key={warning} className="text-[11px] text-warning">{warning}</p>)}
-                                        <div className="max-h-52 space-y-1 overflow-y-auto rounded border border-border/40 bg-base p-2">
-                                            {utilityCalendarUpcoming.length === 0 && (
-                                                <div className="text-[11px] text-muted-foreground">
-                                                    Yakin donem ekonomik olay bulunamadi.
-                                                </div>
-                                            )}
-                                            {utilityCalendarUpcoming.map((event) => (
-                                                <div key={event.id} className="rounded border border-border/40 px-2 py-1">
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <span className="text-[11px] text-foreground">
-                                                            {event.date} {event.time}
-                                                        </span>
-                                                        <span
-                                                            className={cn(
-                                                                "rounded px-1.5 py-0.5 text-[10px]",
-                                                                event.impact === "Yuksek"
-                                                                    ? "bg-loss/20 text-loss"
-                                                                    : event.impact === "Orta"
-                                                                        ? "bg-primary/20 text-primary"
-                                                                        : "bg-raised text-muted-foreground"
-                                                            )}
-                                                        >
-                                                            {event.impact}
-                                                        </span>
-                                                    </div>
-                                                    <div className="mt-0.5 text-[11px] text-muted-foreground">
-                                                        {event.country} • {event.title}
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <Link href="/calendar" className="flex items-center justify-between rounded border border-border/50 px-2 py-1.5 hover:bg-raised">
-                                            <span>Takvimi tam sayfada ac</span>
-                                            <ArrowUpRight className="h-3.5 w-3.5" />
-                                        </Link>
+                                        <p>Ekonomik takvim için veri kaynağı yapılandırılmadı.</p>
+                                        <Link href="/calendar" className="inline-flex min-h-11 items-center underline">Takvim sayfası</Link>
                                     </div>
                                 )}
                                 {activeUtilityPanel === "layout" && (

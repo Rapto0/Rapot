@@ -137,7 +137,7 @@ def test_batch_cannot_publish_after_account_connection_lease_or_continuity_chang
         elif race == "publication":
             service._publication_members[("BIST", "THYAO")] = 1
         elif race == "pause":
-            provider.tradingview_enabled = False
+            provider.native_enabled = False
         else:
             service._stop.set()
 

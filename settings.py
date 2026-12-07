@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     # ==================== CRYPTOPANIC ====================
     cryptopanic_api_key: str | None = Field(None, description="CryptoPanic API Key")
     finnhub_api_key: str | None = Field(None, description="Finnhub API key")
-    calendar_cache_seconds: int = Field(60, ge=10, le=3600, description="Calendar cache TTL")
 
     # ==================== DATABASE ====================
     database_url: str | None = Field(None, description="Full DB URL (optional)")
@@ -52,19 +51,6 @@ class Settings(BaseSettings):
     rsi_tracker_history_symbols: str = Field(
         "", description="Tracker history pilot market:symbol pairs"
     )
-    borsapy_credentials_path: str | None = Field(
-        None, description="Encrypted borsapy credentials file; defaults beside the main database"
-    )
-    borsapy_max_streams: int = Field(3, ge=1, le=5, description="Maximum isolated chart streams")
-    borsapy_use_for_bist: bool = Field(
-        True,
-        description="Borsapy is the BIST primary source; false explicitly selects legacy providers",
-    )
-    borsapy_tradingview_enabled: bool = Field(
-        False,
-        description="Explicit operator opt-in for TradingView automation; disabled for account protection",
-    )
-    borsapy_stream_idle_seconds: int = Field(120, ge=30, le=600, description="Chart lease lifetime")
     cors_allow_origins: str = Field(
         "http://localhost:3000,http://127.0.0.1:3000",
         description="Comma separated CORS origins",

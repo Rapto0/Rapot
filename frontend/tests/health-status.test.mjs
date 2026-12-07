@@ -113,7 +113,7 @@ function renderHealth(health, alarms, session = admin, onQuery = () => {}) {
   const page = load('../src/app/health/page.tsx', {
     react: React, 'react/jsx-runtime': jsxRuntime, 'next/link': { default: 'a' },
     '@tanstack/react-query': { useQuery: options => { onQuery(options); return { data: options.queryKey[0] === 'logs' ? [] : undefined, isLoading: false, isError: false }; } },
-    '@/lib/api/client': {}, '@/lib/api/borsapy-api': { fetchResearchConnection: () => {} },
+    '@/lib/api/client': {},
     '@/lib/health-status': healthModel,
     '@/lib/hooks/use-health': { useApiHealth: () => health, useAlarmRuntimeHealth: () => alarms },
     '@/lib/hooks/use-session': { useSession: () => session },
@@ -143,7 +143,7 @@ test('health page keeps API connected while the alarm worker is stopped and pres
 test('anonymous health page hides cached private content and disables its private log query', () => {
   const queries = [];
   const html = renderHealth(deriveApiHealth(query), deriveAlarmRuntime({ ...query, data: runtime }, now), null, value => queries.push(value));
-  assert.equal(queries.length, 2);
+  assert.equal(queries.length, 1);
   assert.ok(queries.every(value => value.enabled === false));
   assert.ok(html.includes('/login?next=%2Fhealth'));
   assert.ok(!html.includes('Telegram bağlantısı'));

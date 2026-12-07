@@ -12,8 +12,6 @@ from api.runtime import realtime_bootstrap as bootstrap
 
 @pytest.fixture
 def fake_vendors(monkeypatch):
-    # The legacy-provider lifecycle remains available only by explicit selection.
-    monkeypatch.setattr(bootstrap.settings, "borsapy_use_for_bist", False)
     crypto = websocket_manager.BinanceWebSocketManager()
     bist = bist_service.BISTDataService()
     crypto.start = AsyncMock()
@@ -22,17 +20,14 @@ def fake_vendors(monkeypatch):
     bist.stop = AsyncMock()
     monkeypatch.setattr(websocket_manager, "ws_manager", crypto)
     monkeypatch.setattr(bist_service, "bist_service", bist)
-    monkeypatch.setattr(bootstrap, "_providers", None)
+    monkeypatch.setattr(bootstrap, "_provider", None)
     monkeypatch.setattr(bootstrap, "_status_state", {})
     return crypto, bist
 
 
 @pytest.mark.asyncio
-async def test_borsapy_bootstrap_never_starts_legacy_bist_or_requires_account(
-    fake_vendors, monkeypatch
-):
+async def test_bootstrap_never_starts_legacy_bist(fake_vendors):
     crypto, bist = fake_vendors
-    monkeypatch.setattr(bootstrap.settings, "borsapy_use_for_bist", True)
     state = {}
     try:
         await bootstrap.start_realtime_services(runtime_state=state, logger=Mock())
@@ -41,8 +36,8 @@ async def test_borsapy_bootstrap_never_starts_legacy_bist_or_requires_account(
         bist.start.assert_not_awaited()
         assert bist._callbacks == []
         status = bootstrap.get_realtime_status()["providers"]
-        assert status["bist_source"] == "borsapy_tradingview"
-        assert status["bist_account_stream"] == "on_demand"
+        assert status["bist_source"] == "unavailable"
+        assert not status["bist_running"]
     finally:
         await bootstrap.stop_realtime_services(runtime_state=state, logger=Mock())
     bist.stop.assert_not_awaited()
@@ -62,9 +57,9 @@ async def test_bootstrap_market_callbacks_are_idempotent_and_restartable(fake_ve
         assert status["providers"]["started"] is True
         for event in ("ticker", "kline", "trade"):
             assert len(crypto._callbacks[event]) == 1
-        assert len(bist._callbacks) == 1
+        assert bist._callbacks == []
         crypto.start.assert_awaited_once()
-        bist.start.assert_awaited_once()
+        bist.start.assert_not_awaited()
     finally:
         await bootstrap.stop_realtime_services(runtime_state=state, logger=logger)
     assert not state["realtime_ready"]
@@ -77,7 +72,7 @@ async def test_bootstrap_market_callbacks_are_idempotent_and_restartable(fake_ve
 
 @pytest.mark.asyncio
 async def test_status_exposes_only_error_type_not_sql_or_provider_details(monkeypatch):
-    monkeypatch.setattr(bootstrap, "_providers", None)
+    monkeypatch.setattr(bootstrap, "_provider", None)
     monkeypatch.setattr(
         bootstrap,
         "_status_state",
@@ -92,7 +87,7 @@ async def test_status_exposes_only_error_type_not_sql_or_provider_details(monkey
 
 
 @pytest.mark.asyncio
-async def test_vendor_start_failure_keeps_other_provider_live_and_health_degraded(fake_vendors):
+async def test_vendor_start_failure_cleans_up_and_degrades_health(fake_vendors):
     crypto, bist = fake_vendors
     crypto.start.side_effect = RuntimeError("vendor unavailable")
     state = {}
@@ -101,7 +96,8 @@ async def test_vendor_start_failure_keeps_other_provider_live_and_health_degrade
         assert not state["market_realtime_ready"]
         assert not state["realtime_ready"]
         assert "vendor unavailable" in state["realtime_error"]
-        bist.start.assert_awaited_once()
+        crypto.stop.assert_awaited_once()
+        bist.start.assert_not_awaited()
     finally:
         await bootstrap.stop_realtime_services(runtime_state=state, logger=Mock())
 

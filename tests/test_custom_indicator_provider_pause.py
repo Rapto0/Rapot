@@ -15,7 +15,7 @@ def forbidden(*_args, **_kwargs):
 
 def test_paused_universe_preserves_definitions_without_native_planning(monkeypatch):
     provider = Provider()
-    provider.tradingview_enabled = False
+    provider.native_enabled = False
     provider.data_epoch = forbidden
     provider.custom_indicator_history = forbidden
     provider.refresh_custom_indicator_auth = forbidden
@@ -35,7 +35,7 @@ def test_paused_universe_preserves_definitions_without_native_planning(monkeypat
     assert coverage["pending_members"] == 631
     assert all(row["reasons"] == ["provider_paused"] for row in coverage["rows"])
     assert service.status()["provider_paused"]
-    assert "duraklatıldı" in service.status()["last_error"]
+    assert "yapılandırılmadı" in service.status()["last_error"]
 
 
 def test_pause_hides_ready_values_and_does_not_consume_history_job():
@@ -46,21 +46,21 @@ def test_pause_hides_ready_values_and_does_not_consume_history_job():
     ref = condition_fields(selected["condition"], "1d")[0]
     assert service.observation(ref, selected["symbols"][0], "intrabar", clock[0])["ready"]
     calls = len(provider.calls)
-    provider.tradingview_enabled = False
+    provider.native_enabled = False
     provider.data_epoch = forbidden
     result = service.observation(ref, selected["symbols"][0], "intrabar", clock[0])
     assert result["current"] is None and not result["ready"]
-    assert "duraklatıldı" in result["reason"]
+    assert "yapılandırılmadı" in result["reason"]
     assert service._read(key, clock[0])[0] is None
     service.process(key, service.live._configs[key], service._generation)
     assert len(provider.calls) == calls
     preview = service.preview("rsi_votes", ref["inputs"], key[1])
-    assert preview["latest"] is None and "duraklatıldı" in preview["reason"]
+    assert preview["latest"] is None and "yapılandırılmadı" in preview["reason"]
 
 
 def test_pause_closes_existing_stream_once_without_auth_retry():
     _, provider, service, _, _ = configured()
-    provider.tradingview_enabled = False
+    provider.native_enabled = False
     provider.data_epoch = forbidden
     provider.refresh_custom_indicator_auth = forbidden
     closed = []

@@ -10,7 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.routes.borsapy_market_routes import router
+from api.private_data_access import PrivateDataAccessMiddleware
+from api.routes.rsi_tracker_routes import router
 from api.runtime import tracker_history
 from application.services import advanced_alarm_market_data
 from application.services.bist_share_universe import share_universe
@@ -205,6 +206,7 @@ def test_private_tracker_route_includes_closed_result_only_on_authenticated_read
 ):
     monkeypatch.setattr(history, "time", lambda: NOW)
     app = FastAPI()
+    app.add_middleware(PrivateDataAccessMiddleware)
     app.include_router(router)
     members = history.pilot_members("BIST:THYAO")
     cache = history.TrackerHistory(tmp_path, SOURCE, members)
@@ -228,7 +230,7 @@ def test_private_tracker_route_includes_closed_result_only_on_authenticated_read
         "symbols": ["THYAO"],
         "periods": ["1D"],
     }
-    route = "/borsapy/market/rsi-tracker"
+    route = "/market/rsi-tracker"
     with TestClient(app) as client:
         assert client.post(route, json=body).status_code == 401
         client.headers["Authorization"] = "Bearer " + api_auth_users.create_access_token(

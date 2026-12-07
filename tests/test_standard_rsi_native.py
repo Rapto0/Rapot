@@ -109,7 +109,7 @@ def test_standard_bridge_fails_closed_on_continuity_change(change):
     elif change == "stale":
         clock[0] += 31
     elif change == "paused":
-        provider.tradingview_enabled = False
+        provider.native_enabled = False
     elif change == "missing_seed":
         service.live.clear_comparisons(key[:2])
     elif change == "transport":

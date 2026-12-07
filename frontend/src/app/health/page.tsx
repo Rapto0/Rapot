@@ -4,9 +4,7 @@ import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import Link from "next/link"
 import { fetchLogs } from "@/lib/api/client"
-import { fetchResearchConnection } from "@/lib/api/borsapy-api"
 import { useApiHealth, useAlarmRuntimeHealth } from "@/lib/hooks/use-health"
-import { lastHealthMeasurementAt } from "@/lib/health-status"
 import { useSession } from "@/lib/hooks/use-session"
 import { cn } from "@/lib/utils"
 import { PageShell } from "@/components/ui/page-shell"
@@ -23,22 +21,6 @@ const LEVEL_OPTIONS: readonly { value: LogLevelFilter; label: string }[] = [
   { value: "WARNING", label: "Uyarı" },
   { value: "INFO", label: "Bilgi" },
 ]
-
-const MARKET_STATE_LABELS: Record<string, string> = {
-  ok: "Taze fiyat alınıyor",
-  connected: "Bağlantı açık",
-  running: "Veri takibi açık",
-  warming: "Veri hazırlanıyor",
-  waiting: "İlk fiyat bekleniyor",
-  provider_paused: "Hesap koruması için duraklatıldı",
-  auth_required: "Hesap doğrulaması gerekli",
-  reconnecting: "Yeniden bağlanıyor",
-  error: "Bağlantı sorunu",
-  disabled: "Veri takibi kapalı",
-}
-
-const formatCount = (value: number | null | undefined) =>
-  typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("tr-TR") : "—"
 
 const formatDuration = (value: number | null | undefined, unit: string) =>
   value == null ? "—" : `${value.toLocaleString("tr-TR", { maximumFractionDigits: 2 })} ${unit}`
@@ -74,15 +56,6 @@ export default function HealthPage() {
     refetchIntervalInBackground: false,
   })
 
-  const connection = useQuery({
-    queryKey: ["health-provider-connection", ...identity],
-    queryFn: ({ signal }) => fetchResearchConnection(signal),
-    enabled: allowed,
-    refetchInterval: 30_000,
-    refetchIntervalInBackground: false,
-    retry: false,
-  })
-
   const filteredLogs = useMemo(() => {
     const query = logSearch.trim().toLocaleLowerCase("tr-TR")
     return (logs ?? []).filter((entry) => {
@@ -102,15 +75,11 @@ export default function HealthPage() {
     <Link href="/login?next=%2Fhealth" className="text-sm text-primary underline">Giriş yap</Link>
   </PageShell>
 
-  const protection = connection.data?.provider_protection
-  const providerMeasuredAt = lastHealthMeasurementAt(connection)
-  const providerVerified = !connection.isError && Boolean(connection.data?.authenticated)
-
   return (
     <PageShell
       label="Sağlık"
       title="Sistem sağlığı"
-      description="Ana API, sunucu alarm motoru, sağlayıcı hesap koruması ve kayıtlar."
+      description="Ana API, veri kaynakları, sunucu alarm motoru ve kayıtlar."
       actions={
         <span className={cn("signal-badge", health.apiState === "connected" ? "signal-buy" : health.apiState === "error" ? "signal-sell" : "signal-neutral")}>
           API: {health.label}
@@ -127,84 +96,19 @@ export default function HealthPage() {
       />
       <p className="text-xs text-muted-foreground">Son başarılı API sorgusu <MeasurementTime value={health.lastMeasuredAt} /></p>
 
-      <section className="space-y-3 border border-border bg-surface p-4" aria-labelledby="provider-protection-heading">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="provider-protection-heading" className="text-sm font-semibold text-foreground">Sağlayıcı, hesap koruması ve akış bütçesi</h2>
-          <span className={cn("signal-badge", protection?.blocked ? "signal-sell" : providerVerified ? "signal-buy" : "signal-neutral")}>
-            {connection.isError ? connection.data ? "Yenileme başarısız" : "Doğrulanamadı" : protection?.blocked ? "Koruma etkin (duraklatıldı)" : providerVerified ? "Hesap koruması engelsiz" : "Durum bekleniyor"}
-          </span>
-        </div>
-        <p className="text-xs text-muted-foreground">Son alınan sağlayıcı durumu <MeasurementTime value={providerMeasuredAt} /></p>
-        {connection.isError && connection.data && (
-          <p role="status" className="text-xs text-warning">Bağlantı ve hesap koruması bilgileri son başarılı sorgudan gösteriliyor.</p>
-        )}
-        {protection?.blocked && (
-          <p role="alert" className="border border-loss/40 bg-loss/5 p-3 text-xs text-loss">
-            TradingView hesap koruması tetiklendi ({protection.reason || "kısıtlama"}). Otomatik sağlayıcı erişimi duraklatıldı; alarm ayarları korunur.
-          </p>
-        )}
-        <dl className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+      <section className="space-y-3 border border-border bg-surface p-4" aria-labelledby="data-sources-heading">
+        <h2 id="data-sources-heading" className="text-sm font-semibold text-foreground">Veri kaynakları</h2>
+        <dl className="grid gap-3 text-xs sm:grid-cols-2">
           <div>
-            <dt className="text-muted-foreground">TradingView oturumu</dt>
-            <dd className="mt-1 font-medium">{connection.data ? (connection.data.authenticated ? "Doğrulanmış" : connection.data.state) : "—"}</dd>
+            <dt className="text-muted-foreground">BIST canlı veri ve özel göstergeler</dt>
+            <dd className="mt-1 font-medium">Veri kaynağı yapılandırılmadı <BistSessionStatus /></dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Ortak hız bütçesi</dt>
-            <dd className="mono-numbers mt-1">
-              {protection ? `${protection.requests_per_second} iş/sn · burst ${protection.burst}` : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Kabul edilen iş / bekleme</dt>
-            <dd className="mono-numbers mt-1">
-              {protection ? `${formatCount(protection.requests_admitted)} / ${formatCount(protection.budget_waits)}` : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Piyasa akışı</dt>
-            <dd className="mt-1">
-              {alarms.marketState ? (MARKET_STATE_LABELS[alarms.marketState] ?? alarms.marketState) : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">BIST seans takvimi</dt>
-            <dd className="mt-1"><BistSessionStatus /></dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Son fiyat alımının yaşı</dt>
-            <dd className="mono-numbers mt-1">{formatDuration(alarms.quoteAge, "sn")}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Kaynak zamanının yaşı</dt>
-            <dd className="mono-numbers mt-1">{formatDuration(alarms.sourceAge, "sn")}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Güncel / izlenen sembol</dt>
-            <dd className="mono-numbers mt-1">{formatCount(alarms.freshSymbols)} / {formatCount(alarms.trackedSymbols)}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Native bağlantı / abonelik</dt>
-            <dd className="mono-numbers mt-1">
-              {formatCount(alarms.nativeStreamsConnected)} akış · {formatCount(alarms.nativeRegistered)} / {formatCount(alarms.nativeCapacity)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Uzun periyot tanıkları</dt>
-            <dd className="mono-numbers mt-1">
-              {formatCount(alarms.nativeLeaseCertified)} hazır · {formatCount(alarms.nativeLeasePending)} bekleyen
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Canlı fiyat kuyruğu / taşma</dt>
-            <dd className={cn("mono-numbers mt-1", (alarms.liveOverflowCount ?? 0) > 0 && "text-warning")}>
-              {formatCount(alarms.liveQueuePending)} / {formatCount(alarms.liveQueueLimit)} · taşma {formatCount(alarms.liveOverflowCount)}
-            </dd>
+            <dt className="text-muted-foreground">Kripto fiyat ve mum kaynağı</dt>
+            <dd className="mt-1 font-medium">Binance</dd>
           </div>
         </dl>
-        <div className="flex flex-wrap gap-4">
-          <Link href="/research?tab=connections" className="inline-flex min-h-11 items-center text-xs text-primary underline">Bağlantı ayarlarını aç</Link>
-          <Link href="/scanner" className="inline-flex min-h-11 items-center text-xs text-primary underline">RSI takipçisini aç</Link>
-        </div>
+        <Link href="/scanner" className="inline-flex min-h-11 items-center text-xs text-primary underline">RSI takipçisini aç</Link>
       </section>
 
       <section className="space-y-3 border border-border bg-surface p-4" aria-labelledby="alarm-runtime-heading">

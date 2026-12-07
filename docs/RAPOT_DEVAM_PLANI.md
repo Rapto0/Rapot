@@ -2,6 +2,17 @@
 
 ## Kaldığımız nokta
 
+**7 Aralık 2026 — Borsapy kaldırma kararı.** Kullanıcı, Said Sürücü’nün
+Borsapy paketinin ve bağlı veri toplama yollarının kaldırılmasını istedi.
+Değişiklik paket ve alt bağımlılıklarını, bağlantı ekranını, veri uçlarını,
+arka plan işlerini ve eski imaj yapım yolunu kaldırır. Bağımsız Binance
+fiyatı, mumları ve standart kripto alarmları kullanılabilir. BIST canlı
+fiyat/mumları, bu kaynağa bağlı göstergeler ve takvim kaynak bekler.
+İzleme listeleri, alarm tanımları ve olayları korunur. Kayıtlı araştırmalar
+sahibine salt okunur gösterilir. Saklanan eski imajlara ve özel dosyalara
+ilişkin kanıtlar geçmiş yayın kayıtlarındadır.
+
+
 **7 Aralık 2026.** Kullanıcı TradingView grafiklerinde hesap dondurma uyarısı
 bildirdi. Rapot’un TradingView erişimi **17:47:14 TSİ** itibarıyla kapalı.
 Dört etkin BIST alarmının ayarları ve 482 olay kaydı korundu. Alarmlar veri
@@ -11,7 +22,7 @@ bekliyor. [Hesap olayı ve sunucu doğrulaması](#son-üretim-ve-yayın-kanıtla
 yayımlandı ve bağımsız kabul geçti. Dört etkin alarm, 471 olay ve 15 tablo
 doğrulandı. Kapalı seans tarayıcı ölçümü aşağıda kayıtlı.
 
-Açık seans Takipçi ölçümü ve dört BIST alarmının canlı veri kabulü, izinli
+Borsapy dönemine ait ölçüm işleri geçmiş karşılaştırma olarak kayıtlıdır. Yeni açık seans Takipçi ölçümü ve dört BIST alarmının canlı veri kabulü, izinli
 BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve yeni
 ücretli veri paketi almadan ilerleme kararı geçerli.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
@@ -28,6 +39,7 @@ BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve ye
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
+| 0 | **Kaldırma ve yayın doğrulaması** | API ve arayüzü temiz imajla birlikte yayımla. | Eski veri uçları 404, BIST ve takvim kaynak durumu açık, Binance verisi erişilebilir. 15 tablo, dört etkin kural, mevcut olaylar ve ayarlar doğrulanır. |
 | 1 | **API yayımlandı · BIST veri erişimi bekliyor** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Bağımsız kabul ve kapanış sonrası tarayıcı ölçümü tamam. Açık seansta ilk sayısal RSI, ilk güncel RSI ve geri dönüş ayrı ölçülür. |
 | 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
 | 3 | **Abonelik planı ve beş CI işi geçti · taslak** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |

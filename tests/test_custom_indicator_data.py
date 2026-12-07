@@ -1,6 +1,5 @@
 """Native custom data scheduling and continuity; no provider/network/account IO."""
 
-import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -11,7 +10,6 @@ import pytest
 
 from application.services.advanced_alarm_conditions import condition_fields
 from application.services.advanced_alarm_market_data import AdvancedMarketData
-from application.services.borsapy_gateway import BorsapyGateway, BorsapyGatewayError
 from application.services.custom_indicator_data import (
     CustomIndicatorData,
     HistorySummary,
@@ -20,10 +18,8 @@ from application.services.custom_indicator_data import (
     with_native_ends,
 )
 from infrastructure.providers.custom_indicator_history import (
-    history_provider,
     validate_native_request,
 )
-from tests.test_advanced_alarm_gateway import Module, authenticate
 from tests.test_advanced_alarm_market_data import MemoryCache
 from tests.test_advanced_alarm_market_data import Provider as OrdinaryProvider
 
@@ -112,7 +108,7 @@ def test_preview_and_snapshot_only_register_demand_and_worker_shares_outputs():
     assert service.status()["results"] == 1
     preview = service.preview("rsi_votes", inputs(), "THYAO")
     assert preview["state"] == "ready", preview["reason"]
-    assert preview["source"] == "borsapy_tradingview:BIST"
+    assert preview["source"] == "native_provider:BIST"
     refs = condition_fields(rule()["condition"], "1d")
     observation = service.observation(refs[0], rule()["symbols"][0], "bar_close", NOW)
     assert observation["ready"]
@@ -261,70 +257,6 @@ def test_late_configure_or_shutdown_does_not_repopulate_results():
     assert provider.calls == []
 
 
-def test_gateway_custom_native_path_preserves_metadata_and_rejects_account_change(
-    tmp_path, monkeypatch
-):
-    settings = SimpleNamespace(
-        borsapy_tradingview_enabled=True,
-        borsapy_credentials_path=str(tmp_path / "credentials.enc"),
-        jwt_secret_key="synthetic-key-never-a-real-account-key",
-        database_path=str(tmp_path / "main.sqlite3"),
-        borsapy_max_streams=3,
-        borsapy_stream_idle_seconds=120,
-    )
-    gateway = BorsapyGateway(settings, loader=lambda: Module(), version_reader=lambda: "0.11.0")
-    authenticate(gateway)
-    captured = []
-
-    class NativeProvider:
-        change_account = False
-
-        def status(self):
-            return {"requests_completed": len(captured)}
-
-        def get_histories(self, symbol, **kwargs):
-            captured.append((symbol, kwargs))
-            result = {tf: frame(tf) for tf in kwargs["requests"]}
-            if self.change_account:
-                gateway.clear()
-            return result
-
-        def close(self):
-            pass
-
-    provider = NativeProvider()
-    monkeypatch.setattr(
-        "infrastructure.providers.native_indicator_history.NativeIndicatorHistory",
-        lambda *_args, **_kwargs: provider,
-    )
-    try:
-        assert gateway.custom_indicator_history_status() == {}
-        result = gateway.custom_indicator_history(
-            "BTCUSDT", exchange="BINANCE", timeframe="3D", bars=515
-        )
-        assert captured == [
-            (
-                "BTCUSDT",
-                {
-                    "exchange": "BINANCE",
-                    "requests": {"3D": 515},
-                    "token": gateway._token,
-                    "epoch": gateway._data_epoch,
-                },
-            )
-        ]
-        assert result.attrs["native_timeframe"] == "3D"
-        assert result.attrs["session_metadata"] == SESSION
-        assert result.attrs["source"] == "borsapy_tradingview:BINANCE"
-        assert gateway.custom_indicator_history_status() == {"requests_completed": 1}
-        provider.change_account = True
-        with pytest.raises(BorsapyGatewayError) as error:
-            gateway.custom_indicator_history("THYAO", exchange="BIST", timeframe="2D", bars=515)
-        assert error.value.status_code == 409
-    finally:
-        gateway.close()
-
-
 def test_continuity_summary_survives_raw_eviction_and_detects_old_revision():
     bars = native_bars(frame(), "1D", "BIST", NOW)
     summary = HistorySummary.build(bars, NOW)
@@ -383,7 +315,9 @@ def test_custom_only_hub_does_not_enqueue_ordinary_history(tmp_path):
         advanced_alarm_max_symbols=2000,
         advanced_alarm_quote_stale_seconds=120,
     )
-    hub = AdvancedMarketData(settings, cache=MemoryCache(), clock=lambda: NOW)
+    hub = AdvancedMarketData(
+        settings, provider=SimpleNamespace(), cache=MemoryCache(), clock=lambda: NOW
+    )
     hub._custom = CustomIndicatorData(provider=Provider(), clock=lambda: NOW)
     hub.configure([rule()])
     assert not hub._requests
@@ -436,7 +370,9 @@ def test_custom_condition_cannot_combine_different_primary_observations(tmp_path
         advanced_alarm_max_symbols=2000,
         advanced_alarm_quote_stale_seconds=120,
     )
-    hub = AdvancedMarketData(settings, cache=MemoryCache(), clock=lambda: NOW)
+    hub = AdvancedMarketData(
+        settings, provider=SimpleNamespace(), cache=MemoryCache(), clock=lambda: NOW
+    )
     hub._custom = CustomIndicatorData(provider=Provider(), clock=lambda: NOW)
     selected = rule()
     selected["condition"] = {
@@ -460,39 +396,6 @@ def test_custom_condition_cannot_combine_different_primary_observations(tmp_path
     assert not hub.snapshot(selected, selected["symbols"][0])["ready"]
 
 
-@pytest.mark.parametrize("timeframe", ["1", "240", "1D", "2D", "7D", "2W", "3W", "1M", "15S"])
-def test_native_resolution_mapping_is_local_and_never_defaults_to_daily(timeframe):
-    from borsapy._providers.tradingview import TradingViewProvider
-
-    before = TradingViewProvider.TIMEFRAMES.copy()
-    validate_native_request("THYAO", "BIST", timeframe, 515)
-    provider = history_provider("synthetic-token", timeframe, 515)
-    assert {timeframe: timeframe} == provider.TIMEFRAMES
-    assert provider._calculate_bars("max", timeframe, None, None) == 515
-    assert before == TradingViewProvider.TIMEFRAMES
-    with pytest.raises(ValueError):
-        provider.get_history("THYAO", interval="invalid")
-
-
-@pytest.mark.parametrize("volume", ["absent", None, 123.0])
-def test_native_history_waits_for_completion_and_preserves_only_session_metadata(volume):
-    provider = history_provider("synthetic-token", "2D", 515)
-
-    def wire(packet):
-        payload = json.dumps(packet)
-        return f"~m~{len(payload)}~m~{payload}"
-
-    resolved = {"m": "symbol_resolved", "p": ["cs", "sym", {**SESSION, "private": "discard"}]}
-    provider._parse_packets(wire(resolved))
-    assert provider.metadata == SESSION
-    values = [1, 2, 3, 1, 2] + ([] if volume == "absent" else [volume])
-    packet = {"m": "timescale_update", "p": ["cs", {"$prices": {"s": [{"v": values}]}}]}
-    assert provider._parse_packets(wire(packet)) == []
-    completed = {"m": "series_completed", "p": ["cs", "$prices"]}
-    assert provider._parse_packets(wire(completed)) == [packet, completed]
-    assert provider.complete
-
-
 @pytest.mark.parametrize(
     "indicator", ["htf_rsi_score", "rsi_snapshot", "rsi_votes", "smi_votes", "rmi_votes"]
 )
@@ -505,9 +408,7 @@ def test_all_five_ohlc_only_ports_accept_missing_volume_without_inventing_zero(i
         raw = raw.drop(columns="Volume")
     else:
         raw["Volume"] = np.nan
-    clean = BorsapyGateway._validated_custom_history(raw)
-    assert "Volume" not in clean
-    bars = native_bars(clean, "1D", "BIST", NOW)
+    bars = native_bars(raw, "1D", "BIST", NOW)
     changes = {}
     for item in SPECS[indicator]["inputs"]:
         key = item["key"]

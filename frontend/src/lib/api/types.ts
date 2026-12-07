@@ -196,39 +196,6 @@ export interface MarketMetricsItem extends MarketSourceMetadata {
     source?: string | null;
 }
 
-export interface EconomicCalendarEvent {
-    id: string;
-    date: string;
-    source_time?: string | null;
-    timestamp?: null;
-    country: string | null;
-    event: string | null;
-    impact: string | null;
-    time: string | null;
-    actual: number | string | null;
-    estimate: number | string | null;
-    previous: number | string | null;
-    unit: string | null;
-    currency: string | null;
-}
-
-export interface EconomicCalendarParams {
-    from_date?: string;
-    to_date?: string;
-    country?: string;
-    importance?: 'all' | 'low' | 'mid' | 'high';
-}
-
-export interface EconomicCalendarResponse {
-    events: EconomicCalendarEvent[];
-    meta: {
-        source: string; state: 'ok' | 'empty' | 'stale'; fetched_at: string;
-        source_timezone: null; display_timezone: string; warnings: string[];
-        from_date: string; to_date: string; countries: string[];
-        cache_hit: boolean; provider_cache_seconds: number;
-    };
-}
-
 export interface LogEntry {
     timestamp: string;
     level: string;

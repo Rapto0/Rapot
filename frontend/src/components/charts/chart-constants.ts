@@ -6,7 +6,6 @@ import {
     LayoutGrid,
     MessageSquare,
 } from "lucide-react"
-import type { EconomicCalendarEvent } from "@/lib/api/client"
 import { AVAILABLE_INDICATORS, type IndicatorMeta } from "@/lib/indicators"
 import type { WorkerPaneSeriesResult } from "@/lib/types/indicator-worker"
 
@@ -72,21 +71,6 @@ export interface WorkerComputationState {
     }
 }
 
-export type UtilityCalendarImpact = "Dusuk" | "Orta" | "Yuksek"
-
-export interface UtilityCalendarItem {
-    id: string
-    date: string
-    time: string
-    country: string
-    title: string
-    impact: UtilityCalendarImpact
-    actual: string
-    forecast: string
-    previous: string
-    orderKey: string
-}
-
 export type WatchlistDialogState =
     | { type: "addSymbol"; value: string }
     | { type: "renameWatchlist"; watchlistId: string; value: string }
@@ -101,7 +85,6 @@ export const DEFAULT_OVERLAY_INDICATOR_IDS = ["combo", "hunter"] as const
 export const WATCHLIST_STORAGE_KEY = "rapot.dashboard.watchlists.v1"
 export const ACTIVE_WATCHLIST_STORAGE_KEY = "rapot.dashboard.watchlists.active.v1"
 export const WATCHLIST_PANEL_STORAGE_KEY = "rapot.dashboard.watchlists.panel.v1"
-export const WATCHLIST_UTILITY_CALENDAR_REFRESH_MS = 300_000
 
 export const WATCHLIST_UTILITY_ITEMS: UtilityPanelItem[] = [
     { id: "alerts", label: "Alarmlar", icon: Bell },
@@ -388,7 +371,7 @@ export const buildMarkerHash = (
     return `${markers.length}:${hash}`
 }
 
-// Keep data timestamps unchanged: Borsapy BIST supplies offset-aware ISO values,
+// Keep data timestamps unchanged: offset-aware ISO values retain their exchange offsets,
 // and stream epochs refer to the same instant. Timezone-free legacy crypto values
 // remain UTC; daily date strings preserve their calendar date. Exchange-time labels
 // are formatted separately. Legacy naive BIST wall-times are not used by this UI.
@@ -437,69 +420,4 @@ export const deduplicateByTime = <T extends { time: string | number }>(data: T[]
         const timeB = typeof b.time === "number" ? b.time : parseChartTimeToUnix(b.time)
         return timeA - timeB
     })
-}
-
-const mapUtilityCalendarImpact = (value: string | null): UtilityCalendarImpact => {
-    const normalized = (value || "").toLowerCase()
-    if (normalized.includes("high") || normalized === "3" || normalized.includes("critical")) return "Yuksek"
-    if (normalized.includes("medium") || normalized === "2" || normalized.includes("med")) return "Orta"
-    return "Dusuk"
-}
-
-const formatUtilityCalendarMetric = (value: number | string | null, unit: string | null): string => {
-    if (value === null || value === undefined) return ""
-    if (typeof value === "string") return value
-    const numeric = Number(value)
-    const formatted = Number.isInteger(numeric) ? numeric.toString() : numeric.toFixed(2)
-    return `${formatted}${unit || ""}`
-}
-
-const parseUtilityCalendarDateTime = (
-    value: string | null
-): { date: string; time: string; orderKey: string } | null => {
-    if (!value) return null
-    const direct = value.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/)
-    if (direct) {
-        const date = direct[1]
-        const time = direct[2]
-        return { date, time, orderKey: `${date}T${time}` }
-    }
-
-    const normalized = value.includes("T") ? value : value.replace(" ", "T")
-    const dateObj = new Date(normalized)
-    if (Number.isNaN(dateObj.getTime())) return null
-
-    return {
-        date: dateObj.toISOString().slice(0, 10),
-        time: dateObj.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }),
-        orderKey: dateObj.toISOString(),
-    }
-}
-
-export const buildUtilityCalendarItems = (rawEvents: EconomicCalendarEvent[]): UtilityCalendarItem[] => {
-    return rawEvents
-        .map((event, index) => {
-            const parsed = event.date
-                ? {
-                    date: event.date,
-                    time: event.source_time || "Saat belirsiz",
-                    orderKey: `${event.date}T${event.source_time || "99:99"}`,
-                }
-                : parseUtilityCalendarDateTime(event.time)
-            if (!parsed) return null
-            return {
-                id: `${parsed.orderKey}-${event.country || "ROW"}-${index}`,
-                date: parsed.date,
-                time: parsed.time,
-                country: (event.country || event.currency || "ROW").toUpperCase(),
-                title: event.event || "Ekonomik veri",
-                impact: mapUtilityCalendarImpact(event.impact),
-                actual: formatUtilityCalendarMetric(event.actual, event.unit),
-                forecast: formatUtilityCalendarMetric(event.estimate, event.unit),
-                previous: formatUtilityCalendarMetric(event.previous, event.unit),
-                orderKey: parsed.orderKey,
-            }
-        })
-        .filter((item): item is UtilityCalendarItem => item !== null)
-        .sort((a, b) => a.orderKey.localeCompare(b.orderKey))
 }

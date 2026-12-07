@@ -10,12 +10,12 @@ const sourceRoot = fileURLToPath(new URL('../src/lib/', import.meta.url));
 
 test('private market and calendar requests stop before HTTP when the session is absent or expired', async () => {
     const client = createClient();
-    for (const target of ['/api/borsapy/market/indices', '/api/borsapy/candles/THYAO', '/api/calendar?country=TR']) {
+    for (const target of ['/api/market/indices', '/api/candles/THYAO', '/api/calendar?country=TR']) {
         await assert.rejects(client.core.fetchApi(target), error => error.status === 401);
     }
     assert.equal(client.calls.length, 0);
     client.loginCookie();
-    await client.core.fetchApi('/api/borsapy/market/indices');
+    await client.core.fetchApi('/api/market/indices');
     assert.equal(client.calls[0].headers.get('Authorization'), null);
     assert.equal(client.calls[0].credentials, 'same-origin');
     client.advance(61_000);

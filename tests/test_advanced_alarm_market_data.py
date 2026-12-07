@@ -10,7 +10,6 @@ import pandas as pd
 import pytest
 
 from application.services.advanced_alarm_data_cache import MarketCache
-from application.services.advanced_alarm_data_provider import NativeMarketProvider
 from application.services.advanced_alarm_market_data import AdvancedMarketData
 from application.services.advanced_alarm_series import (
     SeriesError,
@@ -18,7 +17,6 @@ from application.services.advanced_alarm_series import (
     calculate_series,
     validate_frame,
 )
-from application.services.borsapy_gateway import BorsapyGatewayError
 
 NOW = datetime(2026, 10, 5, 8, 0, tzinfo=UTC).timestamp()
 
@@ -369,7 +367,8 @@ def test_reconnect_backoff_credential_epoch_and_late_callbacks(hub):
 
 
 def test_auth_failure_visible_sanitized_and_retry_bounded(hub):
-    hub._provider.failure = BorsapyGatewayError("secret upstream text", 409)
+    hub._provider.failure = RuntimeError("secret upstream text")
+    hub._provider.failure.status_code = 409
     hub.connection_step()
     assert hub.status()["state"] == "auth_required"
     assert "secret" not in str(hub.status())
@@ -706,22 +705,6 @@ def test_history_cannot_claim_ok_after_account_or_transport_invalidation(hub, ch
     result = hub.history("THYAO")
     assert result["state"] == "cached_unverified" and len(result["candles"]) == 60
     assert not snapshot(hub, rule("close"))["ready"]
-
-
-def test_alarm_native_provider_uses_isolated_history_boundary():
-    calls = []
-
-    class Gateway:
-        def alarm_history(self, symbol, **kwargs):
-            calls.append((symbol, kwargs))
-            return frame()
-
-        def history(self, *_args, **_kwargs):
-            raise AssertionError("Shared foreground lock must not own alarm I/O")
-
-    result = NativeMarketProvider(Gateway()).history("THYAO", "BIST", "1m")
-    assert calls == [("THYAO", {"interval": "1m", "period": "5d"})]
-    assert result.attrs["timeframe"] == "1m"
 
 
 def test_history_observation_gap_resets_even_when_evaluator_missed_stale_period(hub):

@@ -109,7 +109,9 @@ async def test_market_overview_contract_smoke(monkeypatch):
         api_main, "_fetch_history_with_fallback", lambda *args, **kwargs: _sample_history_frame()
     )
 
-    response = await api_main.get_market_overview(_request_stub("/market/overview"))
+    response = await api_main.get_market_overview(
+        _request_stub("/market/overview"), source="legacy"
+    )
 
     assert set(response.keys()) == {"bist", "crypto"}
     assert all(
@@ -125,7 +127,7 @@ async def test_market_ticker_contract_smoke(monkeypatch):
         api_main, "_fetch_history_with_fallback", lambda *args, **kwargs: _sample_history_frame()
     )
 
-    response = await api_main.get_market_ticker(_request_stub("/market/ticker"))
+    response = await api_main.get_market_ticker(_request_stub("/market/ticker"), source="legacy")
 
     assert len(response) > 0
     first = response[0]

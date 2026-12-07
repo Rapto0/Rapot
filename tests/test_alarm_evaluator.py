@@ -384,19 +384,13 @@ def test_native_binance_provider_requests_exact_interval_and_timeout(monkeypatch
         )
 
 
-def test_native_bist_provider_has_no_daily_fallback(monkeypatch):
+def test_unconfigured_bist_provider_does_not_use_delayed_history(monkeypatch):
     import yfinance
 
-    monkeypatch.setattr(alarms.settings, "borsapy_use_for_bist", False)
-    ticker = MagicMock()
-    ticker.history.return_value = pd.DataFrame()
-    factory = MagicMock(return_value=ticker)
+    factory = MagicMock(side_effect=AssertionError("unexpected provider call"))
     monkeypatch.setattr(yfinance, "Ticker", factory)
-    with pytest.raises(alarms.AlarmEvaluationError, match="döndürmedi"):
+    with pytest.raises(alarms.AlarmEvaluationError, match="yapılandırılmadı"):
         alarms.PublicAlarmDataProvider().fetch_bars(
             symbol="THYAO", market_type="BIST", timeframe="1h"
         )
-    factory.assert_called_once_with("THYAO.IS")
-    ticker.history.assert_called_once_with(
-        period="60d", interval="1h", auto_adjust=False, actions=False, timeout=10, raise_errors=True
-    )
+    factory.assert_not_called()

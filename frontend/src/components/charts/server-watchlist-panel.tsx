@@ -67,7 +67,7 @@ export function ServerWatchlistPanel({ symbol, market, onSelect }: {
                     const sourceTime = crypto.sourceTimeBySymbol?.[row.symbol]
                     const stale = isBist ? bist.isError || bist.isPaused || (quote?.state != null && quote.state !== "ok") || (bist.dataUpdatedAt > 0 && now - bist.dataUpdatedAt > 30_000)
                         : crypto.status !== "connected" || !crypto.liveBySymbol?.[row.symbol] || !received || now - received > 60_000
-                    const description = isBist ? quote?.message || "Borsapy · veri bekleniyor" : stale ? "Binance · güncel veri bekleniyor" : "Binance · USDT"
+                    const description = isBist ? quote?.message || "BIST veri kaynağı yok" : stale ? "Binance · güncel veri bekleniyor" : "Binance · USDT"
                     const dataTime = isBist ? quote?.provider_time : sourceTime && new Date(sourceTime).toISOString()
                     return <button type="button" key={`${row.market_type}:${row.symbol}`} onClick={() => onSelect(row.symbol, row.market_type)} aria-pressed={symbol === row.symbol && market === row.market_type}
                         title={`${row.symbol} · ${description}${dataTime ? ` · ${dataTime}` : ""}`}

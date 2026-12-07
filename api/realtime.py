@@ -20,7 +20,6 @@ from api.private_data_access import (
     require_admin_request,
 )
 from logger import get_logger
-from settings import settings
 
 logger = get_logger(__name__)
 
@@ -145,13 +144,12 @@ async def websocket_ticker(websocket: WebSocket):
     subscriptions: set[str] = set()
     try:
         # Send initial data
-        from bist_service import bist_service
         from websocket_manager import ws_manager
 
         initial_data = {
             "type": "init",
             "crypto": ws_manager.get_cached_tickers(),
-            "bist": [] if settings.borsapy_use_for_bist else bist_service.get_all_stocks(),
+            "bist": [],
             "timestamp": datetime.now().isoformat(),
         }
         await manager.send_json(websocket, initial_data)
@@ -385,21 +383,6 @@ async def broadcast_trade(symbol: str, data: dict):
             "timestamp": datetime.now().isoformat(),
         },
         channel,
-    )
-
-
-async def broadcast_bist_update(stocks: list[dict]):
-    """Broadcast BIST data update."""
-    if settings.borsapy_use_for_bist:
-        # Legacy provider callbacks cannot relabel or overwrite private Borsapy data.
-        return
-    await manager.broadcast(
-        {
-            "type": "bist",
-            "data": stocks,
-            "timestamp": datetime.now().isoformat(),
-        },
-        "ticker",
     )
 
 
