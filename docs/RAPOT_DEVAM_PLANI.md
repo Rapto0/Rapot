@@ -2,15 +2,18 @@
 
 ## Kaldığımız nokta
 
+**7 Aralık 2026.** Kullanıcı TradingView grafiklerinde hesap dondurma uyarısı
+bildirdi. Rapot’un TradingView erişimi **17:47:14 TSİ** itibarıyla kapalı.
+Dört etkin BIST alarmının ayarları ve 482 olay kaydı korundu. Alarmlar veri
+bekliyor. [Hesap olayı ve sunucu doğrulaması](#son-üretim-ve-yayın-kanıtları)
+
 **3 Aralık 2026.** Takipçi API’si `a1bf5f84` BIST kapanışından sonra
 yayımlandı ve bağımsız kabul geçti. Dört etkin alarm, 471 olay ve 15 tablo
 doğrulandı. Kapalı seans tarayıcı ölçümü aşağıda kayıtlı.
 
-**Bir sonraki iş**, açık BIST seansında ilk fiyatı, ilk sayısal RSI’ı ve
-ilk güncel RSI’ı ayrı ölçmek. İkinci sayfaya ilk giriş ve tarayıcı belleği
-dışındaki geri dönüş, 1–2 Aralık örnekleriyle karşılaştırılacak. Dört alarmın
-veri hazırlığı, sağlayıcı veri yaşı, kuyruk ve VPS kaynakları aynı pencerede
-izlenecek. Mevcut VPS ve veri kaynağı kullanılacak.
+Açık seans Takipçi ölçümü ve dört BIST alarmının canlı veri kabulü, izinli
+BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve yeni
+ücretli veri paketi almadan ilerleme kararı geçerli.
 [İş sırası](#sıradaki-işler-ve-ertelenen-kabul) · [Son yayın](#son-üretim-ve-yayın-kanıtları)
 
 | Önceki gözlem | 28 Kasım sonucu |
@@ -25,7 +28,7 @@ izlenecek. Mevcut VPS ve veri kaynağı kullanılacak.
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
-| 1 | **API yayımlandı · açık seans ölçümü bekliyor** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Bağımsız kabul ve kapanış sonrası tarayıcı ölçümü tamam. Açık seansta ilk sayısal RSI, ilk güncel RSI ve geri dönüş ayrı ölçülür. |
+| 1 | **API yayımlandı · BIST veri erişimi bekliyor** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Bağımsız kabul ve kapanış sonrası tarayıcı ölçümü tamam. Açık seansta ilk sayısal RSI, ilk güncel RSI ve geri dönüş ayrı ölçülür. |
 | 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
 | 3 | **Abonelik planı ve beş CI işi geçti · taslak** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
 | 4 | **Ölçüme bağlı** | Aynı VPS’te en çok işlemci alan yinelenen işi azalt. | Aynı dört kural ve benzer seans penceresinde CPU p95, swap, kuyruk ve gecikme karşılaştırılır. Kuralların sonuçları ve teslim sırası korunur. |
@@ -230,6 +233,21 @@ kanıtı `runtime-data/20261201-tracker-reuse/postclose-browser-20261203.json`.
   canlı kabul ayrı kaydedilir. [Çalışma rehberi](../AGENTS.md) · [Dağıtım](DEPLOY.md)
 
 ## Son üretim ve yayın kanıtları
+
+**7 Aralık TradingView hesap olayı.** Kullanıcı grafiklerde dondurma uyarısı
+gösterdi. **17:44:16 TSİ** ön kontrolde BIST çalışma durumu `auth_required`,
+taze fiyat ve normal abonelik sıfırdı. Gateway durumu `authenticated`, koruma
+kilidi açık değildi ve iki native akış bağlıydı. TradingView’in hesaba özgü
+kısıtlama nedeni ve süresi bu kayıtlarda görünmedi.
+
+**17:47:14 TSİ** mevcut API imajı `a1bf5f84` ile yalnız TradingView erişimi
+kapatıldı. **17:47:22 TSİ** ayrı kabulde sağlayıcı durumu `provider_paused`,
+yeni istek kabulü, native bağlantı ve BIST aboneliği sıfırdı. Dört alarm etkin
+ve veri bekliyor. 482 olay, 15 tablo ve korunan servisler doğrulandı. Müdahale
+öncesi 1.175.552 bayt SQLite yedeği ayrı ortamda başarıyla geri yüklendi.
+Ham kanıtlar `runtime-data/20261207-tv-account/` altında.
+[TradingView kısıtlama açıklaması](https://tr.tradingview.com/support/solutions/43000674726/) ·
+[TradingView destek yolu](https://tr.tradingview.com/support/solutions/43000698097/)
 
 **3 Aralık yalnız API yayını.** Kaynak
 `a1bf5f84cd50db9d20f3ba8789888a81870ae4ce`, **23:12:18 TSİ** yayın ve
