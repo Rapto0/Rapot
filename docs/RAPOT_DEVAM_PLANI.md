@@ -10,8 +10,9 @@ fiyatı, mumları ve standart kripto alarmları kullanılabilir. BIST canlı
 fiyat/mumları, bu kaynağa bağlı göstergeler ve takvim kaynak bekler.
 İzleme listeleri, dört etkin alarm ve 482 olay korundu. Kayıtlı araştırmalar
 sahibine salt okunur gösterilir. Kaynak `638b043` temiz imajlarla üretimde.
-Eski şifreli bağlantı dosyası, yedekler ve geri dönüş imajları geçmiş kayıt
-olarak saklanır. [Üretim kabulü](#son-üretim-ve-yayın-kanıtları)
+Kullanıcının sonraki talimatıyla şifreli bağlantı kaydı, Borsapy içeren eski
+imajlar ve doğrulanmış eski dağıtım kaynakları sunucudan silindi.
+Veritabanı yedekleri kullanılabilir. [Üretim kabulü](#son-üretim-ve-yayın-kanıtları)
 
 
 **7 Aralık 2026.** Kullanıcı TradingView grafiklerinde hesap dondurma uyarısı
@@ -40,7 +41,7 @@ BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve ye
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
-| 0 | **Tamamlandı · 18:35:44 TSİ** | Borsapy veri toplama yolunu kaldır ve temiz imajları yayımla. | 6 eski uç 404, Binance fiyat/mum ve arşiv erişimi geçti. 15 tablo, dört etkin kural ve 482 olay korundu. |
+| 0 | **Tamamlandı · 18:50:54 TSİ** | Borsapy entegrasyonunu yayımdan kaldır ve eski bileşenleri temizle. | Şifreli kayıt, 23 eski imaj ve eski dağıtım kaynakları silindi. Binance ve veritabanı doğrulandı. |
 | 1 | **API yayımlandı · BIST veri erişimi bekliyor** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Bağımsız kabul ve kapanış sonrası tarayıcı ölçümü tamam. Açık seansta ilk sayısal RSI, ilk güncel RSI ve geri dönüş ayrı ölçülür. |
 | 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
 | 3 | **Abonelik planı ve beş CI işi geçti · taslak** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
@@ -261,6 +262,18 @@ kilit düğümünde sıfır bulgu görüldü.
 [GitHub CI](https://github.com/Rapto0/Rapot/actions/runs/47852659401) ·
 [Temiz imaj yayını](https://github.com/Rapto0/Rapot/actions/runs/47852728051)
 
+
+**7 Aralık kalıntı temizliği.** Kullanıcının açık talimatıyla
+`session` ve `session_sign` kayıtlarını barındıran şifreli dosyanın bulunan tek
+sunucu kopyası silindi. Borsapy içeren **8 API ve 15 arayüz imajı** kaldırıldı.
+Git’teki sürümleriyle doğrulanan **16 eski dağıtım ağacı ve 16 kaynak arşivi**
+temizlendi. Çalışan konteynerlerin referans verdiği Compose dosyaları korundu ve
+etkin kaynak işaretçisi temiz `638b043` sürümüne taşındı. Yaklaşık
+2,61 GB boş alan açıldı. Borsapy içeren eski sürümler geri dönüş adayı
+kümesinden çıkarıldı. **18:50:54 TSİ** ayrı kontrolde dört servis sağlıklı,
+Binance fiyat/mum/WebSocket erişilebilir, 15 tablo, dört etkin alarm ve 482
+olay yerindeydi. Dört Docker volume alanında da Borsapy bağlantı dosyası
+bulunmadı. Veritabanı yedeği ve ayrı geri yükleme kopyası doğrulandı.
 
 **7 Aralık TradingView hesap olayı.** Kullanıcı grafiklerde dondurma uyarısı
 gösterdi. **17:44:16 TSİ** ön kontrolde BIST çalışma durumu `auth_required`,
