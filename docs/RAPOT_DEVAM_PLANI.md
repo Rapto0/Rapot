@@ -8,9 +8,10 @@ Değişiklik paket ve alt bağımlılıklarını, bağlantı ekranını, veri u�
 arka plan işlerini ve eski imaj yapım yolunu kaldırır. Bağımsız Binance
 fiyatı, mumları ve standart kripto alarmları kullanılabilir. BIST canlı
 fiyat/mumları, bu kaynağa bağlı göstergeler ve takvim kaynak bekler.
-İzleme listeleri, alarm tanımları ve olayları korunur. Kayıtlı araştırmalar
-sahibine salt okunur gösterilir. Saklanan eski imajlara ve özel dosyalara
-ilişkin kanıtlar geçmiş yayın kayıtlarındadır.
+İzleme listeleri, dört etkin alarm ve 482 olay korundu. Kayıtlı araştırmalar
+sahibine salt okunur gösterilir. Kaynak `638b043` temiz imajlarla üretimde.
+Eski şifreli bağlantı dosyası, yedekler ve geri dönüş imajları geçmiş kayıt
+olarak saklanır. [Üretim kabulü](#son-üretim-ve-yayın-kanıtları)
 
 
 **7 Aralık 2026.** Kullanıcı TradingView grafiklerinde hesap dondurma uyarısı
@@ -39,7 +40,7 @@ BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve ye
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
-| 0 | **Kaldırma ve yayın doğrulaması** | API ve arayüzü temiz imajla birlikte yayımla. | Eski veri uçları 404, BIST ve takvim kaynak durumu açık, Binance verisi erişilebilir. 15 tablo, dört etkin kural, mevcut olaylar ve ayarlar doğrulanır. |
+| 0 | **Tamamlandı · 18:35:44 TSİ** | Borsapy veri toplama yolunu kaldır ve temiz imajları yayımla. | 6 eski uç 404, Binance fiyat/mum ve arşiv erişimi geçti. 15 tablo, dört etkin kural ve 482 olay korundu. |
 | 1 | **API yayımlandı · BIST veri erişimi bekliyor** | Takipçi’nin yakın zamanda hazırladığı RSI hesabını yeniden kullan. Ortak bellekteki mumları ağ isteğinden önce işle. | Bağımsız kabul ve kapanış sonrası tarayıcı ölçümü tamam. Açık seansta ilk sayısal RSI, ilk güncel RSI ve geri dönüş ayrı ölçülür. |
 | 2 | **Kısmi · iki açık seans örneği** | Açılış, gün ortası ve kapanışta aynı VPS ve mevcut veri hattını ölç. | Tarayıcı süreleri, dört alarmın hazır kapsamı, gerçek veri yaşı, CPU, swap ve kuyruk birlikte kayda girer. Hazır tabloda p95 hedefi 2 sn. |
 | 3 | **Abonelik planı ve beş CI işi geçti · taslak** | Hazır satırları ve periyotları önce göster. Abonelik planındaki tekrarı azalt. Kullanıcı hazırlığı ile canlı alarm işi arasındaki kuyruk yaşını ölç. | Sınırlı iş ve mevcut istek bütçesiyle ilk sayısal değer, ilk anlamlı kapsama ve tamamlanma süreleri ayrı iyileşir. Gerçek eksikler gerekçesiyle kalır. |
@@ -245,6 +246,21 @@ kanıtı `runtime-data/20261201-tracker-reuse/postclose-browser-20261203.json`.
   canlı kabul ayrı kaydedilir. [Çalışma rehberi](../AGENTS.md) · [Dağıtım](DEPLOY.md)
 
 ## Son üretim ve yayın kanıtları
+
+**7 Aralık Borsapy kaldırma yayını.** API ve arayüz `638b0437177d41d6f67c7b0d518f7fc8cc2e8fd5`
+kaynağıyla **18:35:23 TSİ** itibarıyla çalışıyor. **18:35:44 TSİ**
+bağımsız kontrolde Borsapy ve TradingView tarayıcı paketi bulunmadı. Altı
+eski veri/bağlantı yolu 404 verdi. BIST Takipçi kaynak yok durumunu, mum ve
+takvim uçları 503 durumunu gösterdi. 631 payın sembol listesi erişilebilir.
+Binance BTCUSDT fiyatı ve üç adet 1 saatlik mum doğrulandı. Salt okunur
+araştırma arşivi ve yönetici erişim sınırları geçti. Dört etkin alarm,
+482 olay ve 15 tablo korundu. Middleware ve PostgreSQL süreçleri
+yerinde kaldı. HTTPS sayfaları ve 28 statik dosya doğrulandı.
+1.175.552 baytlık yedeğin ayrı geri yüklemesi geçti. 470 npm
+kilit düğümünde sıfır bulgu görüldü.
+[GitHub CI](https://github.com/Rapto0/Rapot/actions/runs/47852659401) ·
+[Temiz imaj yayını](https://github.com/Rapto0/Rapot/actions/runs/47852728051)
+
 
 **7 Aralık TradingView hesap olayı.** Kullanıcı grafiklerde dondurma uyarısı
 gösterdi. **17:44:16 TSİ** ön kontrolde BIST çalışma durumu `auth_required`,
