@@ -37,6 +37,14 @@ export const primitives = {
   'next/link': { default: 'a' },
   '@/components/ui/page-shell': { PageShell: ({ children }) => React.createElement('main', null, children) },
   '@/components/ui/button': { Button: 'button' },
+  '@/components/ui/badge': { Badge: 'span' },
+  '@/components/ui/kpi-ribbon': {
+    KpiRibbon: ({ items }) => React.createElement(
+      'div',
+      { 'data-kpi-ribbon': true },
+      items?.map((item, idx) => React.createElement('div', { key: idx }, item.label, ': ', item.value))
+    ),
+  },
   '@/components/ui/input': { Input: 'input' },
   '@/components/ui/select': { Select: 'select' },
   '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' '), getTimeAgo: () => 'az önce' },

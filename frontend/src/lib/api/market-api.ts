@@ -7,17 +7,21 @@ import type {
     TickerData,
 } from './types';
 
+export type MarketDataSourceMode = 'default' | 'legacy';
+
 export async function fetchCandles(
     symbol: string,
     marketType: string = 'BIST',
     timeframe: string = '1d',
     limit: number = 500,
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; source?: MarketDataSourceMode } = {}
 ): Promise<CandlesResponse> {
+    const { source, ...requestOptions } = options;
     const params = new URLSearchParams({ market_type: marketType, timeframe, limit: String(limit) });
+    if (source === 'legacy') params.set('source', 'legacy');
     return fetchApi<CandlesResponse>(
         `${API_BASE_URL}/candles/${encodeURIComponent(symbol)}?${params}`,
-        options
+        requestOptions
     );
 }
 
@@ -31,15 +35,17 @@ export async function fetchMarketOverview(): Promise<MarketOverviewResponse> {
 
 export async function fetchGlobalIndices(
     symbols: string[],
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; source?: MarketDataSourceMode } = {}
 ): Promise<GlobalIndexData[]> {
     if (symbols.length > 50) throw new Error('Bir sorguda en fazla 50 sembol kullanılabilir.');
+    const { source, ...requestOptions } = options;
     const params = new URLSearchParams();
     symbols.forEach((value) => params.append('symbol', value));
+    if (source === 'legacy') params.set('source', 'legacy');
     const query = params.toString();
     return fetchApi<GlobalIndexData[]>(
         `${API_BASE_URL}/market/indices${query ? `?${query}` : ''}`,
-        options
+        requestOptions
     );
 }
 

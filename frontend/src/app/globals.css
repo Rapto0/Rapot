@@ -1,35 +1,42 @@
 ﻿@import "tailwindcss";
 
 :root {
-  /* Layout surfaces */
-  --bg-base: #08080c;
-  --bg-surface: #0c0c12;
-  --bg-raised: #111118;
-  --bg-overlay: #16161e;
+  /* Institutional dark terminal surfaces */
+  --bg-base: #07080d;
+  --bg-surface: #0c0e16;
+  --bg-raised: #121623;
+  --bg-overlay: #171c2c;
 
-  /* Borders */
-  --border-subtle: rgba(255, 255, 255, 0.04);
-  --border-default: rgba(255, 255, 255, 0.06);
-  --border-strong: rgba(255, 255, 255, 0.1);
+  /* Precision hairline borders */
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-default: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
 
-  /* Text */
-  --text-primary: #e8e8ec;
-  --text-secondary: rgba(255, 255, 255, 0.65);
-  --text-tertiary: rgba(255, 255, 255, 0.54);
-  --text-ghost: rgba(255, 255, 255, 0.2);
+  /* High-contrast financial typography */
+  --text-primary: #eef0f6;
+  --text-secondary: rgba(238, 240, 246, 0.70);
+  --text-tertiary: rgba(238, 240, 246, 0.54);
+  --text-ghost: rgba(238, 240, 246, 0.24);
 
-  /* Market colors */
+  /* Semantic market & domain accents */
+  --brand: #3b82f6;
+  --brand-soft: rgba(59, 130, 246, 0.14);
+  --brand-border: rgba(59, 130, 246, 0.36);
+  --crypto-accent: #06b6d4;
+  --bist-accent: #f59e0b;
+  --strategy-accent: #8b5cf6;
+
   --positive: #22c55e;
   --negative: #ef4444;
   --neutral: #f59e0b;
   --warning: var(--neutral);
 
-  /* Chart colors */
+  /* Chart series palette */
   --chart-1: #3b82f6;
   --chart-2: #8b5cf6;
   --chart-3: #06b6d4;
 
-  /* App aliases for existing components */
+  /* App aliases for components */
   --background: var(--bg-base);
   --foreground: var(--text-primary);
   --card: var(--bg-surface);
@@ -46,12 +53,12 @@
   --destructive-foreground: #ffffff;
   --border: var(--border-default);
   --input: var(--bg-base);
-  --ring: var(--border-strong);
+  --ring: var(--brand);
   --profit: var(--positive);
   --loss: var(--negative);
   --long: var(--positive);
   --short: var(--negative);
-  --sidebar: var(--bg-surface);
+  --sidebar: #090b11;
   --sidebar-foreground: var(--text-primary);
   --sidebar-accent: var(--bg-raised);
   --sidebar-border: var(--border-default);
@@ -59,7 +66,7 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", "Liberation Mono", Menlo, Monaco, Consolas, monospace;
 
-  --radius: 2px;
+  --radius: 3px;
 }
 
 @theme inline {
@@ -93,11 +100,12 @@
   --color-negative: var(--negative);
   --color-neutral: var(--neutral);
   --color-warning: var(--warning);
+  --color-brand: var(--brand);
 
-  --radius-sm: 2px;
-  --radius-md: 2px;
-  --radius-lg: 2px;
-  --radius-xl: 2px;
+  --radius-sm: 3px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
 
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
@@ -138,24 +146,25 @@ select,
 textarea {
   background: var(--bg-base);
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius);
   color: var(--text-primary);
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 input:focus,
 select:focus,
 textarea:focus {
-  border-color: var(--border-strong);
+  border-color: var(--brand);
   outline: none;
 }
 
 button {
-  border-radius: 2px;
+  border-radius: var(--radius);
 }
 
 :is(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--text-primary);
-  outline-offset: 3px;
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 .skip-link {
@@ -165,7 +174,7 @@ button {
   z-index: 100;
   transform: translateY(-200%);
   padding: 12px 16px;
-  border: 1px solid var(--text-primary);
+  border: 1px solid var(--brand);
   background: var(--bg-overlay);
 }
 
@@ -174,7 +183,7 @@ button {
 }
 
 ::selection {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(59, 130, 246, 0.28);
   color: var(--text-primary);
 }
 
@@ -189,22 +198,24 @@ button {
 
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.26);
 }
 
-/* Helpers */
+/* Institutional typography & surfaces */
 .mono-numbers {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
   letter-spacing: -0.01em;
 }
 
 .label-uppercase {
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
   font-size: 10px;
   font-weight: 600;
   color: var(--text-secondary);
@@ -214,15 +225,27 @@ button {
   color: var(--text-primary);
 }
 
+.terminal-panel,
 .glass-panel,
 .glass-panel-intense,
 .bento-item,
 .panel {
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-radius: 2px;
-  box-shadow: none;
-  backdrop-filter: none;
+  border-radius: var(--radius);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset;
+}
+
+.terminal-card-interactive {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.terminal-card-interactive:hover {
+  background: var(--bg-raised);
+  border-color: var(--border-strong);
 }
 
 .bento-grid {
@@ -246,7 +269,7 @@ button {
 .terminal {
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius);
 }
 
 .terminal-header {
@@ -265,15 +288,15 @@ button {
 }
 
 .terminal-dot-red {
-  background: rgba(239, 68, 68, 0.7);
+  background: rgba(239, 68, 68, 0.75);
 }
 
 .terminal-dot-yellow {
-  background: rgba(245, 158, 11, 0.7);
+  background: rgba(245, 158, 11, 0.75);
 }
 
 .terminal-dot-green {
-  background: rgba(34, 197, 94, 0.7);
+  background: rgba(34, 197, 94, 0.75);
 }
 
 .terminal-body {
@@ -283,7 +306,9 @@ button {
 .signal-badge {
   display: inline-flex;
   align-items: center;
-  border-radius: 2px;
+  gap: 4px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
   padding: 2px 6px;
   font-size: 10px;
   font-weight: 600;
@@ -293,17 +318,26 @@ button {
 
 .signal-buy {
   background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.28);
   color: var(--positive);
 }
 
 .signal-sell {
   background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.28);
   color: var(--negative);
 }
 
 .signal-neutral {
   background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.28);
   color: var(--neutral);
+}
+
+.signal-info {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: #93c5fd;
 }
 
 .neon-text,
@@ -364,7 +398,7 @@ button {
     opacity: 1;
   }
   50% {
-    opacity: 0.6;
+    opacity: 0.55;
   }
 }
 

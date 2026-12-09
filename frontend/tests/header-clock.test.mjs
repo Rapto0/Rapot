@@ -18,6 +18,9 @@ function loadHeader(hooks, globals) {
   const imports = {
     react: hooks, 'react/jsx-runtime': jsxRuntime, 'lucide-react': icons,
     'next/link': { default: ({ children, ...props }) => React.createElement('a', props, children) },
+    'next/navigation': { usePathname: () => '/' },
+    './navigation': { pageName: () => 'Ana Sayfa' },
+    '@/lib/bist-session': { bistSessionLabel: () => 'BIST planlı seans açık · 09:40–18:10' },
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/lib/hooks/use-health': { useApiHealth: () => ({ apiState: 'loading' }) },
     '@/components/auth/session-controls': { SessionControls: () => null },

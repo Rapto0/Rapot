@@ -6,6 +6,11 @@ import { ArrowRight, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
+const QUICK_SYMBOLS: Record<"BIST" | "Kripto", readonly string[]> = {
+  BIST: ["THYAO", "ASELS", "GARAN", "TUPRS", "AKBNK"],
+  Kripto: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"],
+}
+
 export function SymbolSearch() {
   const router = useRouter()
   const id = useId()
@@ -30,9 +35,9 @@ export function SymbolSearch() {
   }
 
   return (
-    <form role="search" aria-label="Grafik için sembol ara" onSubmit={handleSubmit} noValidate className="w-full min-w-0 space-y-2">
-      <div className="grid gap-3 sm:grid-cols-[7.5rem_minmax(0,1fr)_auto] sm:items-end">
-        <div className="space-y-2">
+    <form role="search" aria-label="Grafik için sembol ara" onSubmit={handleSubmit} noValidate className="w-full min-w-0 space-y-2.5">
+      <div className="grid gap-2.5 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:items-end">
+        <div className="space-y-1.5">
           <label htmlFor={`${id}-market`} className="label-uppercase block">Piyasa</label>
           <select
             id={`${id}-market`}
@@ -42,13 +47,13 @@ export function SymbolSearch() {
               setMarket(event.target.value === "Kripto" ? "Kripto" : "BIST")
               setError(null)
             }}
-            className="h-[44px] w-full rounded-sm border border-input bg-input px-3 text-sm text-foreground focus-visible:border-ring focus-visible:outline-none"
+            className="h-[44px] w-full rounded-sm border border-input bg-base px-3 text-sm font-medium text-foreground transition-colors focus-visible:border-brand focus-visible:outline-none"
           >
             <option value="BIST">BIST</option>
             <option value="Kripto">Kripto</option>
           </select>
         </div>
-        <div className="min-w-0 space-y-2">
+        <div className="min-w-0 space-y-1.5">
           <label htmlFor={`${id}-symbol`} className="label-uppercase block">Sembol</label>
           <div className="relative">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -67,20 +72,38 @@ export function SymbolSearch() {
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}
-              className="h-[44px] pl-9"
+              className="h-[44px] bg-base pl-9 font-mono uppercase focus-visible:border-brand"
               style={{ fontSize: 16 }}
               placeholder={`Örn. ${example}`}
             />
           </div>
         </div>
-        <Button type="submit" className="h-[44px] w-full px-4 sm:w-auto">
+        <Button type="submit" variant="brand" className="h-[44px] w-full px-5 sm:w-auto">
           Grafiği aç
           <ArrowRight aria-hidden="true" className="h-4 w-4" />
         </Button>
       </div>
-      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        {market === "BIST" ? "BIST hisse sembolü" : "Kripto işlem çifti"} yazın. Örnek: {example}.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {market === "BIST" ? "BIST hisse sembolü" : "Kripto işlem çifti"} yazın. Örnek: {example}.
+        </p>
+        <div className="flex flex-wrap items-center gap-1" aria-label="Hızlı sembol seçimi">
+          {QUICK_SYMBOLS[market].map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => {
+                setError(null)
+                setQuery(preset)
+                router.push(`/chart?symbol=${encodeURIComponent(preset)}&market=${market}`)
+              }}
+              className="mono-numbers rounded-sm border border-border bg-base/80 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border-strong hover:bg-raised hover:text-foreground"
+            >
+              {preset}
+            </button>
+          ))}
+        </div>
+      </div>
       {error && <p id={`${id}-error`} role="alert" className="text-sm text-loss">{error}</p>}
     </form>
   )

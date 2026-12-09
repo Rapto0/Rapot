@@ -162,11 +162,24 @@ test('changing market updates the example without guessing from or overwriting t
   assert.deepEqual(h.navigation, []);
 });
 
+test('quick-pick preset chips navigate directly to the selected market chart', () => {
+  const h = searchHarness();
+  const bistButtons = descendants(h.render()).filter(node => node.type === 'button' && node.props.type === 'button');
+  assert.ok(bistButtons.some(btn => btn.props.children === 'THYAO'));
+  bistButtons.find(btn => btn.props.children === 'ASELS').props.onClick();
+  assert.equal(h.navigation.at(-1), '/chart?symbol=ASELS&market=BIST');
+  h.change('market', 'Kripto');
+  const cryptoButtons = descendants(h.render()).filter(node => node.type === 'button' && node.props.type === 'button');
+  cryptoButtons.find(btn => btn.props.children === 'BTCUSDT').props.onClick();
+  assert.equal(h.navigation.at(-1), '/chart?symbol=BTCUSDT&market=Kripto');
+});
+
 test('landing page uses the search component and clear heading hierarchy without a seconds claim', () => {
   const model = load('../src/lib/market-feed.ts');
   const category = load('../src/components/dashboard/market-category.tsx', {
     '@/lib/bist-session': load('../src/lib/bist-session.ts'),
     'react/jsx-runtime': jsxRuntime, 'lucide-react': icons,
+    'next/link': { default: props => React.createElement('a', props) },
     '@/lib/market-feed': model,
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
   });

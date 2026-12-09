@@ -233,7 +233,8 @@ test('a connected feed without valid prices stops indefinite loading after thirt
 const sessionCalendar = load('../src/lib/bist-session.ts');
 const category = load('../src/components/dashboard/market-category.tsx', {
   'react/jsx-runtime': jsxRuntime,
-  'lucide-react': { RefreshCw: () => null, AlertCircle: () => null },
+  'next/link': { default: props => React.createElement('a', props) },
+  'lucide-react': { RefreshCw: () => null, AlertCircle: () => null, ArrowUpRight: () => null, Clock: () => null },
   '@/lib/market-feed': feed,
   '@/lib/bist-session': sessionCalendar,
   '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
@@ -305,7 +306,7 @@ function hookHarness(fetchImplementation, {
     '@/lib/market-feed': feed,
     '@/lib/api/client': {
       fetchGlobalIndices(symbols, request) {
-        calls.push({ symbols: Array.from(symbols), signal: request.signal });
+        calls.push({ symbols: Array.from(symbols), signal: request.signal, source: request.source });
         return fetchImplementation(symbols, request.signal, calls.length - 1);
       },
     },
@@ -479,4 +480,22 @@ test('the market API forwards the cancellation signal and repeated symbol query 
   const url = new URL(request.url, 'https://example.invalid');
   assert.equal(url.pathname, '/api/market/indices');
   assert.deepEqual(url.searchParams.getAll('symbol'), ['^GSPC', 'EURUSD=X']);
+  assert.equal(url.searchParams.get('source'), null);
+
+  await api.fetchGlobalIndices(['THYAO.IS'], { signal: controller.signal, source: 'legacy' });
+  const legacyIndicesUrl = new URL(request.url, 'https://example.invalid');
+  assert.equal(legacyIndicesUrl.searchParams.get('source'), 'legacy');
+
+  await api.fetchCandles('THYAO', 'BIST', '1d', 250, { signal: controller.signal, source: 'legacy' });
+  const legacyCandlesUrl = new URL(request.url, 'https://example.invalid');
+  assert.equal(legacyCandlesUrl.searchParams.get('source'), 'legacy');
+});
+
+test('legacy delayed snapshot opt-in uses an isolated cache key and forwards source=legacy', async () => {
+  const h = hookHarness(() => Promise.resolve([{ symbol: 'THYAO.IS', regularMarketPrice: 310.5 }]));
+  h.hook.useMarketSnapshot(['THYAO.IS'], 60_000, { source: 'legacy' });
+  assert.deepEqual(plain(h.options.queryKey), ['private-market-snapshot', 'admin:123', ['THYAO.IS'], 'legacy']);
+  const quotes = await h.options.queryFn({ signal: h.signal });
+  assert.equal(h.calls[0].source, 'legacy');
+  assert.equal(quotes['THYAO.IS'].value, 310.5);
 });

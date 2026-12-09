@@ -154,7 +154,10 @@ test('header SSR cannot mark failed or unconfirmed health green', () => {
   for (const flags of [{ isError: true }, { isStale: true }, { isLoading: true, data: undefined }]) {
     const header = load('../src/components/layout/header.tsx', {
       react: React, 'react/jsx-runtime': jsxRuntime, 'next/link': { default: 'a' },
-      'lucide-react': { Bell: () => null, Check: () => null, X: () => null },
+      'next/navigation': { usePathname: () => '/' },
+      './navigation': { pageName: () => 'Ana Sayfa' },
+      '@/lib/bist-session': { bistSessionLabel: () => 'BIST seans takvimi' },
+      'lucide-react': { Bell: () => null, Clock3: () => null, Check: () => null, X: () => null },
       '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
       '@/lib/hooks/use-health': { useApiHealth: () => deriveApiHealth({ ...query, ...flags }) },
       '@/components/auth/session-controls': { SessionControls: () => null },

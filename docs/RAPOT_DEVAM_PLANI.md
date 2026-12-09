@@ -2,6 +2,24 @@
 
 ## Kaldığımız nokta
 
+**9 Aralık 2026 — Kurumsal terminal arayüz ve sayfa yükseltmesi (Aşama T1–T4).**
+Kullanıcı tüm web sayfalarının ve sayfa içi özelliklerin kurumsal finansal
+terminal standartlarına yükseltilmesini, her aşama sonunda yerel doğrulama,
+GitHub CI/temiz imaj, üretim yayını ve bağımsız kabul ile ilerlenmesini istedi.
+Onaylı kararlar: (1) Ana Sayfa (`/`) ve Grafik (`/chart`) üzerinde arka uçta
+bulunan `source=legacy` (`yfinance` / `isyatirimhisse`) yolu varsayılan kapalı
+tutularak yalnız kullanıcı açtığında açıkça **`Gecikmeli günlük veri`** etiketiyle
+gösterilir, hiçbir ekranda canlı BIST iddiası yapılmaz; (2) küresel `Ctrl+K`
+komut paleti eklenmez; (3) arka uç Python kodu değiştirilmeden yalnız ön yüz
+(`rapot-frontend-1`) güncellenir, çalışan `rapot-api-1`, dört etkin alarm kuralı,
+izleme listeleri ve 15 SQLite tablosu kesintisiz korunur.
+- **T1 (Tasarım sistemi, uygulama kabuğu, Ana Sayfa ve Giriş):** Kurumsal koyu
+  terminal renk/tipografi katmanı, 3 gruplu (`Piyasa`, `Operasyon`, `Sistem`)
+  masaüstü/mobil gezinme, canlı BIST seans takvimi ve dinamik sayfa başlıklı üst
+  çubuk, hızlı sembol çipleri, isteğe bağlı `Gecikmeli günlük veri` anahtarı,
+  8 modüllü çalışma alanı ızgarası ve güvenlik mimarisi panelli giriş ekranı
+  tamamlandı, üretime alınmak üzere doğrulandı.
+
 **7 Aralık 2026 — Borsapy kaldırma kararı.** Kullanıcı, Said Sürücü’nün
 Borsapy paketinin ve bağlı veri toplama yollarının kaldırılmasını istedi.
 Değişiklik paket ve alt bağımlılıklarını, bağlantı ekranını, veri uçlarını,
@@ -38,6 +56,13 @@ BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve ye
 | VPS | 1 vCPU, 957 MiB RAM. 11:46 TSİ’de 30 saniyelik kapalı seans örneğinde CPU %8,31–64,77, kullanılabilir RAM 245,7–249,1 MiB, swap kullanımı 415,7 MiB ve 65 sayfa giriş/923 sayfa çıkış görüldü. Yayın kabulünde 3,12 GiB boş disk vardı. |
 
 ## Sıradaki işler ve ertelenen kabul
+
+| Aşama | Durum | Kapsam | Kabul ölçütü |
+|---|---|---|---|
+| T1 | **Yerel doğrulama tamam · yayın aşamasında** | Tasarım sistemi (`globals.css`, UI bileşenleri), gruplu yan/mobil menü, üst bilgi çubuğu, Ana Sayfa (`/`) `Gecikmeli günlük veri` anahtarı + hızlı sembol çipleri ve Giriş (`/login`) yükseltmesi. | 317 frontend testi, lint, typecheck, standalone derleme, 5 CI işi, temiz imaj ve 13 sayfa bağımsız üretim kabulü. |
+| T2 | **Sırada** | Gelişmiş Grafik (`/chart`) isteğe bağlı gecikmeli BIST günlük mumları + OHLCV telemetri şeridi ve Takipçi (`/scanner`) KPI özeti + RSI ısı haritası hücreleri + satır aksiyonları. | Grafik/Takipçi birim testleri, CI, temiz imaj ve canlı kabul. |
+| T3 | **Planlandı** | Alarm Merkezi (`/alarms`, `/alarms/legacy`, `/alarms/local`) sekme birliği, kural hazırlık çubuğu, durum filtreleri + olay CSV dışa aktarma ve İşlem Geçmişi (`/trades`) arama/filtre/sıralama + CSV dışa aktarma. | Alarm ve işlem metrik testleri, CI, temiz imaj ve canlı kabul. |
+| T4 | **Planlandı** | AI (`/ai`) Türkçe tipografi + rapor kopyalama/indirme, Araştırma (`/research`) parametre tablosu + JSON dışa aktarma, Takvim (`/calendar`) canlı seans ve mum kapanış panosu, Sistem Sağlığı (`/health`) 6’lı altyapı matrisi + log indirme ve Ayarlar (`/settings`) yerel depolama özeti. | Tüm test paketleri, CI, temiz imaj, 13 sayfa tam üretim kabulü ve belge güncellemesi. |
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
