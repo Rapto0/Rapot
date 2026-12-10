@@ -107,3 +107,27 @@ test('the shared candle route carries the market, period and limit', async () =>
   assert.equal(requested.url, '/api/candles/THYAO?market_type=BIST&timeframe=1d&limit=500');
   assert.equal(requested.options.signal, undefined);
 });
+
+test('useChartCandles keeps BIST disabled by default and forwards source=legacy when explicitly enabled', async () => {
+  const calls = [];
+  let queryConfig;
+  const hook = loadSource('../src/lib/hooks/use-chart-candles.ts', {
+    '@tanstack/react-query': { useQuery: config => { queryConfig = config; return config; } },
+    '@/lib/api/market-api': { fetchCandles: async (...args) => { calls.push(args); return { candles: [] }; } },
+  });
+  const defaultBist = hook.useChartCandles('THYAO', 'BIST', '1d', true, 'admin', 999);
+  assert.equal(defaultBist.historySupported, false);
+  assert.equal(defaultBist.source, 'default');
+  assert.equal(queryConfig.enabled, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(queryConfig.queryKey)), ['chart-candles', 'THYAO', 'BIST', '1d', 'admin', 999]);
+
+  const legacyBist = hook.useChartCandles('THYAO', 'BIST', '1d', true, 'admin', 999, true);
+  assert.equal(legacyBist.historySupported, true);
+  assert.equal(legacyBist.source, 'legacy');
+  assert.equal(queryConfig.enabled, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(queryConfig.queryKey)), ['chart-candles', 'THYAO', 'BIST', '1d', 'admin', 999, 'legacy']);
+  const signal = new AbortController().signal;
+  await queryConfig.queryFn({ signal });
+  assert.equal(calls[0][4].signal, signal);
+  assert.equal(calls[0][4].source, 'legacy');
+});

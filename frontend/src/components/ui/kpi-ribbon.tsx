@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils"
 
-type RibbonTone = "profit" | "loss" | "neutral" | "brand"
+type RibbonTone = "profit" | "loss" | "neutral" | "brand" | "warning"
 
 interface KpiRibbonItem {
   label: string
@@ -37,7 +37,8 @@ function KpiRibbon({ items, columnsClassName, className }: KpiRibbonProps) {
                 item.tone === "profit" && "bg-profit/70",
                 item.tone === "loss" && "bg-loss/70",
                 item.tone === "neutral" && "bg-neutral/70",
-                item.tone === "brand" && "bg-[#3b82f6]/80"
+                item.tone === "brand" && "bg-[#3b82f6]/80",
+                item.tone === "warning" && "bg-amber-500/80"
               )}
             />
           ) : null}
@@ -48,7 +49,8 @@ function KpiRibbon({ items, columnsClassName, className }: KpiRibbonProps) {
               item.tone === "profit" && "text-profit",
               item.tone === "loss" && "text-loss",
               item.tone === "neutral" && "text-neutral",
-              item.tone === "brand" && "text-[#93c5fd]"
+              item.tone === "brand" && "text-[#93c5fd]",
+              item.tone === "warning" && "text-amber-300"
             )}
           >
             {item.value}

@@ -153,6 +153,7 @@ export function AdvancedChartPage({
     const sessionChecked = useSessionChecked()
     const isBist = marketType === "BIST"
     const isAdmin = Boolean(session?.user.is_admin && !session.user.disabled)
+    const [bistLegacyEnabled, setBistLegacyEnabled] = useState(false)
     const bistTimeframes = BIST_ALLOWED_TIMEFRAMES
     const [showSymbolSearch, setShowSymbolSearch] = useState(false)
     const [showTimeframeMenu, setShowTimeframeMenu] = useState(false)
@@ -522,7 +523,7 @@ export function AdvancedChartPage({
     }, [activeIndicators, indicatorStateHydrated])
 
     const { history, historySupported, scope: chartScope } =
-        useChartCandles(symbol, marketType, timeframe, isAdmin, session?.user.username, session?.expiresAt)
+        useChartCandles(symbol, marketType, timeframe, isAdmin, session?.user.username, session?.expiresAt, bistLegacyEnabled)
     const {
         data: candlesResponse,
         isError: isCandlesError,
@@ -574,7 +575,11 @@ export function AdvancedChartPage({
     }, [watchlists, activeWatchlistId])
 
     const { data: activeWatchlistBistQuotes, refetch: refetchActiveWatchlistBistQuotes } =
-        useMarketSnapshot(isAdmin && showRightPanel && watchlistSource === "local" ? activeWatchlistBistSymbolsForQuery : [])
+        useMarketSnapshot(
+            isAdmin && showRightPanel && watchlistSource === "local" ? activeWatchlistBistSymbolsForQuery : [],
+            bistLegacyEnabled ? 60_000 : undefined,
+            { source: bistLegacyEnabled ? "legacy" : "default" }
+        )
 
     const watchlistCryptoSymbols = useMemo(() => {
         const symbols = new Set<string>()
@@ -620,7 +625,13 @@ export function AdvancedChartPage({
     const calculationCandles = hasFullHistory ? candles : EMPTY_CANDLES
     const workerComputationState = hasFullHistory && workerResult?.scope === chartScope
         ? workerResult : EMPTY_WORKER_RESULT
-    const dataSource = isBist ? "Veri kaynağı yok" : candlesResponse?.source || "Binance"
+    const dataSource = isBist
+        ? bistLegacyEnabled
+            ? candlesResponse?.source
+                ? `Gecikmeli günlük veri (${candlesResponse.source})`
+                : "Gecikmeli günlük veri"
+            : "Veri kaynağı yok"
+        : candlesResponse?.source || "Binance"
 
     const signalsSignature = useMemo(() => {
         if (!showSignals || signals.length === 0) return "signals-off"
@@ -766,7 +777,10 @@ export function AdvancedChartPage({
     const candleClose = candles.at(-1)?.close
     const candlePrice = finiteNumber(candleClose) ? candleClose : undefined
     const prevPrice = candles.at(-2)?.close
-    const lastBistPrice = useLastMarketQuote(isBist && isAdmin && candlePrice == null ? `${symbol.toUpperCase()}.IS` : "")
+    const lastBistPrice = useLastMarketQuote(
+        isBist && isAdmin && candlePrice == null ? `${symbol.toUpperCase()}.IS` : "",
+        bistLegacyEnabled ? "legacy" : "default"
+    )
     const lastBistPriceTime = timeFormatters.timeFormatter(lastBistPrice?.provider_time)
     const cryptoSymbol = symbol.toUpperCase()
     const cryptoPrice = marketType === "Kripto" ? cryptoPrices[cryptoSymbol]?.price : undefined
@@ -1745,35 +1759,37 @@ export function AdvancedChartPage({
             {/* Main Chart Area */}
             <div className="flex min-h-0 min-w-0 shrink-0 flex-col lg:flex-1">
                 {/* Header */}
-                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-border/30">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2.5">
                     {/* Symbol Selector */}
-                    <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-3.5">
                         <div className="relative">
                             <button
                                 aria-label={`Sembol seç: ${symbol} (${marketType})`}
                                 onClick={() => setShowSymbolSearch(!showSymbolSearch)}
-                                className="flex items-center gap-2 px-4 py-2 rounded-sm bg-card/50 hover:bg-card border border-border/50 hover:border-primary/30 transition-all"
+                                className="flex items-center gap-2 rounded-sm border border-border bg-base px-3.5 py-2 transition-colors hover:border-brand/50 hover:bg-raised"
                             >
-                                <BarChart3 className="h-4 w-4 text-primary" />
-                                <span className="text-lg font-bold">{symbol}</span>
+                                <BarChart3 className="h-4 w-4 text-brand" />
+                                <span className="font-mono text-base font-bold tracking-[-0.01em]">{symbol}</span>
                                 <span className={cn(
-                                    "text-xs px-2 py-0.5 rounded-full font-medium",
-                                    marketType === "BIST" ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"
+                                    "rounded-sm border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]",
+                                    marketType === "BIST"
+                                        ? "border-amber-500/35 bg-amber-500/12 text-amber-300"
+                                        : "border-cyan-500/35 bg-cyan-500/12 text-cyan-300"
                                 )}>{marketType}</span>
-                                <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                             </button>
 
                             {showSymbolSearch && (
-                                <div className="absolute top-full left-0 mt-2 w-96 max-w-[calc(100vw-40px)] glass-panel z-50 overflow-hidden">
-                                    <div className="p-3 border-b border-border/30">
+                                <div className="absolute left-0 top-full z-50 mt-2 w-96 max-w-[calc(100vw-40px)] overflow-hidden rounded-sm border border-border-strong bg-overlay shadow-2xl">
+                                    <div className="border-b border-border p-3">
                                         <div className="relative">
-                                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                                            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                                             <input
                                                 type="text"
                                                 value={searchQuery}
                                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                                placeholder="Sembol ara..."
-                                                className="w-full pl-10 pr-4 py-2 bg-background/50 border border-border/50 rounded-sm text-sm focus:outline-none focus:border-primary/50"
+                                                placeholder="Sembol ara (örn. BTCUSDT, THYAO)..."
+                                                className="w-full rounded-sm border border-border bg-base py-2 pl-9 pr-4 text-sm focus:border-brand focus:outline-none"
                                                 autoFocus
                                             />
                                         </div>
@@ -1783,13 +1799,16 @@ export function AdvancedChartPage({
                                             <button
                                                 key={`${s.symbol}-${s.market}-${index}`}
                                                 onClick={() => handleSymbolSelect(s.symbol, s.market)}
-                                                className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-muted/30 transition-colors"
+                                                className="flex w-full items-center justify-between border-b border-border/40 px-4 py-2.5 text-left transition-colors hover:bg-raised"
                                             >
-                                                <div className="flex items-center gap-3">
-                                                    <span className={cn("w-2 h-2 rounded-full", s.market === "BIST" ? "bg-primary" : "bg-muted-foreground")} />
-                                                    <span className="font-medium">{s.symbol}</span>
+                                                <div className="flex items-center gap-2.5">
+                                                    <span className={cn("h-2 w-2 rounded-full", s.market === "BIST" ? "bg-amber-400" : "bg-cyan-400")} />
+                                                    <span className="font-mono text-xs font-semibold">{s.symbol}</span>
                                                 </div>
-                                                <span className={cn("text-xs px-2 py-0.5 rounded-full", s.market === "BIST" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>{s.market}</span>
+                                                <span className={cn(
+                                                    "rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase",
+                                                    s.market === "BIST" ? "bg-amber-500/15 text-amber-300" : "bg-cyan-500/15 text-cyan-300"
+                                                )}>{s.market}</span>
                                             </button>
                                         ))}
                                     </div>
@@ -1797,66 +1816,113 @@ export function AdvancedChartPage({
                             )}
                         </div>
 
+                        {/* Quick Market Switch */}
+                        <div className="hidden items-center rounded-sm border border-border bg-base p-0.5 sm:flex" role="group" aria-label="Hızlı piyasa geçişi">
+                            <button
+                                type="button"
+                                aria-pressed={marketType === "BIST"}
+                                onClick={() => { if (marketType !== "BIST") handleSymbolSelect("THYAO", "BIST") }}
+                                className={cn(
+                                    "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
+                                    marketType === "BIST" ? "bg-amber-500/15 text-amber-300" : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                BIST
+                            </button>
+                            <button
+                                type="button"
+                                aria-pressed={marketType === "Kripto"}
+                                onClick={() => { if (marketType !== "Kripto") handleSymbolSelect("BTCUSDT", "Kripto") }}
+                                className={cn(
+                                    "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
+                                    marketType === "Kripto" ? "bg-cyan-500/15 text-cyan-300" : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                Kripto
+                            </button>
+                        </div>
+
                         {/* Price Info */}
-                        <div className="flex flex-col">
-                            <span className="text-2xl font-bold mono-numbers">
+                        <div className="flex items-baseline gap-2.5">
+                            <span className="mono-numbers text-xl font-bold tracking-[-0.02em] sm:text-2xl">
                                 {finiteNumber(livePrice)
                                     ? `${marketType === "Kripto" ? "$" : "₺"}${livePrice.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: marketType === "Kripto" ? 4 : 2 })}`
                                     : "—"}
                             </span>
-                            {lastBistPrice && <span className="text-xs text-muted-foreground"
-                                title={[lastBistPrice.source, lastBistPrice.message].filter(Boolean).join(" · ")}>
-                                Son kayıt{lastBistPriceTime && ` · ${lastBistPriceTime} TSİ`}
-                            </span>}
-                            {cryptoPrice != null && <span className="text-xs text-muted-foreground"
-                                title={cryptoReceivedTime ? `Tarayıcı alımı ${cryptoReceivedTime} UTC` : undefined}>
-                                {cryptoFeed.liveBySymbol[cryptoSymbol] ? "Binance" : "Binance · Son kayıt"}
-                                {cryptoPriceTime && ` · ${cryptoPriceTime} UTC`}
-                            </span>}
                             {finiteNumber(priceChangePercent) && <div
                                 title={lastBistPrice ? "Günlük değişim" : "Mum değişimi"}
-                                className={cn("flex items-center gap-1.5 text-sm", isPositive ? "text-profit" : "text-loss")}>
-                                {isPositive ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />}
-                                {priceChange != null && <span className="font-medium mono-numbers">{isPositive ? "+" : ""}{priceChange.toFixed(2)}</span>}
+                                className={cn(
+                                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold",
+                                    isPositive ? "bg-profit/12 text-profit" : "bg-loss/12 text-loss"
+                                )}>
+                                {isPositive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                                {priceChange != null && <span className="mono-numbers">{isPositive ? "+" : ""}{priceChange.toFixed(2)}</span>}
                                 <span className="mono-numbers">({isPositive ? "+" : ""}{priceChangePercent.toFixed(2)}%)</span>
                             </div>}
+                        </div>
+                        <div className="hidden flex-col text-[11px] text-muted-foreground xl:flex">
+                            {lastBistPrice && <span
+                                title={[lastBistPrice.source, lastBistPrice.message].filter(Boolean).join(" · ")}>
+                                {bistLegacyEnabled ? "Gecikmeli özet" : "Son kayıt"}{lastBistPriceTime && ` · ${lastBistPriceTime} TSİ`}
+                            </span>}
+                            {cryptoPrice != null && <span
+                                title={cryptoReceivedTime ? `Tarayıcı alımı ${cryptoReceivedTime} UTC` : undefined}>
+                                {cryptoFeed.liveBySymbol[cryptoSymbol] ? "Binance Canlı" : "Binance · Son kayıt"}
+                                {cryptoPriceTime && ` · ${cryptoPriceTime} UTC`}
+                            </span>}
                         </div>
                     </div>
 
                     {/* Timeframe & Controls */}
-                    <div className="flex flex-wrap items-center gap-3">
-                        <span className="rounded border border-border px-2 py-1 text-xs text-muted-foreground">{timeFormatters.label}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {isBist && isAdmin && (
+                            <button
+                                type="button"
+                                aria-pressed={bistLegacyEnabled}
+                                onClick={() => setBistLegacyEnabled((prev) => !prev)}
+                                className={cn(
+                                    "inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-colors",
+                                    bistLegacyEnabled
+                                        ? "border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                                        : "border-border bg-base text-muted-foreground hover:border-border-strong hover:bg-raised hover:text-foreground"
+                                )}
+                            >
+                                <Clock className="h-3.5 w-3.5" />
+                                <span>{bistLegacyEnabled ? "Gecikmeli günlük veri etkin" : "Gecikmeli günlük veri"}</span>
+                            </button>
+                        )}
+                        <span className="hidden rounded-sm border border-border bg-base px-2 py-1 text-[11px] text-muted-foreground 2xl:inline-block">{timeFormatters.label}</span>
                         {/* Quick Timeframes */}
-                        <div className="flex items-center bg-muted/30 rounded-sm p-1">
+                        <div className="flex items-center rounded-sm border border-border bg-base p-0.5">
                             {availableQuickTimeframes.map((tf) => (
                                 <button
                                     key={tf.value}
                                     onClick={() => setTimeframe(tf.value)}
                                     className={cn(
-                                        "px-3 py-1.5 rounded-sm text-sm font-medium transition-all",
-                                        timeframe === tf.value ? "bg-raised text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                                        "rounded-sm px-2.5 py-1 text-xs font-semibold transition-colors",
+                                        timeframe === tf.value ? "bg-brand text-white" : "text-muted-foreground hover:bg-raised hover:text-foreground"
                                     )}
                                 >{tf.label}</button>
                             ))}
                             <div className="relative">
                                 <IconButton
                                     onClick={() => setShowTimeframeMenu(!showTimeframeMenu)}
-                                    className="px-2 py-1.5 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                                    className="rounded-sm px-1.5 py-1 text-muted-foreground hover:bg-raised hover:text-foreground"
                                     label={showTimeframeMenu ? "Zaman dilimi menüsünü kapat" : "Zaman dilimi menüsünü aç"}
                                 >
-                                    <ChevronDown className="h-4 w-4" />
+                                    <ChevronDown className="h-3.5 w-3.5" />
                                 </IconButton>
                                 {showTimeframeMenu && (
-                                    <div className="absolute top-full right-0 mt-2 w-64 glass-panel z-50 overflow-hidden">
+                                    <div className="absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-sm border border-border-strong bg-overlay shadow-2xl">
                                         {availableTimeframeCategories.map((cat) => (
                                             <div key={cat.category}>
-                                                <div className="px-3 py-2 text-xs font-semibold text-muted-foreground bg-muted/30">{cat.category}</div>
+                                                <div className="border-b border-border bg-surface px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">{cat.category}</div>
                                                 <div className="grid grid-cols-3 gap-1 p-2">
                                                     {cat.items.map((tf) => (
                                                         <button
                                                             key={tf.value}
                                                             onClick={() => { setTimeframe(tf.value); setShowTimeframeMenu(false) }}
-                                                            className={cn("px-2 py-1.5 rounded text-sm font-medium transition-all", timeframe === tf.value ? "bg-primary/20 text-primary" : "hover:bg-muted/50")}
+                                                            className={cn("rounded-sm px-2 py-1.5 text-xs font-medium transition-colors", timeframe === tf.value ? "bg-brand text-white" : "hover:bg-raised")}
                                                             title={tf.description}
                                                         >{tf.label}</button>
                                                     ))}
@@ -1869,48 +1935,48 @@ export function AdvancedChartPage({
                         </div>
 
                         {/* Tools */}
-                        <div className="flex items-center gap-1 bg-muted/30 rounded-sm p-1">
+                        <div className="flex items-center gap-1 rounded-sm border border-border bg-base p-0.5">
                             <div className="relative">
                                 <IconButton
                                     onClick={() => setShowIndicatorSearch(!showIndicatorSearch)}
-                                    className={cn("p-2 rounded-sm transition-all", activeIndicators.length > 0 ? "text-primary bg-primary/10" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}
+                                    className={cn("rounded-sm p-1.5 transition-colors", activeIndicators.length > 0 ? "bg-brand/15 text-brand" : "text-muted-foreground hover:bg-raised hover:text-foreground")}
                                     label={showIndicatorSearch ? "İndikatör menüsünü kapat" : "İndikatör menüsünü aç"}
                                 >
                                     <LineChart className="h-4 w-4" />
                                 </IconButton>
                                 {showIndicatorSearch && (
-                                    <div className="absolute top-full right-0 mt-2 w-80 glass-panel z-50 overflow-hidden">
-                                        <div className="p-3 border-b border-border/30">
+                                    <div className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-sm border border-border-strong bg-overlay shadow-2xl">
+                                        <div className="border-b border-border p-3">
                                             <div className="relative">
-                                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                                                <input type="text" value={indicatorSearchQuery} onChange={(e) => setIndicatorSearchQuery(e.target.value)} placeholder="İndikatör ara..." className="w-full pl-10 pr-4 py-2 bg-background/50 border border-border/50 rounded-sm text-sm focus:outline-none focus:border-primary/50" autoFocus />
+                                                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                                                <input type="text" value={indicatorSearchQuery} onChange={(e) => setIndicatorSearchQuery(e.target.value)} placeholder="İndikatör ara..." className="w-full rounded-sm border border-border bg-base py-2 pl-9 pr-4 text-sm focus:border-brand focus:outline-none" autoFocus />
                                             </div>
                                         </div>
                                         {activeIndicators.length > 0 && (
-                                            <div className="p-2 border-b border-border/30">
-                                                <div className="text-xs text-muted-foreground mb-2 px-2">Aktif İndikatörler</div>
+                                            <div className="border-b border-border p-2">
+                                                <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Aktif İndikatörler</div>
                                                 {activeIndicators.map((ind) => (
-                                                    <div key={ind.id} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-muted/30">
-                                                        <span className={cn("text-sm font-medium", !ind.visible && "opacity-50")}>{ind.meta.shortName}</span>
+                                                    <div key={ind.id} className="flex items-center justify-between rounded-sm px-2 py-1.5 hover:bg-raised">
+                                                        <span className={cn("text-xs font-semibold", !ind.visible && "opacity-50")}>{ind.meta.shortName}</span>
                                                         <div className="flex items-center gap-1">
                                                             <IconButton
                                                                 onClick={() => toggleIndicatorVisibility(ind.id)}
                                                                 className="text-muted-foreground hover:text-foreground"
                                                                 label={ind.visible ? `${ind.meta.shortName} göstergesini gizle` : `${ind.meta.shortName} göstergesini göster`}
                                                             >
-                                                                {ind.visible ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                                                                {ind.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                                                             </IconButton>
                                                             {ind.meta.paramSchema && ind.meta.paramSchema.length > 0 && (
                                                                 <IconButton
                                                                     onClick={() => openIndicatorSettings(ind.id)}
-                                                                    className="text-muted-foreground hover:text-primary"
+                                                                    className="text-muted-foreground hover:text-brand"
                                                                     label={`${ind.meta.shortName} ayarlarını aç`}
                                                                 >
-                                                                    <Settings2 className="h-4 w-4" />
+                                                                    <Settings2 className="h-3.5 w-3.5" />
                                                                 </IconButton>
                                                             )}
                                                             <IconButton onClick={() => removeIndicator(ind.id)} className="text-muted-foreground hover:text-loss" label={`${ind.meta.shortName} göstergesini kaldır`}>
-                                                                <Trash2 className="h-4 w-4" />
+                                                                <Trash2 className="h-3.5 w-3.5" />
                                                             </IconButton>
                                                         </div>
                                                     </div>
@@ -1923,13 +1989,13 @@ export function AdvancedChartPage({
                                                     key={ind.id}
                                                     onClick={() => addIndicator(ind.id)}
                                                     disabled={activeIndicators.some(i => i.id === ind.id)}
-                                                    className={cn("w-full flex items-center justify-between px-3 py-2 rounded-sm transition-colors text-left", activeIndicators.some(i => i.id === ind.id) ? "opacity-50 cursor-not-allowed bg-muted/20" : "hover:bg-muted/30")}
+                                                    className={cn("flex w-full items-center justify-between rounded-sm px-3 py-2 text-left transition-colors", activeIndicators.some(i => i.id === ind.id) ? "cursor-not-allowed bg-raised/40 opacity-50" : "hover:bg-raised")}
                                                 >
                                                     <div>
-                                                        <div className="font-medium text-sm">{ind.shortName}</div>
-                                                        <div className="text-xs text-muted-foreground">{ind.description}</div>
+                                                        <div className="text-xs font-semibold">{ind.shortName}</div>
+                                                        <div className="text-[11px] text-muted-foreground">{ind.description}</div>
                                                     </div>
-                                                    {ind.isOverlay && <span className="text-xs px-2 py-0.5 rounded bg-secondary/20 text-secondary">Overlay</span>}
+                                                    {ind.isOverlay && <span className="rounded-sm border border-violet-500/35 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">Overlay</span>}
                                                 </button>
                                             ))}
                                         </div>
@@ -1938,23 +2004,46 @@ export function AdvancedChartPage({
                             </div>
                             <button
                                 onClick={() => setDrawingPanelOpen((value) => !value)}
-                                className={cn("flex items-center gap-1.5 rounded-md px-2 py-2 text-xs transition-all", drawingPanelOpen ? "text-primary bg-primary/10" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}
+                                className={cn("flex items-center gap-1.5 rounded-sm px-2 py-1.5 text-xs font-medium transition-colors", drawingPanelOpen ? "bg-brand/15 text-brand" : "text-muted-foreground hover:bg-raised hover:text-foreground")}
                                 aria-label="26 çizim aracını aç"
                                 aria-expanded={drawingPanelOpen}
                             >
-                                <Pencil className="h-4 w-4" />
-                                <span>Çizimler</span><span className="rounded bg-muted px-1 text-[10px]">26</span>
+                                <Pencil className="h-3.5 w-3.5" />
+                                <span>Çizimler</span><span className="mono-numbers rounded-sm border border-border bg-surface px-1 text-[10px]">26</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => chartInstance.current?.timeScale?.().fitContent?.()}
+                                className="rounded-sm px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-raised hover:text-foreground"
+                                title="Grafiği ekrana sığdır"
+                            >
+                                Sığdır
                             </button>
                         </div>
 
-                        <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/30 rounded-sm text-xs">
-                            <Zap className="h-3 w-3 text-primary animate-pulse" />
-                            <span className="text-muted-foreground">{dataSource}</span>
+                        <Link
+                            href={`/alarms?symbol=${encodeURIComponent(symbol)}&market=${marketType}`}
+                            className="hidden h-8 items-center gap-1.5 rounded-sm border border-brand/45 bg-brand/12 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-brand/20 md:inline-flex"
+                        >
+                            <Bell className="h-3.5 w-3.5 text-brand" />
+                            <span>Alarm kur</span>
+                        </Link>
+
+                        <div className={cn(
+                            "hidden items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-xs xl:flex",
+                            isBist && bistLegacyEnabled
+                                ? "border-amber-500/35 bg-amber-500/12 text-amber-300"
+                                : !isBist
+                                    ? "border-cyan-500/35 bg-cyan-500/10 text-cyan-300"
+                                    : "border-border bg-base text-muted-foreground"
+                        )}>
+                            <Zap className="h-3 w-3" />
+                            <span>{dataSource}</span>
                         </div>
 
                         <IconButton
                             onClick={() => setShowRightPanel(!showRightPanel)}
-                            className={cn("p-2 rounded-sm transition-all bg-muted/30 hover:bg-muted/50", showRightPanel && "text-primary")}
+                            className={cn("rounded-sm border border-border bg-base p-1.5 transition-colors hover:bg-raised", showRightPanel && "border-brand/45 text-brand")}
                             label={showRightPanel ? "İzleme panelini gizle" : "İzleme panelini göster"}
                         >
                             {showRightPanel ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
@@ -1962,7 +2051,7 @@ export function AdvancedChartPage({
 
                         <IconButton
                             onClick={toggleFullscreen}
-                            className="p-2 rounded-sm bg-muted/30 hover:bg-muted/50 hover:text-primary transition-all"
+                            className="rounded-sm border border-border bg-base p-1.5 transition-colors hover:bg-raised hover:text-brand"
                             label={isFullscreen ? "Grafiği küçült" : "Grafiği tam ekran yap"}
                         >
                             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -1970,35 +2059,76 @@ export function AdvancedChartPage({
                     </div>
                 </div>
 
+                {isBist && bistLegacyEnabled && (
+                    <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
+                        <span className="flex items-center gap-1.5 font-medium">
+                            <Clock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                            <span>Gecikmeli günlük veri — canlı borsa akışı değildir; mumlar ve indikatörler referans amaçlı gösterilir.</span>
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setBistLegacyEnabled(false)}
+                            className="underline underline-offset-4 hover:text-white"
+                        >
+                            Varsayılan moda dön
+                        </button>
+                    </div>
+                )}
+
                 {/* OHLCV Info Bar */}
                 {displayOHLCV && (
-                    <div className="flex shrink-0 items-center gap-6 overflow-x-auto px-4 py-2 border-b border-border/30 bg-muted/10">
-                        <div className="flex items-center gap-6 text-sm">
-                            <div className="flex items-center gap-2">
-                                <span className="text-muted-foreground text-xs uppercase">Açılış</span>
-                                <span className="font-medium mono-numbers">{displayOHLCV.open.toFixed(2)}</span>
+                    <div className="flex shrink-0 items-center gap-5 overflow-x-auto border-b border-border bg-base/80 px-4 py-1.5 text-xs">
+                        <div className="flex items-center gap-4">
+                            <div className="flex items-center gap-1.5">
+                                <span className="label-uppercase text-[10px]">Açılış</span>
+                                <span className="mono-numbers font-medium text-foreground">{displayOHLCV.open.toFixed(2)}</span>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <span className="text-muted-foreground text-xs uppercase">Yüksek</span>
-                                <span className="font-medium mono-numbers text-profit">{displayOHLCV.high.toFixed(2)}</span>
+                            <div className="flex items-center gap-1.5">
+                                <span className="label-uppercase text-[10px]">Yüksek</span>
+                                <span className="mono-numbers font-medium text-profit">{displayOHLCV.high.toFixed(2)}</span>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <span className="text-muted-foreground text-xs uppercase">Düşük</span>
-                                <span className="font-medium mono-numbers text-loss">{displayOHLCV.low.toFixed(2)}</span>
+                            <div className="flex items-center gap-1.5">
+                                <span className="label-uppercase text-[10px]">Düşük</span>
+                                <span className="mono-numbers font-medium text-loss">{displayOHLCV.low.toFixed(2)}</span>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <span className="text-muted-foreground text-xs uppercase">Kapanış</span>
-                                <span className={cn("font-medium mono-numbers", displayOHLCV.close >= displayOHLCV.open ? "text-profit" : "text-loss")}>{displayOHLCV.close.toFixed(2)}</span>
+                            <div className="flex items-center gap-1.5">
+                                <span className="label-uppercase text-[10px]">Kapanış</span>
+                                <span className={cn("mono-numbers font-semibold", displayOHLCV.close >= displayOHLCV.open ? "text-profit" : "text-loss")}>{displayOHLCV.close.toFixed(2)}</span>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <span className="text-muted-foreground text-xs uppercase">Hacim</span>
-                                <span className="font-medium mono-numbers">{finiteNumber(displayOHLCV.volume)
+                            {displayOHLCV.open > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                    <span className="label-uppercase text-[10px]">Mum Δ</span>
+                                    <span className={cn("mono-numbers font-medium", displayOHLCV.close >= displayOHLCV.open ? "text-profit" : "text-loss")}>
+                                        {displayOHLCV.close >= displayOHLCV.open ? "+" : ""}
+                                        {(((displayOHLCV.close - displayOHLCV.open) / displayOHLCV.open) * 100).toFixed(2)}%
+                                    </span>
+                                </div>
+                            )}
+                            <div className="flex items-center gap-1.5">
+                                <span className="label-uppercase text-[10px]">Aralık</span>
+                                <span className="mono-numbers text-foreground">{(displayOHLCV.high - displayOHLCV.low).toFixed(2)}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <span className="label-uppercase text-[10px]">Hacim</span>
+                                <span className="mono-numbers font-medium text-foreground">{finiteNumber(displayOHLCV.volume)
                                     ? displayOHLCV.volume.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : "—"}</span>
                             </div>
                         </div>
-                        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-                            <Clock className="h-3 w-3" />
-                            <span>{currentCrosshair ? timeFormatters.timeFormatter(currentCrosshair.time) : 'Son Mum'}</span>
+                        <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                            {workerComputationState.overlays.combo.length > 0 && (
+                                <span className="mono-numbers rounded-sm border border-violet-500/35 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
+                                    COMBO: {workerComputationState.overlays.combo.length}
+                                </span>
+                            )}
+                            {workerComputationState.overlays.hunter.length > 0 && (
+                                <span className="mono-numbers rounded-sm border border-brand/40 bg-brand/12 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
+                                    HUNTER: {workerComputationState.overlays.hunter.length}
+                                </span>
+                            )}
+                            <span className="flex items-center gap-1.5">
+                                <Clock className="h-3 w-3" />
+                                <span className="mono-numbers">{currentCrosshair ? timeFormatters.timeFormatter(currentCrosshair.time) : "Son Mum"}</span>
+                            </span>
                         </div>
                     </div>
                 )}
@@ -2008,12 +2138,12 @@ export function AdvancedChartPage({
                         fetching={isCandlesFetching} onRetry={() => void refetchCandles()} />
                 )}
                 {/* Chart Area */}
-                <div className={cn("relative flex-1 min-h-[320px] overflow-hidden", visiblePanelIndicators.length > 0 && "mb-3")}>
+                <div className={cn("relative min-h-[320px] flex-1 overflow-hidden bg-base", visiblePanelIndicators.length > 0 && "mb-3")}>
                     {visibleOverlayIndicators.length > 0 && (
-                        <div className="absolute left-3 top-3 z-20 flex flex-col gap-1 pointer-events-none">
+                        <div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-col gap-1">
                             {visibleOverlayIndicators.map((ind) => (
-                                <div key={ind.id} className="pointer-events-auto flex items-center gap-2 rounded-sm border border-border/50 bg-background/80 px-2 py-1 backdrop-blur-sm">
-                                    <span className="text-xs font-medium">{ind.meta.shortName}</span>
+                                <div key={ind.id} className="pointer-events-auto flex items-center gap-2 rounded-sm border border-border bg-surface/90 px-2.5 py-1 backdrop-blur-sm">
+                                    <span className="text-xs font-semibold">{ind.meta.shortName}</span>
                                     <IconButton
                                         onClick={() => toggleIndicatorVisibility(ind.id)}
                                         className="text-muted-foreground hover:text-foreground"
@@ -2024,7 +2154,7 @@ export function AdvancedChartPage({
                                     {ind.meta.paramSchema && ind.meta.paramSchema.length > 0 && (
                                         <IconButton
                                             onClick={() => openIndicatorSettings(ind.id)}
-                                            className="text-muted-foreground hover:text-primary"
+                                            className="text-muted-foreground hover:text-brand"
                                             label={`${ind.meta.shortName} ayarlarını aç`}
                                         >
                                             <Settings2 className="h-3.5 w-3.5" />
@@ -2042,11 +2172,58 @@ export function AdvancedChartPage({
                         </div>
                     )}
 
+                    {isBist && !bistLegacyEnabled && !hasChartCandles && sessionChecked && (
+                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-base/88 p-4 backdrop-blur-xs">
+                            <div className="terminal-panel max-w-lg space-y-3.5 rounded-sm p-5 text-center">
+                                <div className="mx-auto inline-flex items-center gap-1.5 rounded-sm border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-amber-300">
+                                    <Clock className="h-3 w-3" />
+                                    <span>BIST Veri Kaynağı Seçimi</span>
+                                </div>
+                                <h2 className="text-base font-semibold text-foreground">
+                                    {symbol} için canlı BIST mum kaynağı yapılandırılmadı
+                                </h2>
+                                <p className="text-xs leading-relaxed text-muted-foreground">
+                                    Varsayılan modda canlı BIST mum akışı kapalıdır. Referans teknik analiz için
+                                    <strong> gecikmeli günlük veri</strong> kaynağını açabilir veya 7/24 canlı Binance kripto grafiğine geçebilirsiniz.
+                                </p>
+                                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                                    {isAdmin ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setBistLegacyEnabled(true)}
+                                            className="inline-flex min-h-9 items-center gap-1.5 rounded-sm border border-amber-500/45 bg-amber-500/15 px-3.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
+                                        >
+                                            <Clock className="h-3.5 w-3.5" />
+                                            <span>Gecikmeli günlük veriyi yükle</span>
+                                        </button>
+                                    ) : (
+                                        <Link
+                                            href={`/login?next=${encodeURIComponent(`/chart?symbol=${symbol}&market=BIST`)}`}
+                                            className="inline-flex min-h-9 items-center rounded-sm border border-brand/50 bg-brand/15 px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-brand/25"
+                                        >
+                                            Yönetici girişi yap
+                                        </Link>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSymbolSelect("BTCUSDT", "Kripto")}
+                                        className="inline-flex min-h-9 items-center gap-1.5 rounded-sm border border-cyan-500/40 bg-cyan-500/12 px-3.5 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
+                                    >
+                                        <span>Canlı Kripto Grafiğine Geç (BTCUSDT)</span>
+                                        <ArrowUpRight className="h-3.5 w-3.5" />
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {isCandlesLoading && !hasChartCandles && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-background/80 backdrop-blur-sm z-10 pointer-events-none">
+                        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-base/80 backdrop-blur-sm">
                             <div className="flex flex-col items-center gap-3">
-                                <div className="w-10 h-10 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-                                <span className="text-sm text-muted-foreground">Grafik yükleniyor...</span>
+                                <div className="h-9 w-9 animate-spin rounded-full border-2 border-brand/30 border-t-brand" />
+                                <span className="text-xs font-medium text-muted-foreground">
+                                    {isBist && bistLegacyEnabled ? "Gecikmeli günlük BIST mumları yükleniyor…" : "Grafik yükleniyor…"}
+                                </span>
                             </div>
                         </div>
                     )}
@@ -2056,7 +2233,7 @@ export function AdvancedChartPage({
                     )}
                     <div
                         ref={chartContainerRef}
-                        className="w-full h-full cursor-crosshair"
+                        className="h-full w-full cursor-crosshair"
                         style={{ touchAction: 'none' }}
                     />
 
@@ -2102,15 +2279,26 @@ export function AdvancedChartPage({
                 <CustomIndicatorPanel symbol={symbol} market={marketType} timeframe={timeframe} />
 
                 {/* Status Bar */}
-                <MarketDataStatus compact metadata={marketType === "Kripto" ? { ...candlesResponse, source: "Binance" } : { message: "BIST mumları için veri kaynağı yapılandırılmadı." }} />
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-border/30 text-xs text-muted-foreground">
+                <MarketDataStatus
+                    compact
+                    metadata={
+                        marketType === "Kripto"
+                            ? { ...candlesResponse, source: "Binance" }
+                            : bistLegacyEnabled
+                                ? { ...candlesResponse, message: "Gecikmeli günlük veri — canlı BIST akışı değildir." }
+                                : { message: "BIST mumları için veri kaynağı yapılandırılmadı." }
+                    }
+                />
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 py-2 text-xs text-muted-foreground">
                     <div className="flex flex-wrap items-center gap-4">
-                        <span className="flex items-center gap-1.5">{!sessionChecked ? "Oturum kontrol ediliyor…" : isBist
+                        <span className="flex items-center gap-1.5">{!sessionChecked ? "Oturum kontrol ediliyor…" : isBist && !bistLegacyEnabled
                             ? "BIST mumları için veri kaynağı yapılandırılmadı."
-                            : isCandlesError ? hasChartCandles ? "Yenileme başarısız · son mumlar gösteriliyor" : "Veri alınamadı" : isCandlesFetching ? "Güncelleniyor" : "Periyodik veri"}</span>
-                        <span>{candles.length} mum</span>
+                            : isCandlesError ? hasChartCandles ? "Yenileme başarısız · son mumlar gösteriliyor" : "Veri alınamadı"
+                            : isCandlesFetching ? "Güncelleniyor"
+                            : isBist && bistLegacyEnabled ? "Gecikmeli günlük veri" : "Periyodik veri"}</span>
+                        <span className="mono-numbers">{candles.length} mum</span>
                         <span>Periyot: {currentTimeframeLabel}</span>
-                        {activeIndicators.length > 0 && <span className="flex items-center gap-1"><LineChart className="h-3 w-3 text-primary" />{activeIndicators.length} indikatör</span>}
+                        {activeIndicators.length > 0 && <span className="flex items-center gap-1"><LineChart className="h-3 w-3 text-brand" />{activeIndicators.length} indikatör</span>}
                     </div>
                     <div className="flex items-center gap-4">
                         <span>Kaynak: {dataSource}</span>
@@ -2120,12 +2308,12 @@ export function AdvancedChartPage({
 
             {/* Right Panel - Watchlist (TradingView Style) */}
             {showRightPanel && (
-                <div className="flex w-full shrink-0 flex-col border-t border-border/30 bg-surface text-foreground lg:w-[300px] lg:border-l lg:border-t-0 xl:w-[320px]">
-                    <div className="flex shrink-0 gap-1 border-b border-border p-2" aria-label="İzleme listesi kaynağı">
-                        <button type="button" aria-pressed={watchlistSource === "server"} onClick={() => setWatchlistSource("server")} className={cn("min-h-11 flex-1 rounded px-2 text-xs", watchlistSource === "server" ? "bg-raised text-primary" : "text-muted-foreground")}>Sunucu listeleri</button>
-                        <button type="button" aria-pressed={watchlistSource === "local"} onClick={() => setWatchlistSource("local")} className={cn("min-h-11 flex-1 rounded px-2 text-xs", watchlistSource === "local" ? "bg-raised text-primary" : "text-muted-foreground")}>Eski yerel listeler</button>
+                <div className="flex w-full shrink-0 flex-col border-t border-border bg-surface text-foreground lg:w-[300px] lg:border-l lg:border-t-0 xl:w-[320px]">
+                    <div className="flex shrink-0 gap-1 border-b border-border bg-base/60 p-2" aria-label="İzleme listesi kaynağı">
+                        <button type="button" aria-pressed={watchlistSource === "server"} onClick={() => setWatchlistSource("server")} className={cn("min-h-9 flex-1 rounded-sm border px-2 text-xs font-medium transition-colors", watchlistSource === "server" ? "border-brand/50 bg-raised text-foreground" : "border-transparent text-muted-foreground hover:bg-raised/60")}>Sunucu listeleri</button>
+                        <button type="button" aria-pressed={watchlistSource === "local"} onClick={() => setWatchlistSource("local")} className={cn("min-h-9 flex-1 rounded-sm border px-2 text-xs font-medium transition-colors", watchlistSource === "local" ? "border-brand/50 bg-raised text-foreground" : "border-transparent text-muted-foreground hover:bg-raised/60")}>Eski yerel listeler</button>
                     </div>
-                    {watchlistSource === "server" ? <ServerWatchlistPanel key={`${session?.user.username}:${session?.expiresAt}`} symbol={symbol} market={marketType} onSelect={handleSymbolSelect} /> : <div className="flex min-h-0 flex-1">
+                    {watchlistSource === "server" ? <ServerWatchlistPanel key={`${session?.user.username}:${session?.expiresAt}`} symbol={symbol} market={marketType} onSelect={handleSymbolSelect} delayedBistEnabled={bistLegacyEnabled} /> : <div className="flex min-h-0 flex-1">
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                         <p className="border-b border-border px-3 py-2 text-[11px] text-muted-foreground">Bu listeler yalnız bu tarayıcıda saklanır. Sunucu listelerini etkilemez; alarm merkezinden elle kopyalayabilirsiniz.</p>
                         <div className="relative flex items-center gap-1 px-2 py-2 border-b border-border">

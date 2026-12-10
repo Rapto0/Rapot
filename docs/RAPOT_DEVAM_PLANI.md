@@ -13,12 +13,16 @@ gösterilir, hiçbir ekranda canlı BIST iddiası yapılmaz; (2) küresel `Ctrl+
 komut paleti eklenmez; (3) arka uç Python kodu değiştirilmeden yalnız ön yüz
 (`rapot-frontend-1`) güncellenir, çalışan `rapot-api-1`, dört etkin alarm kuralı,
 izleme listeleri ve 15 SQLite tablosu kesintisiz korunur.
-- **T1 (Tasarım sistemi, uygulama kabuğu, Ana Sayfa ve Giriş):** Kurumsal koyu
-  terminal renk/tipografi katmanı, 3 gruplu (`Piyasa`, `Operasyon`, `Sistem`)
-  masaüstü/mobil gezinme, canlı BIST seans takvimi ve dinamik sayfa başlıklı üst
-  çubuk, hızlı sembol çipleri, isteğe bağlı `Gecikmeli günlük veri` anahtarı,
-  8 modüllü çalışma alanı ızgarası ve güvenlik mimarisi panelli giriş ekranı
-  tamamlandı, üretime alınmak üzere doğrulandı.
+- **T1 (Tasarım sistemi, uygulama kabuğu, Ana Sayfa ve Giriş — üretimde):**
+  `41fc23fd74fc76b00ff0f72f96bd02008b87bd72` kaynağı **9 Aralık 20:14:59 TSİ**
+  itibarıyla canlıya alındı, **20:15:16 TSİ** bağımsız kabulden geçti (`13` SSR
+  sayfası, `38` statik dosya, `4` etkin alarm, `15` tablo, `rapot-api-1` kesintisiz).
+- **T2 (Gelişmiş Grafik ve RSI Takipçisi):** Grafik ekranında (`/chart`) isteğe
+  bağlı `Gecikmeli günlük veri` BIST mum ve izleme listesi modu, hızlı piyasa
+  anahtarı, mum değişimi/aralığı ve COMBO/HUNTER sinyal sayaçlı OHLCV şeridi;
+  Takipçi ekranında (`/scanner`) 4’lü `KpiRibbon` özeti, 4 kademeli RSI ısı
+  haritası hücreleri, isteğe bağlı gecikmeli BIST fiyat sütunu ve satır bazlı
+  Grafik/Alarm/AI kısayolları tamamlandı.
 
 **7 Aralık 2026 — Borsapy kaldırma kararı.** Kullanıcı, Said Sürücü’nün
 Borsapy paketinin ve bağlı veri toplama yollarının kaldırılmasını istedi.
@@ -59,9 +63,9 @@ BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve ye
 
 | Aşama | Durum | Kapsam | Kabul ölçütü |
 |---|---|---|---|
-| T1 | **Yerel doğrulama tamam · yayın aşamasında** | Tasarım sistemi (`globals.css`, UI bileşenleri), gruplu yan/mobil menü, üst bilgi çubuğu, Ana Sayfa (`/`) `Gecikmeli günlük veri` anahtarı + hızlı sembol çipleri ve Giriş (`/login`) yükseltmesi. | 317 frontend testi, lint, typecheck, standalone derleme, 5 CI işi, temiz imaj ve 13 sayfa bağımsız üretim kabulü. |
-| T2 | **Sırada** | Gelişmiş Grafik (`/chart`) isteğe bağlı gecikmeli BIST günlük mumları + OHLCV telemetri şeridi ve Takipçi (`/scanner`) KPI özeti + RSI ısı haritası hücreleri + satır aksiyonları. | Grafik/Takipçi birim testleri, CI, temiz imaj ve canlı kabul. |
-| T3 | **Planlandı** | Alarm Merkezi (`/alarms`, `/alarms/legacy`, `/alarms/local`) sekme birliği, kural hazırlık çubuğu, durum filtreleri + olay CSV dışa aktarma ve İşlem Geçmişi (`/trades`) arama/filtre/sıralama + CSV dışa aktarma. | Alarm ve işlem metrik testleri, CI, temiz imaj ve canlı kabul. |
+| T1 | **Tamamlandı · 9 Aralık 20:15:16 TSİ** | Tasarım sistemi (`globals.css`, UI bileşenleri), gruplu yan/mobil menü, üst bilgi çubuğu, Ana Sayfa (`/`) `Gecikmeli günlük veri` anahtarı + hızlı sembol çipleri ve Giriş (`/login`) yükseltmesi. | `41fc23f` üretimde (`sha256:c2e7d50c...`), 13 sayfa, 38 statik dosya, 5 CI işi (`48355759991`), temiz imaj (`48357495730`) ve bağımsız kabul geçti. |
+| T2 | **Yerel doğrulama tamam · yayın aşamasında** | Gelişmiş Grafik (`/chart`) isteğe bağlı gecikmeli BIST günlük mumları + OHLCV telemetri şeridi ve Takipçi (`/scanner`) KPI özeti + RSI ısı haritası hücreleri + satır aksiyonları. | 318 frontend testi, lint, typecheck, standalone derleme, 5 CI işi, temiz imaj ve 13 sayfa bağımsız üretim kabulü. |
+| T3 | **Sırada** | Alarm Merkezi (`/alarms`, `/alarms/legacy`, `/alarms/local`) sekme birliği, kural hazırlık çubuğu, durum filtreleri + olay CSV dışa aktarma ve İşlem Geçmişi (`/trades`) arama/filtre/sıralama + CSV dışa aktarma. | Alarm ve işlem metrik testleri, CI, temiz imaj ve canlı kabul. |
 | T4 | **Planlandı** | AI (`/ai`) Türkçe tipografi + rapor kopyalama/indirme, Araştırma (`/research`) parametre tablosu + JSON dışa aktarma, Takvim (`/calendar`) canlı seans ve mum kapanış panosu, Sistem Sağlığı (`/health`) 6’lı altyapı matrisi + log indirme ve Ayarlar (`/settings`) yerel depolama özeti. | Tüm test paketleri, CI, temiz imaj, 13 sayfa tam üretim kabulü ve belge güncellemesi. |
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
@@ -272,6 +276,19 @@ kanıtı `runtime-data/20261201-tracker-reuse/postclose-browser-20261203.json`.
   canlı kabul ayrı kaydedilir. [Çalışma rehberi](../AGENTS.md) · [Dağıtım](DEPLOY.md)
 
 ## Son üretim ve yayın kanıtları
+
+**9 Aralık Kurumsal Terminal Aşama 1 (`T1`) yalnız arayüz yayını.** Ön yüz
+`41fc23fd74fc76b00ff0f72f96bd02008b87bd72` (`ghcr.io/rapto0/rapot/frontend@sha256:c2e7d50c84e93eaade578739e5472d91ade3ae0385eff7e25d02f37bae90754f`)
+**20:14:59 TSİ** itibarıyla canlıya alındı, **20:15:16 TSİ** ayrı kabulden geçti.
+`rapot-api-1` (`638b043`), `rapot-middleware-1`, `rapot-postgres-1`, dört etkin
+alarm kuralı, 15 SQLite tablosu ve 461 olay kesintisiz korundu (`api_restarted: false`).
+1.159.168 baytlık taze SQLite yedeği bağımsız olarak geri yüklendi (`d97521f1...`).
+13 SSR sayfası, `/signals` yönlendirmesi, `/api/health`, beş anonim 401 ve 38
+statik dosya doğrulandı; 470 npm düğümünde sıfır güvenlik bulgusu görüldü.
+Boş disk ~5,03 GiB (`5.396.594.688` bayt); yayın makbuzu SHA-256
+`c9e0ae5e07731ac50069488c633ab4d0b98a96df0d75327232f26a214558cc9d`.
+[GitHub CI](https://github.com/Rapto0/Rapot/actions/runs/48355759991) ·
+[Temiz imaj yayını](https://github.com/Rapto0/Rapot/actions/runs/48357495730)
 
 **7 Aralık Borsapy kaldırma yayını.** API ve arayüz `638b0437177d41d6f67c7b0d518f7fc8cc2e8fd5`
 kaynağıyla **18:35:23 TSİ** itibarıyla çalışıyor. **18:35:44 TSİ**

@@ -15,9 +15,11 @@ import {
     rsiDisplayStatus, rsiDisplayValue, rsiSourceTime, toggleRsiColumn,
     type RsiPreset, type RsiSnapshot, type RsiTimeframe, type TrackerMarket, type RsiFilter, type RsiSort,
 } from "@/lib/rsi-tracker"
+import { Badge } from "@/components/ui/badge"
+import { KpiRibbon } from "@/components/ui/kpi-ribbon"
 import { cn } from "@/lib/utils"
 
-const control = "inline-flex min-h-11 items-center justify-center rounded border border-border px-3 text-xs transition-colors hover:bg-raised disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+const control = "inline-flex min-h-10 items-center justify-center rounded-sm border border-border bg-base px-3 text-xs font-medium transition-colors hover:border-border-strong hover:bg-raised disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
 const refreshPolicy = { refetchInterval: TRACKER_REFRESH_MS, staleTime: TRACKER_REFRESH_MS, retry: false }
 const clock = new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", timeStyle: "medium" })
 const timingMilestones = ["first-response", "first-price", "first-numeric-rsi", "first-usable-table"] as const
@@ -88,6 +90,7 @@ export function RsiTracker() {
     const [listId, setListId] = useState("")
     const [filters, setFilters] = useState<RsiFilter[]>([])
     const [sort, setSort] = useState<RsiSort | null>(null)
+    const [delayedBistPrices, setDelayedBistPrices] = useState(false)
     const [preferencesLoaded, setPreferencesLoaded] = useState(false)
     const [view] = useState(() => typeof window === "undefined" ? "" : window.crypto.randomUUID())
     const [preparation] = useState(() => ({ scope: "", startedAt: 0 }))
@@ -114,7 +117,9 @@ export function RsiTracker() {
     const tracked = visible.rows
     const bistSymbols = useMemo(() => allowed && market === "BIST" ? visible.rows.map(symbol => `${symbol}.IS`) : [], [allowed, market, visible.rows])
     const cryptoSymbols = useMemo(() => allowed && market === "Kripto" ? visible.rows : [], [allowed, market, visible.rows])
-    const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS)
+    const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS, {
+        source: delayedBistPrices ? "legacy" : "default",
+    })
     const crypto = useBinanceTickerFeed(cryptoSymbols, {
         paused: !allowed || market !== "Kripto", flushIntervalMs: TRACKER_REFRESH_MS, firstFlushMs: 800,
     })
@@ -200,6 +205,23 @@ export function RsiTracker() {
     const resultRows = useMemo(() => trackerResultRows(tracked, rsi.data, filters, sort, !rsiStale, observedAt),
         [tracked, rsi.data, filters, sort, rsiStale, observedAt])
     const readiness = useMemo(() => summarizeRsiCells(tracked, rsi.data, columns, !rsiStale, observedAt), [tracked, rsi.data, columns, rsiStale, observedAt])
+    const extremeCounts = useMemo(() => {
+        let oversold = 0
+        let overbought = 0
+        for (const sym of resultRows) {
+            const row = rsi.data?.rows[sym]
+            if (!row) continue
+            const rowStale = rsiStale || !trackerQuoteFresh(row.source_time, observedAt)
+            for (const col of shownColumns) {
+                const cell = row.cells[col.id]
+                const val = cell?.status === "ready" && !rowStale && cell.value != null ? cell.value : rsiDisplayValue(cell)
+                if (val == null || !Number.isFinite(val)) continue
+                if (val <= 30) oversold++
+                else if (val >= 70) overbought++
+            }
+        }
+        return { oversold, overbought }
+    }, [resultRows, rsi.data, rsiStale, observedAt, shownColumns])
     const sessionEnded = market === "BIST" && tracked.length > 0 && tracked.every(symbol => rsi.data?.rows[symbol]?.session_ended)
     const hasPrice = resultRows.some(symbol => (market === "BIST" ? quotes.data?.[`${symbol}.IS`]?.value : crypto.prices[symbol]?.price) != null
         || rsi.data?.rows[symbol]?.last_price != null)
@@ -264,27 +286,75 @@ export function RsiTracker() {
         if (market === "Kripto") crypto.flush()
     }
 
-    return <section aria-label="RSI takipçisi" className="min-w-0 overflow-hidden rounded border border-border bg-surface">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-raised/35 px-4 py-3">
-            <div className="flex rounded border border-border bg-background p-1" role="group" aria-label="Takip edilecek piyasa">
-                {(["BIST", "Kripto"] as const).map(value => <button key={value} type="button" aria-pressed={market === value} onClick={() => switchMarket(value)} className={cn("min-h-11 rounded px-5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-foreground", market === value ? "bg-foreground text-background" : "text-muted-foreground hover:bg-raised")}>{value === "BIST" ? "Hisseler" : "Kripto"}</button>)}
+    return <div className="min-w-0 space-y-3">
+        <KpiRibbon
+            items={[
+                {
+                    label: "Aktif Kapsam",
+                    value: `${resultRows.length} / ${visible.matched}`,
+                    tone: "brand",
+                    hint: `Sayfa ${visible.page + 1}/${visible.pages} · ${sourceLabel}`,
+                },
+                {
+                    label: "Sayısal Hücre",
+                    value: `${readiness.numeric} / ${readiness.total}`,
+                    tone: readiness.ready > 0 ? "profit" : "neutral",
+                    hint: `${readiness.ready} güncel · ${readiness.retained} son kayıt · %${readiness.percent} hazır`,
+                },
+                {
+                    label: "Aşırı Satım (≤ 30)",
+                    value: String(extremeCounts.oversold),
+                    tone: extremeCounts.oversold > 0 ? "profit" : "neutral",
+                    hint: `${shownColumns.length} seçili periyotta ≤ 30 gözlemi`,
+                },
+                {
+                    label: "Aşırı Alım (≥ 70)",
+                    value: String(extremeCounts.overbought),
+                    tone: extremeCounts.overbought > 0 ? "warning" : "neutral",
+                    hint: `${shownColumns.length} seçili periyotta ≥ 70 gözlemi`,
+                },
+            ]}
+        />
+
+        <section aria-label="RSI takipçisi" className="terminal-panel min-w-0 overflow-hidden rounded-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-raised/45 px-4 py-3">
+            <div className="flex items-center gap-2.5">
+                <div className="flex rounded-sm border border-border bg-base p-1" role="group" aria-label="Takip edilecek piyasa">
+                    {(["BIST", "Kripto"] as const).map(value => <button key={value} type="button" aria-pressed={market === value} onClick={() => switchMarket(value)} className={cn("min-h-9 rounded-sm px-4 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-brand", market === value ? (value === "BIST" ? "bg-amber-500/20 text-amber-200 border border-amber-500/40" : "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40") : "text-muted-foreground hover:bg-raised hover:text-foreground")}>{value === "BIST" ? "Hisseler" : "Kripto"}</button>)}
+                </div>
+                <Badge variant={market === "BIST" ? "bist" : "crypto"}>{sourceLabel}</Badge>
+                {market === "BIST" && delayedBistPrices && (
+                    <Badge variant="warning">Gecikmeli günlük veri</Badge>
+                )}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">{sourceLabel}</span>
                 <span>RSI (14) · Kapanış</span>
-                {sessionEnded && <span className="text-neutral">BIST seansı kapalı</span>}
+                {sessionEnded && <span className="text-amber-300">BIST seansı kapalı</span>}
                 <span>Normal yenileme · {TRACKER_REFRESH_MS / 1000} sn</span>
                 {tracked.length > 0 && <span className="tabular-nums" title="Son RSI yanıtının ekran alım saati">{lastUpdated ? `Son yenileme ${lastUpdated} TSİ` : "İlk RSI verisi bekleniyor"}</span>}
             </div>
         </div>
 
-        <div className="flex flex-wrap items-end gap-3 border-b border-border bg-background/40 p-4">
-            <label className="min-w-32 flex-1 space-y-1 text-xs sm:max-w-80"><span className="text-muted-foreground">Sembol ara</span><input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder={market === "BIST" ? "Örn. THYAO" : "Örn. BTCUSDT"} className="min-h-11 w-full rounded border border-border bg-background px-3 text-base outline-offset-2 sm:text-sm" /></label>
-            <label className="min-w-0 space-y-1 text-xs"><span className="block text-muted-foreground">İzleme listesi</span><select aria-label="İzleme listesi" value={listId} onChange={event => { setListId(event.target.value); setPage(0) }} className="min-h-11 w-full max-w-56 rounded border border-border bg-background px-3 text-base sm:text-xs"><option value="">Tüm semboller</option>{watchlists.data?.watchlists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}</select></label>
+        <div className="flex flex-wrap items-end gap-2.5 border-b border-border bg-base/50 p-4">
+            <label className="min-w-32 flex-1 space-y-1 text-xs sm:max-w-72"><span className="label-uppercase block text-[10px]">Sembol ara</span><input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }} placeholder={market === "BIST" ? "Örn. THYAO" : "Örn. BTCUSDT"} className="min-h-10 w-full rounded-sm border border-border bg-base px-3 font-mono text-base uppercase outline-offset-2 focus-visible:border-brand focus-visible:outline-none sm:text-xs" /></label>
+            <label className="min-w-0 space-y-1 text-xs"><span className="label-uppercase block text-[10px]">İzleme listesi</span><select aria-label="İzleme listesi" value={listId} onChange={event => { setListId(event.target.value); setPage(0) }} className="min-h-10 w-full max-w-56 rounded-sm border border-border bg-base px-3 text-base focus-visible:border-brand focus-visible:outline-none sm:text-xs"><option value="">Tüm semboller</option>{watchlists.data?.watchlists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}</select></label>
             <button type="button" className={control} aria-label={`Sembol sıralaması: ${descending ? "Z–A" : "A–Z"}`} onClick={() => { setDescending(value => !value); setPage(0) }}>Sembol {descending ? "↓ Z–A" : "↑ A–Z"}</button>
-            <button type="button" className={cn(control, showColumns && "bg-raised")} aria-expanded={showColumns} aria-controls="rsi-column-picker" onClick={() => setShowColumns(value => !value)}>RSI sütunları <span className="ml-2 rounded bg-raised px-1.5 py-0.5 font-mono">{columns.length}/16</span></button>
+            <button type="button" className={cn(control, showColumns && "border-brand/50 bg-raised")} aria-expanded={showColumns} aria-controls="rsi-column-picker" onClick={() => setShowColumns(value => !value)}>RSI sütunları <span className="ml-2 rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono">{columns.length}/16</span></button>
+            {market === "BIST" && (
+                <button
+                    type="button"
+                    aria-pressed={delayedBistPrices}
+                    onClick={() => setDelayedBistPrices(v => !v)}
+                    className={cn(
+                        control,
+                        delayedBistPrices && "border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                    )}
+                >
+                    {delayedBistPrices ? "Gecikmeli fiyat açık" : "Gecikmeli günlük fiyat"}
+                </button>
+            )}
             <button type="button" className={control} disabled={!resultRows.length} onClick={exportCsv}>CSV indir</button>
-            <button type="button" className={cn(control, "bg-foreground/5 font-semibold")} disabled={fetching} onClick={refresh}>{fetching ? "Yenileniyor…" : "Yenile"}</button>
+            <button type="button" className={cn(control, "border-brand/50 bg-brand/15 font-semibold text-foreground hover:bg-brand/25")} disabled={fetching} onClick={refresh}>{fetching ? "Yenileniyor…" : "Yenile"}</button>
         </div>
 
         {showColumns && <div id="rsi-column-picker" className="border-b border-border bg-raised/30 p-4">
@@ -320,7 +390,23 @@ export function RsiTracker() {
             {filtering && <p role="status">{resultRows.length} / {tracked.length} sembol bütün RSI koşullarını karşılıyor. Diğer sayfalar değerlendirilmedi.</p>}
         </div>
 
-        {liveRsiUnavailable && <p role="status" className="border-b border-border px-4 py-3 text-xs text-muted-foreground">Canlı RSI kaynağı yapılandırılmadı.</p>}
+        {liveRsiUnavailable && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/8 px-4 py-2.5 text-xs text-muted-foreground">
+                <span className="text-amber-200">
+                    Canlı RSI kaynağı yapılandırılmadı.
+                    {market === "BIST" && delayedBistPrices ? " Fiyat sütununda gecikmeli günlük veri gösteriliyor." : ""}
+                </span>
+                {market === "BIST" && (
+                    <button
+                        type="button"
+                        onClick={() => switchMarket("Kripto")}
+                        className="inline-flex min-h-8 items-center rounded-sm border border-cyan-500/40 bg-cyan-500/12 px-2.5 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
+                    >
+                        Canlı Kripto RSI Matrisine Geç →
+                    </button>
+                )}
+            </div>
+        )}
         {!liveRsiUnavailable && readiness.total > 0 && <div className="space-y-1.5 border-b border-border bg-background/30 px-4 py-2.5 text-xs" aria-label="RSI hazırlık özeti">
             <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
                 <span className="tabular-nums">
@@ -378,14 +464,17 @@ export function RsiTracker() {
                             : bist ? [quote?.provider_time, quote?.message].filter(Boolean).join(" · ")
                             : [crypto.sourceTimeBySymbol?.[symbol] && `Kaynak ${clock.format(crypto.sourceTimeBySymbol[symbol])} TSİ`,
                                 received && `Akış alımı ${clock.format(received)} TSİ`].filter(Boolean).join(" · ")
-                        return <tr key={`${market}:${symbol}`} className="group even:bg-raised/30 hover:bg-raised/70">
+                        return <tr key={`${market}:${symbol}`} className="group even:bg-raised/25 hover:bg-raised/70">
                             <th scope="row" className="sticky left-0 z-10 border-b border-r border-border bg-surface px-3 text-left group-hover:bg-raised">
-                                <div className="flex items-center justify-between gap-2">
-                                    <Link href={trackerChartHref(symbol, market)} className="inline-flex min-h-10 items-center gap-1.5 font-semibold underline-offset-4 hover:underline focus-visible:underline" aria-label={`${symbol} grafiğini aç`}>{symbol}<span aria-hidden="true" className="text-muted-foreground">↗</span></Link>
-                                    <Link href={trackerAlarmHref(symbol, market)} className="inline-flex min-h-9 items-center rounded border border-border/70 px-1.5 text-[10px] font-normal text-muted-foreground hover:bg-background hover:text-foreground" aria-label={`${symbol} için alarm taslağı oluştur`} title="Sunucu alarmı taslağı">Alarm</Link>
+                                <div className="flex items-center justify-between gap-1.5">
+                                    <Link href={trackerChartHref(symbol, market)} className="inline-flex min-h-10 items-center gap-1 font-mono text-xs font-semibold text-foreground underline-offset-4 hover:text-brand hover:underline focus-visible:underline" aria-label={`${symbol} grafiğini aç`}>{symbol}<span aria-hidden="true" className="text-muted-foreground">↗</span></Link>
+                                    <div className="flex items-center gap-1">
+                                        <Link href={trackerAlarmHref(symbol, market)} className="inline-flex min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground" aria-label={`${symbol} için alarm taslağı oluştur`} title="Sunucu alarmı taslağı">Alarm</Link>
+                                        <Link href="/ai" className="hidden min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-violet-500/50 hover:text-violet-200 sm:inline-flex" aria-label={`${symbol} için AI strateji ekranını aç`} title="AI Strateji Laboratuvarı">AI</Link>
+                                    </div>
                                 </div>
                             </th>
-                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : "Son kayıt"}</span>}</td>
+                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
                             <td className={cn("border-b border-border px-4 py-3 text-right font-mono tabular-nums", change == null || !Number.isFinite(change) ? "text-muted-foreground" : change >= 0 ? "text-profit" : "text-loss")}>{trackerNumber(change)}{change != null && Number.isFinite(change) ? "%" : ""}</td>
                             {shownColumns.map(item => {
                                 const cell = rsiRow?.cells[item.id]
@@ -394,15 +483,25 @@ export function RsiTracker() {
                                     : cell?.status === "ready" || cell?.status === "stale" ? rsiPriceTime : rsiSourceTime(cell?.bar_time)
                                 const acquired = rsiSourceTime(cell?.last?.received_at ?? cell?.received_at)
                                 const cellSource = cell?.last?.source ?? cell?.closed_source
-                                const value = rsiDisplayValue(cell)?.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) ?? "—"
+                                const numericVal = rsiDisplayValue(cell)
+                                const value = numericVal?.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) ?? "—"
                                 const priceLabel = (cell?.status === "ready" || cell?.status === "stale") && rsiRow?.price != null
                                     ? `Hesaplanan fiyat ${trackerNumber(rsiRow.price)}` : null
-                                const tint = cell?.status === "ready" && !lastRsi && cell.value != null
-                                    ? cell.value <= 30 ? "bg-sky-500/12 text-sky-200" : cell.value >= 70 ? "bg-amber-500/12 text-amber-200" : "text-foreground"
+                                const activeReady = cell?.status === "ready" && !lastRsi && cell.value != null
+                                const tint = activeReady && cell.value != null
+                                    ? cell.value <= 25
+                                        ? "bg-emerald-500/20 text-emerald-200 font-semibold"
+                                        : cell.value <= 30
+                                            ? "bg-sky-500/15 text-sky-200 font-medium"
+                                            : cell.value >= 80
+                                                ? "bg-rose-500/20 text-rose-200 font-semibold"
+                                                : cell.value >= 70
+                                                    ? "bg-amber-500/15 text-amber-200 font-medium"
+                                                    : "text-foreground"
                                     : "text-muted-foreground"
-                                return <td key={item.id} className={cn("border-b border-l border-border/60 px-3 py-2 text-right", tint)} title={[cellStatus, timestamp && `Veri ${timestamp} TSİ`, acquired && `Alım ${acquired} TSİ`, cellSource && `Kaynak ${cellSource}`, priceLabel].filter(Boolean).join(" · ")}>
+                                return <td key={item.id} className={cn("border-b border-l border-border/60 px-3 py-2 text-right transition-colors", tint)} title={[cellStatus, timestamp && `Veri ${timestamp} TSİ`, acquired && `Alım ${acquired} TSİ`, cellSource && `Kaynak ${cellSource}`, priceLabel].filter(Boolean).join(" · ")}>
                                     <span className="block font-mono text-sm tabular-nums">{value}</span>
-                                    <span className={cell?.status === "ready" && !lastRsi ? "sr-only" : "block text-[10px] leading-tight"}>{cellStatus}</span>
+                                    <span className={activeReady ? "sr-only" : "block text-[10px] leading-tight"}>{cellStatus}</span>
                                 </td>
                             })}
                         </tr>
@@ -411,9 +510,15 @@ export function RsiTracker() {
             </table>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4"><p className="text-[11px] text-muted-foreground">{visible.matched ? `${visible.page * TRACKER_PAGE_SIZE + 1}–${Math.min((visible.page + 1) * TRACKER_PAGE_SIZE, visible.matched)} / ${visible.matched}` : "0 sembol"} · Sayfa başına {TRACKER_PAGE_SIZE} sembol</p><nav aria-label="Takipçi sayfaları" className="flex items-center gap-3"><button type="button" className={control} disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>Önceki</button><span className="font-mono text-xs">{visible.page + 1} / {visible.pages}</span><button type="button" className={control} disabled={visible.page + 1 >= visible.pages} onClick={() => setPage(visible.page + 1)}>Sonraki</button></nav></div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
-            {rsi.data?.closed_source && <span>Kapanış kaynağı · {rsi.data.closed_source}</span>}
-            <span className="text-sky-300">RSI ≤ 30</span><span className="text-amber-300">RSI ≥ 70</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border bg-base/40 px-4 py-2 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-3">
+                {rsi.data?.closed_source && <span>Kapanış kaynağı · {rsi.data.closed_source}</span>}
+                <span className="inline-flex items-center gap-1 text-emerald-300"><span className="h-2 w-2 rounded-xs bg-emerald-500/40" />RSI ≤ 25 Güçlü aşırı satım</span>
+                <span className="inline-flex items-center gap-1 text-sky-300"><span className="h-2 w-2 rounded-xs bg-sky-500/40" />RSI ≤ 30</span>
+                <span className="inline-flex items-center gap-1 text-amber-300"><span className="h-2 w-2 rounded-xs bg-amber-500/40" />RSI ≥ 70</span>
+                <span className="inline-flex items-center gap-1 text-rose-300"><span className="h-2 w-2 rounded-xs bg-rose-500/40" />RSI ≥ 80 Güçlü aşırı alım</span>
+            </div>
         </div>
     </section>
+    </div>
 }

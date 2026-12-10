@@ -265,21 +265,21 @@ export const DEV_PERF_THROTTLE_MS = 2000
 
 export const chartColors = {
     background: "transparent",
-    text: "rgba(255, 255, 255, 0.5)",
-    grid: "rgba(255, 255, 255, 0.04)",
-    crosshair: "rgba(255, 255, 255, 0.18)",
-    crosshairLabel: "#16161e",
+    text: "rgba(226, 232, 240, 0.64)",
+    grid: "rgba(148, 163, 184, 0.055)",
+    crosshair: "rgba(59, 130, 246, 0.38)",
+    crosshairLabel: "#171c2c",
     bullish: "#22c55e",
     bearish: "#ef4444",
     volume: {
-        up: "rgba(34, 197, 94, 0.18)",
-        down: "rgba(239, 68, 68, 0.18)",
+        up: "rgba(34, 197, 94, 0.2)",
+        down: "rgba(239, 68, 68, 0.2)",
     },
     indicators: {
         rsi: "#3b82f6",
         macd: "#8b5cf6",
         macdSignal: "#06b6d4",
-        macdHistogram: "rgba(255, 255, 255, 0.28)",
+        macdHistogram: "rgba(226, 232, 240, 0.3)",
         wr: "#8b5cf6",
         cci: "#3b82f6",
     },
