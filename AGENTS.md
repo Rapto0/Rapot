@@ -17,7 +17,7 @@ izleme listeleri ve 15 SQLite tablosu kesintisiz korunarak yalnız ön yüz
   `/alarms`, `/alarms/legacy` ve `/alarms/local` birleşik sekme geçişi, kural
   hazırlık ilerleme çubuğu, durum/teslim filtreleri, formül korumalı olay CSV dışa
   aktarma ve `/trades` çok boyutlu filtreleme/sıralama + CSV dışa aktarma.
-- **T4 (AI, Araştırma, Takvim, Sistem Sağlığı, Ayarlar ve Belgeler):** `/ai` hızlı
+- **T4 (`92d4aada487ff95ad9f416cfd6ba152b1697bf3e`, 10 Aralık 15:17:16 UTC / 18:17:16 TSİ yayın, 15:17:29 UTC ayrı kabul, CI `48574491324`, imaj `48574558015`):** `/ai` hızlı
   sembol çipleri, güven barı, MD/JSON rapor dışa aktarma, arşiv filtreleme ve 5
   periyotluk Strateji Laboratuvarı Türkçe tipografi + CSV matrisi; `/research`
   parametre tablosu ve JSON arşiv indirme; `/calendar` ağ yoklamasız canlı küresel

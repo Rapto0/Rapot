@@ -30,18 +30,21 @@ izleme listeleri ve 15 SQLite tablosu kesintisiz korunur.
   filtreleri, formül korumalı olay CSV dışa aktarma ve `/trades` sayfasında
   piyasa/yön/sembol filtreleme, çoklu sıralama, kârlı/zararlı satır özeti ile
   CSV dışa aktarma canlıdadır.
-- **T4 (AI Laboratuvarı, Araştırma, Takvim, Sistem Sağlığı, Ayarlar ve Belgeler):**
-  `/ai` ekranında hızlı sembol çipleri, görsel güven barı (`0–100`), Markdown/JSON
-  rapor kopyalama ve indirme, doğrudan Grafik/Alarm bağlantıları, arşiv arama ve
-  görünüm filtreleri ile `StrategyInspectorPanel` Türkçe tipografi düzeltmesi ve
-  5 periyotluk gösterge matrisi CSV dışa aktarma; `/research` ekranında KPI şeridi,
-  işlem filtresi, yapılandırılmış parametre tablosu ve JSON arşiv dışa aktarma;
-  `/calendar` ekranında ağ sorgusu (`useQuery`) kullanmadan canlı BIST/küresel
-  borsa seans matrisi, UTC mum kapanış geri sayım çubukları ve 2026 BIST resmî
-  tatil takvimi; `/health` ekranında 4’lü veri/oturum matrisi, hata/uyarı/bilgi
-  sayaçları ve `.log` dışa aktarma; `/settings` ekranında oturum güvenlik mimarisi
-  kartı, modül kısayolları ve `rapot.chart.drawings.v1` dahil 5 yerel depolama
-  anahtarının yönetimi tamamlandı.
+- **T4 (AI Laboratuvarı, Araştırma, Takvim, Sistem Sağlığı, Ayarlar ve Belgeler — üretimde):**
+  `92d4aada487ff95ad9f416cfd6ba152b1697bf3e` kaynağı **10 Aralık 18:17:16 TSİ**
+  itibarıyla canlıya alındı, **18:17:29 TSİ** bağımsız kabulden geçti (`13` SSR
+  sayfası, `39` statik dosya, `4` etkin alarm, `15` tablo, `443` olay,
+  `rapot-api-1` kesintisiz). `/ai` ekranında hızlı sembol çipleri, görsel güven
+  barı (`0–100`), Markdown/JSON rapor kopyalama ve indirme, doğrudan Grafik/Alarm
+  bağlantıları, arşiv arama ve görünüm filtreleri ile `StrategyInspectorPanel`
+  Türkçe tipografi düzeltmesi ve 5 periyotluk gösterge matrisi CSV dışa aktarma;
+  `/research` ekranında KPI şeridi, işlem filtresi, yapılandırılmış parametre
+  tablosu ve JSON arşiv dışa aktarma; `/calendar` ekranında ağ sorgusu (`useQuery`)
+  kullanmadan canlı BIST/küresel borsa seans matrisi, UTC mum kapanış geri sayım
+  çubukları ve 2026 BIST resmî tatil takvimi; `/health` ekranında 4’lü veri/oturum
+  matrisi, hata/uyarı/bilgi sayaçları ve `.log` dışa aktarma; `/settings` ekranında
+  oturum güvenlik mimarisi kartı, modül kısayolları ve `rapot.chart.drawings.v1`
+  dahil 5 yerel depolama anahtarının yönetimi canlıdadır.
 
 **7 Aralık 2026 — Borsapy kaldırma kararı.** Kullanıcı, Said Sürücü’nün
 Borsapy paketinin ve bağlı veri toplama yollarının kaldırılmasını istedi.
@@ -85,7 +88,7 @@ BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve ye
 | T1 | **Tamamlandı · 9 Aralık 20:15:16 TSİ** | Tasarım sistemi (`globals.css`, UI bileşenleri), gruplu yan/mobil menü, üst bilgi çubuğu, Ana Sayfa (`/`) `Gecikmeli günlük veri` anahtarı + hızlı sembol çipleri ve Giriş (`/login`) yükseltmesi. | `41fc23f` üretimde (`sha256:c2e7d50c...`), 13 sayfa, 38 statik dosya, 5 CI işi (`48355759991`), temiz imaj (`48357495730`) ve bağımsız kabul geçti. |
 | T2 | **Tamamlandı · 10 Aralık 13:16:32 TSİ** | Gelişmiş Grafik (`/chart`) isteğe bağlı gecikmeli BIST günlük mumları + OHLCV telemetri şeridi ve Takipçi (`/scanner`) KPI özeti + RSI ısı haritası hücreleri + satır aksiyonları. | `a8b1bdc` üretimde (`sha256:0a0c0901...`), 13 sayfa, 38 statik dosya, 5 CI işi (`48520312430`), temiz imaj (`48520419458`) ve bağımsız kabul geçti. |
 | T3 | **Tamamlandı · 10 Aralık 13:40:45 TSİ** | Alarm Merkezi (`/alarms`, `/alarms/legacy`, `/alarms/local`) sekme birliği, kural hazırlık çubuğu, durum filtreleri + olay CSV dışa aktarma ve İşlem Geçmişi (`/trades`) arama/filtre/sıralama + CSV dışa aktarma. | `78d6366` üretimde (`sha256:3deb1214...`), 13 sayfa, 37 statik dosya, 5 CI işi (`48524392696`), temiz imaj (`48524478273`) ve bağımsız kabul geçti. |
-| T4 | **Uygulama tamam · son yayın aşamasında** | AI (`/ai`) Türkçe tipografi + rapor kopyalama/indirme + 5 periyot CSV matrisi, Araştırma (`/research`) parametre tablosu + JSON dışa aktarma, Takvim (`/calendar`) canlı seans ve mum kapanış panosu, Sistem Sağlığı (`/health`) veri matrisi + log indirme, Ayarlar (`/settings`) güvenlik ve yerel depolama özeti + belge güncellemesi. | Tüm test paketleri, CI, temiz imaj, 13 sayfa tam üretim kabulü ve güncel belgeler (`FRONTEND.md`, `AGENTS.md`). |
+| T4 | **Tamamlandı · 10 Aralık 18:17:29 TSİ** | AI (`/ai`) Türkçe tipografi + rapor kopyalama/indirme + 5 periyot CSV matrisi, Araştırma (`/research`) parametre tablosu + JSON dışa aktarma, Takvim (`/calendar`) canlı seans ve mum kapanış panosu, Sistem Sağlığı (`/health`) veri matrisi + log indirme, Ayarlar (`/settings`) güvenlik ve yerel depolama özeti + belge güncellemesi. | `92d4aad` üretimde (`sha256:3b36080c...`), 13 sayfa, 39 statik dosya, 5 CI işi (`48574491324`), temiz imaj (`48574558015`) ve bağımsız kabul geçti. |
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|
@@ -295,6 +298,19 @@ kanıtı `runtime-data/20261201-tracker-reuse/postclose-browser-20261203.json`.
   canlı kabul ayrı kaydedilir. [Çalışma rehberi](../AGENTS.md) · [Dağıtım](DEPLOY.md)
 
 ## Son üretim ve yayın kanıtları
+
+**10 Aralık Kurumsal Terminal Aşama 4 (`T4`) yalnız arayüz yayını.** Ön yüz
+`92d4aada487ff95ad9f416cfd6ba152b1697bf3e` (`ghcr.io/rapto0/rapot/frontend@sha256:3b36080c542b730a8b0d0344b4e30bfb9b41e019560638cf9c35e5d7ebc7fb78`)
+**18:17:16 TSİ** itibarıyla canlıya alındı, **18:17:29 TSİ** ayrı kabulden geçti.
+`rapot-api-1` (`638b043`), `rapot-middleware-1`, `rapot-postgres-1`, dört etkin
+alarm kuralı, 15 SQLite tablosu ve 443 olay kesintisiz korundu (`api_restarted: false`).
+1.150.976 baytlık taze SQLite yedeği bağımsız olarak geri yüklendi (`8787bbe1...`).
+13 SSR sayfası, `/signals` yönlendirmesi, `/api/health`, beş anonim 401 ve 39
+statik dosya (`1.396.821` bayt) doğrulandı; 470 npm düğümünde sıfır güvenlik bulgusu görüldü.
+Boş disk ~4,71 GiB (`5.056.212.992` bayt); yayın makbuzu SHA-256
+`042bcf3559043ab7372e074084f765b4f7bc60a0a2895b8e3af969b0ee81afbf`.
+[GitHub CI](https://github.com/Rapto0/Rapot/actions/runs/48574491324) ·
+[Temiz imaj yayını](https://github.com/Rapto0/Rapot/actions/runs/48574558015)
 
 **10 Aralık Kurumsal Terminal Aşama 3 (`T3`) yalnız arayüz yayını.** Ön yüz
 `78d6366fa66507832c35ef49cd65b4733342c1b3` (`ghcr.io/rapto0/rapot/frontend@sha256:3deb12142750c1d1fcbbfff27c84034d67a26a25496560713c0b08e96c4cd9c2`)
