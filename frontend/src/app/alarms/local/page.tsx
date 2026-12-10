@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import { useLocalAlarms } from "@/lib/hooks/use-local-alarms"
 import { readAlarmRuleStorage, updateAlarmRuleStorage, type AlarmRuleChange } from "@/lib/alarm-rule-storage"
 import { cn } from "@/lib/utils"
@@ -106,61 +107,88 @@ export default function AlarmsPage() {
     )
 
     return (
-        <div className="flex h-full min-h-[calc(100vh-40px)] flex-col gap-3 p-3 md:min-h-screen md:p-4">
-            <section className="border border-border bg-surface p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <div className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">Yerel Alarm Merkezi</div>
-                        <h1 className="mt-1 text-xl font-semibold">Eski yerel alarmlar</h1>
-                        <p className="mt-1 text-xs text-muted-foreground">
+        <div className="mx-auto flex h-full min-h-[calc(100vh-40px)] w-full max-w-[1680px] flex-col gap-3.5 p-4 md:p-5">
+            <nav aria-label="Alarm modülleri" className="flex flex-wrap items-center gap-1.5 rounded-sm border border-border bg-surface p-1.5">
+                <Link href="/alarms" className="inline-flex min-h-9 items-center gap-2 rounded-sm border border-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-raised hover:text-foreground">
+                    <span>Gelişmiş Sunucu Alarmları</span>
+                    <span className="rounded-sm border border-border bg-base px-1.5 py-0.5 text-[10px] uppercase">7/24 Motor</span>
+                </Link>
+                <Link href="/alarms/legacy" className="inline-flex min-h-9 items-center gap-2 rounded-sm border border-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-raised hover:text-foreground">
+                    <span>Günlük / Saatlik COMBO-HUNTER</span>
+                    <span className="rounded-sm border border-border bg-base px-1.5 py-0.5 text-[10px] uppercase">Kapanış</span>
+                </Link>
+                <Link href="/alarms/local" aria-current="page" className="inline-flex min-h-9 items-center gap-2 rounded-sm border border-brand/50 bg-brand/15 px-3 text-xs font-semibold text-foreground">
+                    <span>Tarayıcı İçi Yerel Kurallar</span>
+                    <span className="rounded-sm border border-border bg-base px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">Yerel</span>
+                </Link>
+            </nav>
+
+            <section className="terminal-panel rounded-sm p-4 md:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1.5">
+                        <div className="label-uppercase text-brand">Yerel Alarm Merkezi</div>
+                        <h1 className="text-xl font-semibold tracking-[-0.02em] text-foreground">Eski yerel alarmlar</h1>
+                        <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
                             Kurallar yalnız bu tarayıcıda saklanır ve bu sayfa açıkken yaklaşık 60 saniyede bir kontrol edilir. Önceki kontrol bitmeden yenisi başlamaz. Sayfa kapanınca kontroller durur; Telegram bildirimi veya 7/24 arka plan hizmeti değildir.
                         </p>
                     </div>
-                    <button
-                        onClick={() => void evaluateRules()}
-                        disabled={isChecking || !hydrated}
-                        className={cn(
-                            "inline-flex min-h-11 items-center gap-2 rounded border border-border px-3 py-2 text-xs",
-                            isChecking ? "opacity-70" : "hover:bg-raised"
-                        )}
-                    >
-                        <RefreshCw className={cn("h-3.5 w-3.5", isChecking && "animate-spin")} />
-                        Şimdi kontrol et
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                            href="/alarms"
+                            className="inline-flex min-h-10 items-center rounded-sm border border-brand/45 bg-brand/12 px-3 text-xs font-semibold text-foreground transition-colors hover:bg-brand/20"
+                        >
+                            7/24 Sunucu Alarmı Kur
+                        </Link>
+                        <button
+                            onClick={() => void evaluateRules()}
+                            disabled={isChecking || !hydrated}
+                            className={cn(
+                                "inline-flex min-h-10 items-center gap-2 rounded-sm border border-border bg-base px-3.5 py-2 text-xs font-medium transition-colors",
+                                isChecking ? "opacity-70" : "hover:border-border-strong hover:bg-raised"
+                            )}
+                        >
+                            <RefreshCw className={cn("h-3.5 w-3.5", isChecking && "animate-spin")} />
+                            Şimdi kontrol et
+                        </button>
+                    </div>
                 </div>
             </section>
 
-            {storageError && <div role="alert" className="border border-border bg-surface p-3 text-xs text-muted-foreground">{storageError}</div>}
+            {storageError && <div role="alert" className="rounded-sm border border-loss/40 bg-loss/10 p-3 text-xs text-loss">{storageError}</div>}
 
-            <section className="grid grid-cols-2 gap-2 md:grid-cols-4">
-                <div className="border border-border bg-surface p-3">
-                    <div className="text-[11px] uppercase text-muted-foreground">Toplam kural</div>
-                    <div className="mt-1 text-lg font-semibold">{alarmRules.length}</div>
+            <section className="grid grid-cols-2 border border-border bg-surface md:grid-cols-4">
+                <div className="relative border-b border-r border-border px-3.5 py-2.5 md:border-b-0">
+                    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-[#3b82f6]/80" />
+                    <div className="label-uppercase">Toplam kural</div>
+                    <div className="mono-numbers mt-1 text-lg font-semibold text-foreground">{alarmRules.length}</div>
                 </div>
-                <div className="border border-border bg-surface p-3">
-                    <div className="text-[11px] uppercase text-muted-foreground">Aktif kural</div>
-                    <div className="mt-1 text-lg font-semibold">{enabledRulesCount}</div>
+                <div className="relative border-b border-r border-border px-3.5 py-2.5 md:border-b-0">
+                    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-profit/70" />
+                    <div className="label-uppercase">Aktif kural</div>
+                    <div className="mono-numbers mt-1 text-lg font-semibold text-profit">{enabledRulesCount}</div>
                 </div>
-                <div className="border border-border bg-surface p-3">
-                    <div className="text-[11px] uppercase text-muted-foreground">Bulunan tetik</div>
-                    <div className="mt-1 text-lg font-semibold">{triggeredTotal ?? "—"}</div>
+                <div className="relative border-r border-border px-3.5 py-2.5">
+                    <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-amber-500/80" />
+                    <div className="label-uppercase">Bulunan tetik</div>
+                    <div className="mono-numbers mt-1 text-lg font-semibold text-foreground">{triggeredTotal ?? "—"}</div>
                 </div>
-                <div className="border border-border bg-surface p-3">
-                    <div className="text-[11px] uppercase text-muted-foreground">Son kontrol</div>
-                    <div className="mt-1 text-xs">
+                <div className="relative px-3.5 py-2.5">
+                    <div className="label-uppercase">Son kontrol</div>
+                    <div className="mono-numbers mt-1.5 text-xs text-muted-foreground">
                         {lastCheckedAt ? new Date(lastCheckedAt).toLocaleString("tr-TR") : "--"}
                     </div>
                 </div>
             </section>
 
-            <section className="flex min-h-0 flex-1 flex-col gap-2 border border-border bg-surface p-3">
-                <div className="text-xs text-muted-foreground">
-                    Bu ekran eski tarayıcı kurallarını gösterir. Yeni sunucu kuralları /alarms sayfasından oluşturulur.
+            <section className="terminal-panel flex min-h-0 flex-1 flex-col gap-3 rounded-sm p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs text-muted-foreground">
+                    <span>Bu ekran eski tarayıcı kurallarını gösterir. Yeni 7/24 sunucu kuralları /alarms sayfasından oluşturulur.</span>
+                    <span className="mono-numbers text-[11px]">{watchlists.length} yerel izleme listesi</span>
                 </div>
 
-                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+                <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto">
                     {alarmRules.length === 0 && (
-                        <div className="rounded border border-border/50 bg-base px-3 py-4 text-sm text-muted-foreground">
+                        <div className="rounded-sm border border-dashed border-border bg-base px-4 py-8 text-center text-sm text-muted-foreground">
                             {storageError ? "Yerel alarm kuralları okunamadı." : "Eski yerel alarm kuralı yok. Yeni kurallar için sunucu alarm merkezini kullanın."}
                         </div>
                     )}
@@ -173,34 +201,34 @@ export default function AlarmsPage() {
                             ALARM_INDICATOR_OPTIONS.find((item) => item.value === rule.indicator)?.label || rule.indicator
 
                         return (
-                            <article key={rule.id} className="rounded border border-border/60 bg-base p-3">
+                            <article key={rule.id} className="rounded-sm border border-border bg-base/80 p-3.5 transition-colors hover:border-border-strong">
                                 <div className="flex flex-wrap items-start justify-between gap-2">
                                     <div>
-                                        <div className="flex items-center gap-2">
-                                            <Bell className="h-3.5 w-3.5 text-primary" />
-                                            <span className="text-sm font-semibold">{indicatorLabel}</span>
-                                            <span className="text-[11px] text-muted-foreground">{timeframeLabel}</span>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Bell className="h-3.5 w-3.5 text-brand" />
+                                            <span className="text-sm font-semibold text-foreground">{indicatorLabel}</span>
+                                            <span className="rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{timeframeLabel}</span>
                                         </div>
-                                        <div className="mt-1 text-xs text-muted-foreground">
+                                        <div className="mt-1 font-mono text-xs text-muted-foreground">
                                             {rule.watchlistName} • {formatThresholdSummary(rule)}
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center gap-1">
+                                    <div className="flex items-center gap-1.5">
                                         <button
                                             onClick={() => handleToggleRule(rule.id)}
                                             className={cn(
-                                                "inline-flex min-h-11 items-center rounded px-3 py-2 text-xs",
+                                                "inline-flex min-h-9 items-center rounded-sm border px-3 py-1.5 text-xs font-semibold transition-colors",
                                                 rule.enabled
-                                                    ? "bg-primary text-primary-foreground"
-                                                    : "bg-raised text-muted-foreground"
+                                                    ? "border-brand/50 bg-brand/15 text-foreground"
+                                                    : "border-border bg-raised text-muted-foreground"
                                             )}
                                         >
                                             {rule.enabled ? "Açık" : "Kapalı"}
                                         </button>
                                         <button
                                             onClick={() => handleDeleteRule(rule.id)}
-                                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-2 text-muted-foreground hover:bg-loss/10 hover:text-loss"
+                                            className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-sm border border-border bg-surface p-2 text-muted-foreground transition-colors hover:border-loss/40 hover:bg-loss/10 hover:text-loss"
                                             title="Kuralı sil"
                                             aria-label="Kuralı sil"
                                         >
@@ -209,19 +237,19 @@ export default function AlarmsPage() {
                                     </div>
                                 </div>
 
-                                <div className="mt-2 text-[11px] text-muted-foreground">
+                                <div className="mt-2 font-mono text-[11px] text-muted-foreground">
                                     Son kontrol: {runtime?.checkedAt ? new Date(runtime.checkedAt).toLocaleString("tr-TR") : "--"} • Kontrol edilen sembol: {runtime?.checkedSymbols ?? "—"}
                                 </div>
 
                                 {runtime?.errors && runtime.errors.length > 0 && (
-                                    <div className="mt-2 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground">
+                                    <div className="mt-2 rounded-sm border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
                                         {runtime.errors[0]}
                                         {runtime.errors.length > 1 ? ` (+${runtime.errors.length - 1} değerlendirilemeyen sembol)` : ""}
                                     </div>
                                 )}
 
                                 {runtime?.state === "partial" && runtime.triggerHits.length > 0 && (
-                                    <div className="mt-2 text-[11px] text-muted-foreground">{RUNTIME_LABELS.partial}</div>
+                                    <div className="mt-2 text-[11px] text-amber-300">{RUNTIME_LABELS.partial}</div>
                                 )}
                                 <div className="mt-2 space-y-1">
                                     {rule.enabled && !isChecking && runtime?.triggerHits && runtime.triggerHits.length > 0 ? (
@@ -229,14 +257,19 @@ export default function AlarmsPage() {
                                             <div
                                                 key={`${rule.id}-${hit.marketType}-${hit.symbol}-${hit.side}`}
                                                 className={cn(
-                                                    "flex items-center justify-between rounded px-2 py-1 text-[11px]",
+                                                    "flex items-center justify-between rounded-sm border px-2.5 py-1.5 text-[11px] font-medium",
                                                     hit.side === "dip"
-                                                        ? "bg-profit/10 text-profit"
-                                                        : "bg-loss/10 text-loss"
+                                                        ? "border-profit/35 bg-profit/12 text-profit"
+                                                        : "border-loss/35 bg-loss/12 text-loss"
                                                 )}
                                             >
-                                                <span>{hit.symbol} ({hit.marketType}) • {formatSide(hit.side)}</span>
-                                                <span>{hit.value !== null ? hit.value.toFixed(2) : "--"}</span>
+                                                <Link
+                                                    href={`/chart?symbol=${encodeURIComponent(hit.symbol)}&market=${hit.marketType}`}
+                                                    className="underline-offset-4 hover:underline"
+                                                >
+                                                    {hit.symbol} ({hit.marketType}) • {formatSide(hit.side)}
+                                                </Link>
+                                                <span className="mono-numbers">{hit.value !== null ? hit.value.toFixed(2) : "--"}</span>
                                             </div>
                                         ))
                                     ) : (

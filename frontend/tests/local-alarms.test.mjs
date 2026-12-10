@@ -487,6 +487,7 @@ function renderPage(runtime, isChecking = false) {
   const page = loadSource('../src/app/alarms/local/page.tsx', {
     react: { ...React, useState: () => [states[stateIndex++], () => {}] },
     'react/jsx-runtime': jsxRuntime, 'lucide-react': icons,
+    'next/link': { default: ({ children, ...props }) => React.createElement('a', props, children) },
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/lib/watchlist-alarms': alarms,
     '@/lib/alarm-rule-storage': {
@@ -535,6 +536,7 @@ test('page hydration/storage events only read; user toggle/delete submit intents
       useEffect: callback => effects.push(callback),
     },
     'react/jsx-runtime': { jsx: makeNode, jsxs: makeNode }, 'lucide-react': icons,
+    'next/link': { default: 'a' },
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/lib/watchlist-alarms': { ...alarms, loadStoredWatchlists: () => configuration().watchlists },
     '@/lib/alarm-rule-storage': {

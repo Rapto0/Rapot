@@ -26,7 +26,46 @@ const deliveryLabels: Record<string, string> = { sent: "Telegram'a gönderildi",
 const stateLabels: Record<string, string> = { active: "İzleniyor", partial: "Kısmen kontrol edildi", pending: "Veri bekleniyor", paused: "Duraklatıldı", error: "Kontrol sorunu", unknown: "Veri doğrulanamadı" }
 const readableError = (error: unknown) => error instanceof ApiError && error.status === 409 ? "Kayıt başka bir işlemde değişmiş veya kapasite sınırına ulaşılmış olabilir. Listeyi yenileyip tekrar deneyin." : error instanceof Error ? error.message : "İşlem tamamlanamadı."
 const statistic = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("tr-TR") : "—"
+const csvSafeCell = (value: unknown): string => {
+    const raw = value == null ? "" : String(value)
+    const guarded = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+    return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded
+}
 type WatchlistDraft = { name: string; bist: string; crypto: string; id?: string; revision?: number }
+type RuleStatusFilter = "all" | "enabled" | "paused" | "ready" | "waiting"
+type EventDeliveryFilter = "all" | "sent" | "pending" | "failed" | "not_requested"
+
+function AlarmSuiteNav({ active }: { active: "advanced" | "legacy" | "local" }) {
+    const tabs = [
+        { id: "advanced", href: "/alarms", label: "Gelişmiş Sunucu Alarmları", badge: "7/24 Motor" },
+        { id: "legacy", href: "/alarms/legacy", label: "Günlük / Saatlik COMBO-HUNTER", badge: "Kapanış" },
+        { id: "local", href: "/alarms/local", label: "Tarayıcı İçi Yerel Kurallar", badge: "Yerel" },
+    ] as const
+    return (
+        <nav aria-label="Alarm modülleri" className="flex flex-wrap items-center gap-1.5 rounded-sm border border-border bg-surface p-1.5">
+            {tabs.map((tab) => {
+                const isCurrent = tab.id === active
+                return (
+                    <Link
+                        key={tab.id}
+                        href={tab.href}
+                        aria-current={isCurrent ? "page" : undefined}
+                        className={
+                            isCurrent
+                                ? "inline-flex min-h-9 items-center gap-2 rounded-sm border border-brand/50 bg-brand/15 px-3 text-xs font-semibold text-foreground"
+                                : "inline-flex min-h-9 items-center gap-2 rounded-sm border border-transparent px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-raised hover:text-foreground"
+                        }
+                    >
+                        <span>{tab.label}</span>
+                        <span className="rounded-sm border border-border bg-base px-1.5 py-0.5 text-[10px] uppercase tracking-[0.05em] text-muted-foreground">
+                            {tab.badge}
+                        </span>
+                    </Link>
+                )
+            })}
+        </nav>
+    )
+}
 
 function RuleRuntimeStatus({ rule, lastDelivery }: { rule: AdvancedAlarmRule; lastDelivery?: string }) {
     const { checked_this_tick: checked, ready_this_tick: ready, total_symbols: total } = rule
@@ -42,12 +81,28 @@ function RuleRuntimeStatus({ rule, lastDelivery }: { rule: AdvancedAlarmRule; la
         else if (ready > 0) label = "Veri kısmen hazır"
         else label = "Veri bekleniyor"
     }
+    const readyPct = hasCoverage && total > 0 ? Math.round((ready / total) * 100) : null
+    const pillTone = !rule.enabled
+        ? "border-border bg-base text-muted-foreground"
+        : label === "Veri hazır" || label === "İzleniyor"
+            ? "border-profit/35 bg-profit/12 text-profit"
+            : label === "Veri kısmen hazır"
+                ? "border-brand/40 bg-brand/12 text-blue-300"
+                : "border-amber-500/35 bg-amber-500/12 text-amber-300"
 
-    return <div className="space-y-1 text-xs">
+    return <div className="space-y-1.5 text-xs">
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <strong>{label}</strong>
+            <strong className={`inline-flex items-center rounded-sm border px-2 py-0.5 text-[11px] font-semibold ${pillTone}`}>{label}</strong>
             {hasCoverage && <span className="tabular-nums text-muted-foreground">Son turda {statistic(ready)} / {statistic(total)} hazır · {statistic(checked)} kontrol edildi</span>}
         </p>
+        {readyPct !== null && (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-base">
+                <div
+                    className={readyPct === 100 ? "h-full bg-profit transition-all" : readyPct > 0 ? "h-full bg-brand transition-all" : "h-full bg-amber-500/60 transition-all"}
+                    style={{ width: `${Math.max(readyPct, (ready ?? 0) > 0 ? 4 : 0)}%` }}
+                />
+            </div>
+        )}
         {rule.last_error && <p className="break-words text-muted-foreground">
             {hasCoverage && checked > ready ? "Son bekleme nedeni" : "Durum ayrıntısı"}: {rule.last_error}
         </p>}
@@ -90,6 +145,8 @@ export function AdvancedAlarmCenter() {
     })
     const watchlists = useQuery({ queryKey: ["advanced-alarm-watchlists", ...identity], queryFn: ({ signal }) => fetchServerWatchlists(signal), enabled: allowed, refetchInterval: 15_000, refetchIntervalInBackground: false, retry: false })
     const [category, setCategory] = useState<AlarmCategory>("price")
+    const [ruleStatusFilter, setRuleStatusFilter] = useState<RuleStatusFilter>("all")
+    const [eventDeliveryFilter, setEventDeliveryFilter] = useState<EventDeliveryFilter>("all")
     const [search, setSearch] = useState("")
     const [page, setPage] = useState(0)
     const [draft, setDraft] = useState<AdvancedDraft | null>(null)
@@ -175,9 +232,53 @@ export function AdvancedAlarmCenter() {
     const selectedRules = (rules.data?.rules ?? []).filter(rule => rule.watchlist_id === selectedListId)
     const matchingLists = (watchlists.data?.watchlists ?? []).filter(list => !listSearch.trim() || list.name.toLocaleLowerCase("tr-TR").includes(listSearch.toLocaleLowerCase("tr-TR")))
     const safeListPage = Math.min(listPage, Math.max(0, Math.ceil(matchingLists.length / 20) - 1))
-    const filtered = useMemo(() => (rules.data?.rules ?? []).filter(rule => rule.category === category && (category !== "watchlist" || !selectedListId || rule.watchlist_id === selectedListId) && (!search.trim() || `${rule.name} ${rule.symbols.map(s => s.symbol).join(" ")}`.toLocaleLowerCase("tr-TR").includes(search.toLocaleLowerCase("tr-TR")))), [rules.data, category, search, selectedListId])
+    const filtered = useMemo(() => (rules.data?.rules ?? []).filter(rule => {
+        if (rule.category !== category) return false
+        if (category === "watchlist" && selectedListId && rule.watchlist_id !== selectedListId) return false
+        if (ruleStatusFilter === "enabled" && !rule.enabled) return false
+        if (ruleStatusFilter === "paused" && rule.enabled) return false
+        if (ruleStatusFilter === "ready") {
+            const fullReady = rule.enabled && typeof rule.ready_this_tick === "number" && typeof rule.total_symbols === "number" && rule.total_symbols > 0 && rule.ready_this_tick === rule.total_symbols
+            if (!fullReady && !(rule.enabled && rule.state === "active" && rule.total_symbols === undefined)) return false
+        }
+        if (ruleStatusFilter === "waiting") {
+            if (!rule.enabled) return false
+            const waiting = (typeof rule.ready_this_tick === "number" && typeof rule.total_symbols === "number" && rule.ready_this_tick < rule.total_symbols) || rule.state === "pending" || rule.state === "error"
+            if (!waiting) return false
+        }
+        if (search.trim() && !`${rule.name} ${rule.symbols.map(s => s.symbol).join(" ")}`.toLocaleLowerCase("tr-TR").includes(search.toLocaleLowerCase("tr-TR"))) return false
+        return true
+    }), [rules.data, category, search, selectedListId, ruleStatusFilter])
     const safePage = Math.min(page, Math.max(0, Math.ceil(filtered.length / 30) - 1))
     const visible = filtered.slice(safePage * 30, (safePage + 1) * 30)
+    const filteredEvents = useMemo(() => {
+        const list = events.data?.events ?? []
+        if (eventDeliveryFilter === "all") return list
+        if (eventDeliveryFilter === "pending") return list.filter(ev => ev.delivery_status === "pending" || ev.delivery_status === "sending")
+        return list.filter(ev => ev.delivery_status === eventDeliveryFilter)
+    }, [events.data, eventDeliveryFilter])
+
+    function exportEventsCsv() {
+        if (!filteredEvents.length) return
+        const header = "Olay ID,Kural Adı,Sembol,Değer,Teslim Durumu,Tetik Zamanı (TSİ),Teslim Hatası"
+        const lines = filteredEvents.map(ev => [
+            csvSafeCell(ev.id),
+            csvSafeCell(ev.rule_name),
+            csvSafeCell(ev.symbol),
+            csvSafeCell(typeof ev.value === "number" && Number.isFinite(ev.value) ? ev.value : ""),
+            csvSafeCell(deliveryLabels[ev.delivery_status] ?? ev.delivery_status),
+            csvSafeCell(timeLabel(ev.created_at)),
+            csvSafeCell(ev.delivery_error ?? ""),
+        ].join(","))
+        const csv = "\uFEFF" + [header, ...lines].join("\r\n")
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
+        const url = URL.createObjectURL(blob)
+        const anchor = document.createElement("a")
+        anchor.href = url
+        anchor.download = "rapot-alarm-olaylari.csv"
+        anchor.click()
+        URL.revokeObjectURL(url)
+    }
 
     async function mutate(action: () => Promise<void>) {
         if (!allowed || pendingRef.current) return
@@ -240,13 +341,14 @@ export function AdvancedAlarmCenter() {
     }
 
     return <PageShell label="Kalıcı izleme" title="Alarm merkezi" description="Fiyat, teknik ve izleme listesi alarmlarını buradan yönet. Etkin kurallar, tarayıcın kapalıyken de sunucuda çalışır.">
-        {!allowed ? <section className="space-y-3 rounded border border-border bg-surface p-5"><p>{session ? "Alarm yönetimi için yönetici yetkisi gerekir." : "Kalıcı alarmlarını yönetmek için hesabına giriş yap."}</p><Link href="/login?next=%2Falarms" className="inline-flex min-h-11 items-center rounded border border-border px-4 text-sm">Giriş yap</Link><p className="text-xs text-muted-foreground">Oturumun kapanması sunucudaki etkin kuralları durdurmaz.</p></section> : <>
-            {market.state === "provider_paused" && <p role="alert" className="rounded border border-loss/40 bg-loss/5 p-3 text-sm">BIST canlı veri kaynağı yapılandırılmadı. Bu kaynağı bekleyen alarmlar değerlendirme yapamıyor.</p>}
+        <AlarmSuiteNav active="advanced" />
+        {!allowed ? <section className="terminal-panel space-y-3 rounded-sm p-5"><p>{session ? "Alarm yönetimi için yönetici yetkisi gerekir." : "Kalıcı alarmlarını yönetmek için hesabına giriş yap."}</p><Link href="/login?next=%2Falarms" className="inline-flex min-h-10 items-center rounded-sm border border-brand/50 bg-brand/15 px-4 text-xs font-semibold text-foreground">Giriş yap</Link><p className="text-xs text-muted-foreground">Oturumun kapanması sunucudaki etkin kuralları durdurmaz.</p></section> : <>
+            {market.state === "provider_paused" && <p role="alert" className="rounded-sm border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">BIST canlı veri kaynağı yapılandırılmadı. Bu kaynağı bekleyen alarmlar değerlendirme yapamıyor.</p>}
             <section aria-label="Canlı alarm durumu" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="rounded border border-border bg-surface p-4"><p className="flex items-center gap-2 text-xs text-muted-foreground"><Activity className="h-4 w-4" />Sunucu</p><AlarmServiceStatus isError={status.isError} hasRuntime={Boolean(runtime)} running={runtime?.running} lastError={runtime?.last_error} lastCycleAt={runtime?.last_cycle_at} /><p className="mt-1 text-xs text-muted-foreground">Son tur: {timeLabel(runtime?.last_cycle_at)}</p></div>
-                <div className="rounded border border-border bg-surface p-4"><p className="text-xs text-muted-foreground">Son kontrol turu</p><p className="mt-2 text-sm font-semibold">{statistic(runtime?.evaluation?.ready)} hazır / {statistic(runtime?.evaluation?.checked)} kontrol</p><p className="mt-1 text-xs text-muted-foreground">Toplam {statistic(runtime?.evaluation?.total)} eşleşme · Bekleyen kontrol: {statistic(runtime?.evaluation?.backlog)}</p><p className="mt-1 text-xs text-muted-foreground">BIST · <BistSessionStatus /></p></div>
-                <div className="rounded border border-border bg-surface p-4"><p className="text-xs text-muted-foreground">Fiyat takibi</p><p className="mt-2 text-sm font-semibold">{statistic(market.fresh_symbols ?? market.ready_symbols)} güncel / {statistic(market.tracked_symbols ?? market.symbol_count)} sembol</p><p className="mt-1 text-xs text-muted-foreground">{typeof market.state === "string" ? ({ ok: "Taze fiyat alınıyor", waiting: "İlk fiyat bekleniyor", warming: "Veri hazırlanıyor", auth_required: "Hesap bağlantısını doğrulayın", storage_error: "Veri kaydı bekletiliyor", error: "Bağlantı sorunu", running: "Veri takibi açık", connected: "Bağlantı açık", unavailable: "Veri bekleniyor", disabled: "Veri takibi kapalı", provider_paused: "Hesap koruması için duraklatıldı", reconnecting: "Yeniden bağlanıyor" }[market.state] ?? "Durum ayrıntılarını inceleyin") : "İlk veri bekleniyor"}</p></div>
-                <div className="rounded border border-border bg-surface p-4"><p className="text-xs text-muted-foreground">Telegram kuyruğu</p><p className="mt-2 text-sm font-semibold">{statistic(runtime?.delivery?.pending)} bekleyen · {statistic(runtime?.delivery?.failed)} başarısız</p><p className="mt-1 text-xs text-muted-foreground">{runtime?.telegram_configured ? "Sunucudaki Telegram hedefi hazır" : "Telegram bağlantı durumu bekleniyor"}</p></div>
+                <div className="terminal-panel rounded-sm p-4"><p className="flex items-center gap-2 text-xs text-muted-foreground"><Activity className="h-4 w-4 text-brand" />Sunucu</p><AlarmServiceStatus isError={status.isError} hasRuntime={Boolean(runtime)} running={runtime?.running} lastError={runtime?.last_error} lastCycleAt={runtime?.last_cycle_at} /><p className="mt-1 text-xs text-muted-foreground">Son tur: {timeLabel(runtime?.last_cycle_at)}</p></div>
+                <div className="terminal-panel rounded-sm p-4"><p className="text-xs text-muted-foreground">Son kontrol turu</p><p className="mt-2 text-sm font-semibold">{statistic(runtime?.evaluation?.ready)} hazır / {statistic(runtime?.evaluation?.checked)} kontrol</p><p className="mt-1 text-xs text-muted-foreground">Toplam {statistic(runtime?.evaluation?.total)} eşleşme · Bekleyen kontrol: {statistic(runtime?.evaluation?.backlog)}</p><p className="mt-1 text-xs text-muted-foreground">BIST · <BistSessionStatus /></p></div>
+                <div className="terminal-panel rounded-sm p-4"><p className="text-xs text-muted-foreground">Fiyat takibi</p><p className="mt-2 text-sm font-semibold">{statistic(market.fresh_symbols ?? market.ready_symbols)} güncel / {statistic(market.tracked_symbols ?? market.symbol_count)} sembol</p><p className="mt-1 text-xs text-muted-foreground">{typeof market.state === "string" ? ({ ok: "Taze fiyat alınıyor", waiting: "İlk fiyat bekleniyor", warming: "Veri hazırlanıyor", auth_required: "Hesap bağlantısını doğrulayın", storage_error: "Veri kaydı bekletiliyor", error: "Bağlantı sorunu", running: "Veri takibi açık", connected: "Bağlantı açık", unavailable: "Veri bekleniyor", disabled: "Veri takibi kapalı", provider_paused: "Hesap koruması için duraklatıldı", reconnecting: "Yeniden bağlanıyor" }[market.state] ?? "Durum ayrıntılarını inceleyin") : "İlk veri bekleniyor"}</p></div>
+                <div className="terminal-panel rounded-sm p-4"><p className="text-xs text-muted-foreground">Telegram kuyruğu</p><p className="mt-2 text-sm font-semibold">{statistic(runtime?.delivery?.pending)} bekleyen · {statistic(runtime?.delivery?.failed)} başarısız</p><p className="mt-1 text-xs text-muted-foreground">{runtime?.telegram_configured ? "Sunucudaki Telegram hedefi hazır" : "Telegram bağlantı durumu bekleniyor"}</p></div>
             </section>
             <p className="text-xs leading-relaxed text-muted-foreground">Ekran beş saniyede bir yenilenir. Beş özel gösterge, gelen canlı fiyat olaylarıyla hesaplanır ve liste alarmları ekran yenilemesini beklemez. Ayrı standart RSI/EMA gibi mum koşullarının geçmiş yenileme hedefi 1 dakikalık mumlarda 30 saniye, diğer periyotlarda 60 saniyedir. Son kontrol turu düzenli veri denetimini; aşağıdaki canlı sayaçlar fiyat olaylarının değerlendirmesini gösterir. Seans dışında BIST’te yeni işlem fiyatı oluşmayabilir. Kaynak ve bildirim gecikmeleri ölçülerek izlenir.</p>
             <details className="rounded border border-border bg-surface p-3 text-xs">
@@ -342,27 +444,83 @@ export function AdvancedAlarmCenter() {
                     <p className="text-xs leading-relaxed text-muted-foreground">İlk geçerli veri başlangıç durumunu kurar. Eksik veya bayat veriden tetik üretilmez. Mum içi göstergeler kapanışa kadar değişebilir. Aynı koşulda kullanılan farklı periyotlar kendi veri zamanlarıyla kontrol edilir.</p>
                     <div className="flex gap-2"><Button type="submit">{pending ? "Kaydediliyor…" : "Alarmı sunucuya kaydet"}</Button><Button type="button" variant="outline" onClick={() => { setDraft(null); setEditing(null) }}>Vazgeç</Button></div>
                 </fieldset></form></section>}
-                <label className="block max-w-md text-sm"><span className="sr-only">Kayıtlı alarmlarda ara</span><Input placeholder="Alarm adı veya sembol ara…" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <label className="block min-w-56 flex-1 max-w-md text-sm"><span className="sr-only">Kayıtlı alarmlarda ara</span><Input placeholder="Alarm adı veya sembol ara…" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label>
+                    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Kural çalışma durumu filtresi">
+                        {([
+                            { id: "all", label: "Tümü" },
+                            { id: "enabled", label: "Etkin" },
+                            { id: "paused", label: "Duraklatılmış" },
+                            { id: "ready", label: "Veri Hazır" },
+                            { id: "waiting", label: "Veri Bekleyen" },
+                        ] as const).map(opt => (
+                            <button
+                                key={opt.id}
+                                type="button"
+                                aria-pressed={ruleStatusFilter === opt.id}
+                                onClick={() => { setRuleStatusFilter(opt.id); setPage(0) }}
+                                className={
+                                    ruleStatusFilter === opt.id
+                                        ? "min-h-8 rounded-sm border border-brand/50 bg-brand/15 px-2.5 text-xs font-semibold text-foreground"
+                                        : "min-h-8 rounded-sm border border-border bg-surface px-2.5 text-xs text-muted-foreground transition-colors hover:bg-raised hover:text-foreground"
+                                }
+                            >
+                                {opt.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
                 {rules.isLoading && <p role="status">Alarmlar yükleniyor…</p>}
-                {!rules.isLoading && !visible.length && <div className="rounded border border-dashed border-border p-8 text-center"><Bell className="mx-auto mb-3 h-6 w-6 text-muted-foreground" /><p className="text-sm">{search ? "Aramana uyan alarm bulunamadı." : "Bu türde henüz alarm yok."}</p><p className="mt-2 text-xs text-muted-foreground">Koşullarını seçip sunucuya kaydet; takibi buradan izle.</p></div>}
-                {visible.map(rule => <article key={rule.id} className="space-y-2 rounded border border-border bg-surface p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold">{rule.name}</h3><p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">{conditionLabel(rule.condition)}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={pending} onClick={() => void mutate(async () => { await saveAdvancedAlarm({ ...writeFromAdvancedDraft(draftFromAdvancedRule(rule), rule.revision), enabled: !rule.enabled }, rule.id) })}>{rule.enabled ? "Duraklat" : "Etkinleştir"}</Button><Button variant="outline" size="icon" aria-label={`${rule.name}: düzenle`} disabled={pending} onClick={() => openEditor(rule)}><Pencil className="h-4 w-4" /></Button><Button variant="outline" size="icon" aria-label={`${rule.name}: sil`} disabled={pending} onClick={() => setDeleting({ kind: "rule", id: rule.id, name: rule.name })}><Trash2 className="h-4 w-4" /></Button></div></div><p className="break-words text-xs">{rule.scope === "all_bist" ? "Tüm BIST" : rule.scope === "watchlist" ? watchlists.data?.watchlists.find(list => list.id === rule.watchlist_id)?.name ?? "İzleme listesi" : rule.symbols.map(item => item.symbol).join(", ")} · {TIMEFRAME_LABELS[rule.timeframe] ?? rule.timeframe} · {rule.trigger === "intrabar" ? "Mum içinde" : "Mum kapanışında"} · Süresiz</p><RuleRuntimeStatus rule={rule} lastDelivery={lastDeliveryByRule.get(rule.id)} /></article>)}
+                {!rules.isLoading && !visible.length && <div className="rounded-sm border border-dashed border-border bg-surface p-8 text-center"><Bell className="mx-auto mb-3 h-6 w-6 text-muted-foreground" /><p className="text-sm">{search || ruleStatusFilter !== "all" ? "Aramana veya filtreye uyan alarm bulunamadı." : "Bu türde henüz alarm yok."}</p><p className="mt-2 text-xs text-muted-foreground">Koşullarını seçip sunucuya kaydet; takibi buradan izle.</p></div>}
+                {visible.map(rule => <article key={rule.id} className="terminal-panel space-y-2.5 rounded-sm p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold text-foreground">{rule.name}</h3><p className="mt-1 break-words font-mono text-xs leading-relaxed text-muted-foreground">{conditionLabel(rule.condition)}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={pending} onClick={() => void mutate(async () => { await saveAdvancedAlarm({ ...writeFromAdvancedDraft(draftFromAdvancedRule(rule), rule.revision), enabled: !rule.enabled }, rule.id) })}>{rule.enabled ? "Duraklat" : "Etkinleştir"}</Button><Button variant="outline" size="icon" aria-label={`${rule.name}: düzenle`} disabled={pending} onClick={() => openEditor(rule)}><Pencil className="h-4 w-4" /></Button><Button variant="outline" size="icon" aria-label={`${rule.name}: sil`} disabled={pending} onClick={() => setDeleting({ kind: "rule", id: rule.id, name: rule.name })}><Trash2 className="h-4 w-4" /></Button></div></div><p className="break-words text-xs text-muted-foreground"><span className="font-medium text-foreground">{rule.scope === "all_bist" ? "Tüm BIST" : rule.scope === "watchlist" ? watchlists.data?.watchlists.find(list => list.id === rule.watchlist_id)?.name ?? "İzleme listesi" : rule.symbols.map(item => item.symbol).join(", ")}</span> · {TIMEFRAME_LABELS[rule.timeframe] ?? rule.timeframe} · {rule.trigger === "intrabar" ? "Mum içinde" : "Mum kapanışında"} · Süresiz</p><RuleRuntimeStatus rule={rule} lastDelivery={lastDeliveryByRule.get(rule.id)} /></article>)}
                 {filtered.length > 30 && <div className="flex items-center gap-3 text-xs"><Button variant="outline" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>Önceki</Button><span>{safePage + 1} / {Math.ceil(filtered.length / 30)} · {filtered.length} alarm</span><Button variant="outline" disabled={(safePage + 1) * 30 >= filtered.length} onClick={() => setPage(safePage + 1)}>Sonraki</Button></div>}
             </section>
-            <section className="space-y-3 rounded border border-border bg-surface p-4">
+            <section className="terminal-panel space-y-3 rounded-sm p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold">Canlı alarm akışı</h2>
-                    <span className="text-xs text-muted-foreground">Son 100 olay · Türkiye saati · {ALARM_EVENT_POLL_MS / 1_000} saniyede bir kontrol</span>
+                    <div>
+                        <h2 className="text-sm font-semibold text-foreground">Canlı alarm akışı</h2>
+                        <span className="text-xs text-muted-foreground">Son 100 olay · Türkiye saati · {ALARM_EVENT_POLL_MS / 1_000} saniyede bir kontrol</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap gap-1" role="group" aria-label="Olay teslim durumu filtresi">
+                            {([
+                                { id: "all", label: "Tümü" },
+                                { id: "sent", label: "Telegram Gönderildi" },
+                                { id: "pending", label: "Kuyrukta" },
+                                { id: "failed", label: "Başarısız" },
+                                { id: "not_requested", label: "Yalnız Kayıt" },
+                            ] as const).map(opt => (
+                                <button
+                                    key={opt.id}
+                                    type="button"
+                                    aria-pressed={eventDeliveryFilter === opt.id}
+                                    onClick={() => setEventDeliveryFilter(opt.id)}
+                                    className={
+                                        eventDeliveryFilter === opt.id
+                                            ? "min-h-8 rounded-sm border border-brand/50 bg-brand/15 px-2 text-[11px] font-semibold text-foreground"
+                                            : "min-h-8 rounded-sm border border-border bg-base px-2 text-[11px] text-muted-foreground transition-colors hover:bg-raised hover:text-foreground"
+                                    }
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
+                        <Button type="button" variant="outline" size="sm" disabled={!filteredEvents.length} onClick={exportEventsCsv}>
+                            Olayları CSV indir
+                        </Button>
+                    </div>
                 </div>
                 {events.isError && <p role="alert" className="text-sm text-loss">{events.data ? "Olay akışı yenilenemedi. Son başarılı kayıtlar gösteriliyor." : "Olaylar yüklenemedi."}</p>}
                 {events.isLoading && <p role="status" className="text-xs">Olaylar yükleniyor…</p>}
                 {!events.isError && events.data?.events.length === 0 && <p className="text-sm text-muted-foreground">Henüz tetiklenen alarm yok.</p>}
-                {events.data?.events.map(event => (
+                {!events.isError && (events.data?.events.length ?? 0) > 0 && filteredEvents.length === 0 && <p className="text-sm text-muted-foreground">Seçili teslim filtresine uyan olay yok.</p>}
+                {filteredEvents.map(event => (
                     <article key={event.id} className="space-y-1 border-t border-border pt-3 text-xs">
-                        <div className="flex flex-wrap justify-between gap-2">
-                            <p className="font-medium">{event.rule_name} · {event.symbol}</p>
-                            <p className="text-muted-foreground">{timeLabel(event.created_at)}</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-foreground">{event.rule_name} · <span className="font-mono">{event.symbol}</span></p>
+                            <p className="mono-numbers text-muted-foreground">{timeLabel(event.created_at)}</p>
                         </div>
-                        <p>Değer: {typeof event.value === "number" && Number.isFinite(event.value) ? event.value.toLocaleString("tr-TR", { maximumFractionDigits: 5 }) : "—"} · {deliveryLabels[event.delivery_status] ?? event.delivery_status} · #{event.id}</p>
+                        <p className="text-muted-foreground">Değer: <span className="mono-numbers text-foreground">{typeof event.value === "number" && Number.isFinite(event.value) ? event.value.toLocaleString("tr-TR", { maximumFractionDigits: 5 }) : "—"}</span> · {deliveryLabels[event.delivery_status] ?? event.delivery_status} · #{event.id}</p>
                         {event.delivery_error && <p className="text-loss">{event.delivery_error}</p>}
                     </article>
                 ))}
