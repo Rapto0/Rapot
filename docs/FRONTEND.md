@@ -37,21 +37,22 @@ Sunucu sırları `NEXT_PUBLIC_*` değişkenlerine konmaz.
 
 Üst çubuktaki **Giriş yap** bağlantısı `/login` ekranını açar. Ana API'de tanımlı
 `admin` hesabını kullanın; parolalar backend ortamından yönetilir. Kişisel
-dashboard verileri, analizler, takvim ve işlemler admin yetkisi ister; `user`
-rolü bu özel verilere erişmez. HTTP yanıtları `private, no-store` taşır.
+dashboard verileri, alarmlar, analizler, araştırma arşivi ve işlemler admin yetkisi
+ister; `user` rolü bu özel verilere erişmez. HTTP yanıtları `private, no-store` taşır.
 
-Token yalnız sekme belleğinde tutulur; sayfa yenileme, süre dolumu veya çıkış oturumu
-sonlandırır. Oturum değişince sorgu önbelleği ve önceki kullanıcıya ait bileşen durumu
-temizlenir. Token yalnız yapılandırılmış ana API adresinin origin ve yol sınırı
-içindeki isteklere eklenir; başka hedeflere otomatik gönderilmez.
-`MW_ADMIN_AUTH_TOKEN` frontend'e verilmez. Ana API `/health` anonim okunabilir;
-sağlık ekranındaki alarm durumu, loglar ve tarama arşivi yönetici oturumu ister.
-Kaldırılan bot `/status` yolu oturum veya sağlık kaynağı değildir.
-Backend WebSocket bağlantısı yalnız admin oturumunda açılır. İlk mesaj
-`{type: "auth", token}` olur; `authenticated` yanıtı gelmeden abonelik başlamaz.
-Token URL'ye konmaz. 4401/4403 bağlantıyı yeniden denemeyi durdurur ve özel
-realtime durumu temizler. API'nin SSE yolu Bearer başlığı ister; frontend şu an
-SSE tüketmez. Oturum değişimi bütün özel realtime/sorgu sonuçlarını temizler.
+Oturum birincil olarak `HttpOnly; SameSite=Lax; Secure` çerezi (`/auth/session`,
+`/auth/logout`) ve mutasyon isteklerinde çift gönderimli CSRF koruması
+(`rapot_csrf` çerezi + `X-CSRF-Token` başlığı) ile taşınır; API test ve istemci
+araçları için Bearer başlığı geriye dönük uyumluluğunu korur. Parola veya ham
+oturum anahtarı `localStorage` içine yazılmaz. Oturum değişince sorgu önbelleği ve
+önceki kullanıcıya ait bileşen durumu temizlenir. `MW_ADMIN_AUTH_TOKEN` frontend'e
+verilmez. Ana API `/health` anonim okunabilir; sağlık ekranındaki alarm durumu ve
+loglar yönetici oturumu ister. Kaldırılan bot `/status` yolu oturum veya sağlık
+kaynağı değildir. Backend WebSocket bağlantısı yalnız admin oturumunda, HTTP
+oturumundan yalıtılmış 30 saniyelik tek kullanımlık bilet (`/auth/ws-ticket`)
+alınarak açılır; ilk mesajla kimlik doğrulanmadan abonelik başlamaz ve token URL'ye
+konmaz. 4401/4403 bağlantıyı yeniden denemeyi durdurur ve özel realtime durumu
+temizler.
 
 ```bash
 npm test
@@ -96,29 +97,31 @@ platform paketi için ürettiği `npm ls` uyarısı
 
 ## 🛠️ Teknolojiler
 
-- **Framework:** Next.js 16.3.8 (App Router)
-- **Dil:** TypeScript
-- **Stil:** Tailwind CSS v4
-- **UI:** Shadcn/UI
-- **Grafikler:** TradingView Lightweight Charts & Recharts
-- **State:** Zustand & React Query
+- **Framework:** Next.js 16.4.6 (App Router, Standalone)
+- **Dil:** TypeScript (React 19)
+- **Stil:** Tailwind CSS v4 (Kurumsal terminal tasarım tokenları)
+- **UI:** Özel kurumsal terminal bileşenleri (`PageShell`, `KpiRibbon`, `.terminal-panel`, Shadcn/UI tabanlı kontroller)
+- **Grafikler:** TradingView Lightweight Charts (modüler gösterge panelleri ve Web Worker hesaplama)
+- **State:** Zustand & TanStack React Query
 
 ## 📱 Sayfalar
 
 | Sayfa | Açıklama |
 |-------|----------|
-| **Dashboard** | Sunucu listeleri/alarm durumu, piyasa özetleri ve BIST/Kripto sembol araması |
-| **Piyasa Tarayıcı** | `/scanner` - Borsapy temel/teknik tarama |
-| **Eski Sinyal adresi** | `/signals` - `/alarms` merkezine yönlenir |
-| **Grafik** | `/chart` - BIST Borsapy/TradingView, Kripto Binance, izleme listeleri ve sunucu alarmı taslağı |
-| **Araştırma** | `/research` - Borsapy katalog, sanal portföy, replay ve sunucu hesap bağlantıları |
-| **Ekonomik Takvim** | `/calendar` - Borsapy/Doviz.com olayları, ülke/önem/tarih filtreleri ve kaynak uyarıları |
-| **Sunucu Alarmları** | `/alarms` - Yöneticiye ait kalıcı kural oluşturma/düzenleme, duraklatma ve teslim geçmişi |
-| **Eski Yerel Alarmlar** | `/alarms/local` - Bu sayfa açıkken eski tarayıcı kurallarının kontrolü |
-| **İşlem Geçmişi** | `/trades` - Ana DB işlemleri; hesaplanabilir PnL, eksik veride bilinmeyen değer |
-| **Sistem Sağlığı** | `/health` - API/DB/realtime sağlığı, alarm motoru durumu ve admin logları |
-| **AI Analizi** | `/ai` - İstek üzerine sembol analizi ve teknik gösterge incelemesi |
-| **Ayarlar** | `/settings` - Sunucuda yönetilen ayarların açıklaması ve tarayıcı tercihlerinin kapsamı |
+| **Ana Sayfa** | `/` - Canlı Binance kripto akışı, isteğe bağlı **`Gecikmeli günlük veri`** (`source=legacy`) BIST/küresel özet anahtarı, hızlı sembol arama çipleri ve sunucu izleme listesi/alarm çalışma alanı |
+| **Giriş** | `/login` - `HttpOnly` çerez + CSRF korumalı yönetici oturum ekranı ve parola görünürlük kontrolü |
+| **Gelişmiş Grafik** | `/chart` - Canlı OHLCV telemetri şeridi, Kripto Binance akışı, BIST için açık etiketli isteğe bağlı gecikmeli günlük mum anahtarı, çoklu teknik göstergeler, çizimler, sunucu izleme listeleri ve alarm taslağı |
+| **RSI Takipçisi** | `/scanner` - 16 zaman dilimli RSI ısı haritası hücreleri, 4'lü KPI özeti, hazır tarama filtreleri, CSV dışa aktarma ve satır içi Grafik/Alarm kısayolları |
+| **Sunucu Alarmları** | `/alarms` - Birleşik 3 sekmeli Alarm Merkezi, kural hazırlık ilerleme çubuğu (`hazır / toplam`), durum ve teslim filtreleri, kalıcı kural yönetimi ve formül korumalı olay CSV dışa aktarma |
+| **Klasik Sunucu Alarmları** | `/alarms/legacy` - Klasik fiyat/gösterge kuralları, durum filtreleri, doğrudan grafik bağlantıları ve tetik geçmişi CSV dışa aktarma |
+| **Tarayıcı Yerel Alarmları** | `/alarms/local` - Sekme açıkken çalışan yerel tarayıcı kuralları, 4'lü KPI şeridi ve 7/24 sunucu alarmına geçiş kısayolu |
+| **İşlem Geçmişi** | `/trades` - Ana DB işlemleri; durum/piyasa/yön/sembol filtreleme, 6 modlu sıralama, kârlı/zararlı satır özeti ve formül korumalı CSV dışa aktarma |
+| **AI ve Strateji** | `/ai` - Hızlı sembol çipleri, görsel güven skoru çubuğu (`0–100`), Markdown/JSON rapor dışa aktarma, arşiv arama/filtreleme ve 5 periyotluk Strateji Laboratuvarı (`COMBO`/`HUNTER` CSV matrisi) |
+| **Araştırma Merkezi** | `/research` - Salt okunur kayıtlı çalışma arşivi, işlem filtresi, yapılandırılmış parametre tablosu ve JSON dışa aktarma |
+| **Takvim ve Seanslar** | `/calendar` - Ağ yoklaması yapmadan çalışan canlı BIST/küresel borsa seans matrisi, standart UTC mum kapanış geri sayım çubukları ve 2026 BIST resmî tatil takvimi |
+| **Sistem Sağlığı** | `/health` - API/DB/realtime sağlığı, 4'lü veri/oturum matrisi, sunucu alarm motoru telemetrisi, seviye sayaçlı log konsolu ve `.log` indirme |
+| **Ayarlar** | `/settings` - Oturum güvenlik mimarisi özeti, modül kısayolları ve gerçek tarayıcı `localStorage` tercihlerinin (sütun, gösterge, çizim, yerel liste/alarm) JSON yedeği/sıfırlaması |
+| **Emekli Yönlendirmeler** | `/signals` → `/alarms` ve `/tradingview` → `/ai` (`307` yönlendirme) |
 
 ## Ekran davranışları ve sınırlar
 
@@ -157,24 +160,20 @@ platform paketi için ürettiği `npm ls` uyarısı
   mum kapanışı değerlendirmeyi bekletir. Önceki `/alarms/legacy` motorunun
   BIST `1d`, kripto `1h`/`4h`/`1d` ve yaklaşık 60 saniyelik tur sözleşmesi ayrıdır.
   [Hesaplama, periyot ve teslim sınırları](SERVER_ALARMS.md) geçerlidir.
-- **Piyasa kaynağı:** BIST grafik, dashboard ve izleme listesi Borsapy/TradingView
-  kullanır; kimlik veya sağlayıcı hatasında eski kaynağa sessiz dönüş yoktur.
-  Kaynak, alınma zamanı, sağlayıcı zamanı ve bayat/bekleniyor/hata durumu ayrı
-  gösterilir. Bağlantı açık olması gecikmesiz veri kanıtı değildir. Grafiğin
-  varsayılan sunucu listesi BIST/Binance USDT üyelerini 50 satırlık sayfalarda
-  gösterir; yalnız görünen sayfanın fiyatları istenir. Sonraki sayfalar da
-  seçilerek izlenebilir; sayfalama sunucu alarmının liste kapsamını değiştirmez.
-  Eski yerel liste panelinde ilk 50 BIST sembolü sınırı korunur. Dashboard/liste
-  BIST kotasyonlarının sunucudaki ortak havuzu en fazla 200 etkin sembolle sınırlıdır.
-  Günlük geçmiş hazırlanırken 7/30 günlük performans/mini grafik beklenebilir;
-  bilinmeyen değişim sıfır yapılmaz.
-  Binance sembolleri BtcTurk verisiyle değiştirilmez.
-- **Takvim:** Borsapy/Doviz.com genel kaynağı TradingView/Finnhub kimliği istemez;
-  Rapot admin oturumu gerekir. En fazla üç ülke ve 31 günlük aralık seçilir;
-  aralık İstanbul gününe göre son 7 gün ile gelecek 30 gün içinde olmalıdır.
-  Kaynak saat dilimi doğrulanmadığı için tarih/saat İstanbul'a çevrilmez.
-  Boş sonuç, eksik saat ve eski önbellek uyarıları görünür; sağlayıcının bir
-  saatlik önbelleği nedeniyle yeniden sorgulama yeni veri garantisi değildir.
+- **Piyasa kaynağı (7 Aralık sonrası mimari):** 7 Aralık kullanıcı kararıyla
+  otomatik TradingView/Borsapy veri yolu üretimden kaldırılmıştır. Kripto fiyat,
+  mum ve standart alarmlar bağımsız **Binance Spot** akışıyla çalışır. BIST ve
+  küresel piyasa verisi varsayılan olarak (`source=default`) canlı kaynak yok
+  durumunu dürüstçe bildirir; Ana Sayfa (`/`) ve Gelişmiş Grafik (`/chart`)
+  ekranlarında kullanıcı açıkça **`Gecikmeli günlük veri`** anahtarını
+  etkinleştirdiğinde arka uçtaki günlük özet/mum yolu (`source=legacy`) istenir
+  ve hiçbir ekranda canlı BIST verisi iddiası yapılmaz. Grafiğin sunucu izleme
+  listesi BIST (631 pay) ve Binance USDT üyelerini 50 satırlık sayfalarda gösterir.
+- **Takvim ve Seanslar:** Dış ekonomik takvim veri kaynağı yapılandırılmadığından
+  `/calendar` arka planda HTTP sorgusu (`useQuery`) çalıştırmaz ve bu durumu açıkça
+  bildirir; bunun yanında Borsa İstanbul 2026 resmî tatil/yarım gün kurallarını,
+  küresel borsa seans pencerelerini (BIST, Binance 7/24, LSE, NYSE/NASDAQ, TSE)
+  ve standart UTC mum kapanış geri sayımlarını istemci tarafında canlı hesaplar.
 - **Yerel alarm:** Eski kurallar bu tarayıcıda saklanır. `/alarms/local` açıkken ilk kontrol,
   ardından yaklaşık 60 saniyelik kontrol vardır; devam eden tura yenisi eklenmez.
   Sayfa kapanınca durur; arka plan zamanlayıcıları tarayıcı tarafından geciktirilebilir.
@@ -348,8 +347,10 @@ fiyat doğruluğu, gerçek alarm/emir ve tam erişilebilirlik kabulü kapsam dı
 
 ## 🎨 Tema
 
-Proje **Dark Mode** odaklı tasarlanmıştır. Renk paleti TradingView dark temasıyla uyumludur:
-- **Arka Plan:** `#08080c`
-- **Kartlar:** `#0c0c12`
-- **Yükseliş (Long):** `#22c55e`
-- **Düşüş (Short):** `#ef4444`
+Proje kurumsal finansal terminal standardında **Dark Mode** odaklı tasarlanmıştır:
+- **Ana Arka Plan (`--bg-base`):** `#07080d`
+- **Panel Yüzeyi (`--bg-surface`):** `#0c0e16`
+- **Yükseltilmiş Yüzey (`--bg-raised`):** `#121622`
+- **Vurgu (`--primary`):** `#3b82f6`
+- **Yükseliş (`--profit`):** `#10b981`
+- **Düşüş (`--loss`):** `#f43f5e`

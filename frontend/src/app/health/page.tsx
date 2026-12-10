@@ -56,6 +56,19 @@ export default function HealthPage() {
     refetchIntervalInBackground: false,
   })
 
+  const logCounts = useMemo(() => {
+    let errors = 0
+    let warnings = 0
+    let infos = 0
+    for (const entry of logs ?? []) {
+      const lvl = (entry.level || "").toUpperCase()
+      if (lvl === "ERROR" || lvl === "CRITICAL") errors += 1
+      else if (lvl === "WARNING" || lvl === "WARN") warnings += 1
+      else if (lvl === "INFO") infos += 1
+    }
+    return { errors, warnings, infos }
+  }, [logs])
+
   const filteredLogs = useMemo(() => {
     const query = logSearch.trim().toLocaleLowerCase("tr-TR")
     return (logs ?? []).filter((entry) => {
@@ -70,20 +83,64 @@ export default function HealthPage() {
     })
   }, [logs, logLevel, logSearch])
 
-  if (!allowed) return <PageShell label="Sağlık" title="Sistem sağlığı" description="API ve sunucu alarm motorunun durumu.">
-    <p className="text-sm text-muted-foreground">Bu ekran yönetici oturumu gerektirir.</p>
-    <Link href="/login?next=%2Fhealth" className="text-sm text-primary underline">Giriş yap</Link>
-  </PageShell>
+  const exportLogsText = () => {
+    const content = filteredLogs
+      .map((entry) => `[${entry.timestamp}] [${entry.level}] ${entry.message}`)
+      .join("\n")
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = "rapot-sistem-loglari.log"
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  if (!allowed) {
+    return (
+      <PageShell label="Sağlık" title="Sistem sağlığı" description="API ve sunucu alarm motorunun durumu.">
+        <section className="terminal-panel space-y-3 p-5">
+          <p className="text-sm text-muted-foreground">Bu ekran yönetici oturumu gerektirir.</p>
+          <Link href="/login?next=%2Fhealth" className="inline-flex min-h-10 items-center text-sm text-primary underline underline-offset-4">
+            Giriş yap
+          </Link>
+        </section>
+      </PageShell>
+    )
+  }
 
   return (
     <PageShell
-      label="Sağlık"
+      label="Sağlık ve Telemetri"
       title="Sistem sağlığı"
-      description="Ana API, veri kaynakları, sunucu alarm motoru ve kayıtlar."
+      description="Ana API, altyapı bileşenleri, veri kaynakları, sunucu alarm motoru ve tanılama kayıtları."
       actions={
-        <span className={cn("signal-badge", health.apiState === "connected" ? "signal-buy" : health.apiState === "error" ? "signal-sell" : "signal-neutral")}>
-          API: {health.label}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={cn(
+              "signal-badge",
+              health.apiState === "connected"
+                ? "signal-buy"
+                : health.apiState === "error"
+                  ? "signal-sell"
+                  : "signal-neutral"
+            )}
+          >
+            API: {health.label}
+          </span>
+          <span
+            className={cn(
+              "signal-badge",
+              alarms.tone === "profit"
+                ? "signal-buy"
+                : alarms.tone === "loss"
+                  ? "signal-sell"
+                  : "signal-neutral"
+            )}
+          >
+            Motor: {alarms.label}
+          </span>
+        </div>
       }
     >
       <KpiRibbon
@@ -94,48 +151,125 @@ export default function HealthPage() {
           { label: "API çalışma süresi", value: health.uptime },
         ]}
       />
-      <p className="text-xs text-muted-foreground">Son başarılı API sorgusu <MeasurementTime value={health.lastMeasuredAt} /></p>
+      <p className="text-xs text-muted-foreground">
+        Son başarılı API sorgusu <MeasurementTime value={health.lastMeasuredAt} />
+      </p>
 
-      <section className="space-y-3 border border-border bg-surface p-4" aria-labelledby="data-sources-heading">
-        <h2 id="data-sources-heading" className="text-sm font-semibold text-foreground">Veri kaynakları</h2>
-        <dl className="grid gap-3 text-xs sm:grid-cols-2">
-          <div>
-            <dt className="text-muted-foreground">BIST canlı veri ve özel göstergeler</dt>
-            <dd className="mt-1 font-medium">Veri kaynağı yapılandırılmadı <BistSessionStatus /></dd>
+      <section className="grid gap-3 xl:grid-cols-2">
+        <section className="terminal-panel space-y-3 p-4" aria-labelledby="data-sources-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+            <h2 id="data-sources-heading" className="text-sm font-semibold text-foreground">
+              Veri kaynakları ve akış matrisi
+            </h2>
+            <Link href="/scanner" className="text-xs font-medium text-primary underline underline-offset-4">
+              RSI takipçisini aç
+            </Link>
           </div>
-          <div>
-            <dt className="text-muted-foreground">Kripto fiyat ve mum kaynağı</dt>
-            <dd className="mt-1 font-medium">Binance</dd>
-          </div>
-        </dl>
-        <Link href="/scanner" className="inline-flex min-h-11 items-center text-xs text-primary underline">RSI takipçisini aç</Link>
-      </section>
 
-      <section className="space-y-3 border border-border bg-surface p-4" aria-labelledby="alarm-runtime-heading">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="alarm-runtime-heading" className="text-sm font-semibold text-foreground">Sunucu alarm motoru</h2>
-          <span className={cn("signal-badge", alarms.tone === "profit" ? "signal-buy" : alarms.tone === "loss" ? "signal-sell" : "signal-neutral")}>{alarms.label}</span>
-        </div>
-        <p className="text-xs text-muted-foreground">API bağlantısı ve alarm motoru ayrı kontrol edilir. Motorun çalışması, bütün fiyatların güncel veya bütün kuralların kontrol edilmiş olduğu anlamına gelmez.</p>
-        <dl className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          <div><dt className="text-muted-foreground">Son başarılı alarm durumu sorgusu</dt><dd><MeasurementTime value={alarms.lastMeasuredAt} /></dd></div>
-          <div><dt className="text-muted-foreground">Son kontrol turu</dt><dd>{alarms.lastCycle === null ? "—" : new Date(alarms.lastCycle).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}</dd></div>
-          <div><dt className="text-muted-foreground">Son kontrol turunun süresi</dt><dd>{formatDuration(alarms.lastCycleDuration, "ms")}</dd></div>
-          <div><dt className="text-muted-foreground">Bekleyen bildirim</dt><dd>{alarms.pendingDeliveries ?? "—"}</dd></div>
-          <div><dt className="text-muted-foreground">Telegram bağlantısı</dt><dd>{alarms.telegramConfigured === null ? "Bilinmiyor" : alarms.telegramConfigured ? "Tanımlı" : "Tanımlı değil"}</dd></div>
-        </dl>
-        <p className="text-xs text-muted-foreground">Telegram yalnız kendi alarmınızda bildirim seçeneğini açtığınızda kullanılır.</p>
-        <Link href="/alarms" className="inline-flex min-h-11 items-center text-xs text-primary underline">Alarm merkezini aç</Link>
+          <dl className="grid gap-2.5 text-xs sm:grid-cols-2">
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">Kripto fiyat ve mum kaynağı</dt>
+              <dd className="mt-1 font-semibold text-foreground">Binance</dd>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">Spot USDT canlı akış ve geçmiş mumlar</p>
+            </div>
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">BIST canlı veri ve özel göstergeler</dt>
+              <dd className="mt-1 font-semibold text-foreground">
+                Veri kaynağı yapılandırılmadı <BistSessionStatus />
+              </dd>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">Canlı BIST yayını bekleniyor</p>
+            </div>
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">İsteğe bağlı günlük özet ve grafik</dt>
+              <dd className="mt-1 font-semibold text-foreground">Gecikmeli günlük veri (Opt-in)</dd>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">Ana Sayfa ve Grafikte yalnız açık seçildiğinde</p>
+            </div>
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">Oturum ve gerçek zamanlı kanal</dt>
+              <dd className="mt-1 font-semibold text-foreground">HttpOnly Çerez · 30 sn WS Bileti</dd>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">CSRF korumalı yönetici erişimi</p>
+            </div>
+          </dl>
+        </section>
+
+        <section className="terminal-panel space-y-3 p-4" aria-labelledby="alarm-runtime-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+            <h2 id="alarm-runtime-heading" className="text-sm font-semibold text-foreground">
+              Sunucu alarm motoru
+            </h2>
+            <span
+              className={cn(
+                "signal-badge",
+                alarms.tone === "profit"
+                  ? "signal-buy"
+                  : alarms.tone === "loss"
+                    ? "signal-sell"
+                    : "signal-neutral"
+              )}
+            >
+              {alarms.label}
+            </span>
+          </div>
+          <p className="text-xs leading-5 text-muted-foreground">
+            API bağlantısı ve alarm motoru ayrı kontrol edilir. Motorun çalışması, bütün fiyatların güncel veya bütün kuralların kontrol edilmiş olduğu anlamına gelmez.
+          </p>
+          <dl className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">Son başarılı alarm durumu sorgusu</dt><dd><MeasurementTime value={alarms.lastMeasuredAt} /></dd>
+            </div>
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">Son kontrol turu</dt>
+              <dd className="mono-numbers mt-0.5 font-medium text-foreground">
+                {alarms.lastCycle === null
+                  ? "—"
+                  : new Date(alarms.lastCycle).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}
+              </dd>
+            </div>
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">Son kontrol turunun süresi</dt>
+              <dd className="mono-numbers mt-0.5 font-medium text-foreground">
+                {formatDuration(alarms.lastCycleDuration, "ms")}
+              </dd>
+            </div>
+            <div className="rounded-sm border border-border bg-base p-2.5">
+              <dt className="text-muted-foreground">Bekleyen bildirim</dt>
+              <dd className="mono-numbers mt-0.5 font-medium text-foreground">
+                {alarms.pendingDeliveries ?? "—"}
+              </dd>
+            </div>
+            <div className="rounded-sm border border-border bg-base p-2.5 sm:col-span-2">
+              <dt className="text-muted-foreground">Telegram bağlantısı</dt>
+              <dd className="mt-0.5 font-medium text-foreground">
+                {alarms.telegramConfigured === null
+                  ? "Bilinmiyor"
+                  : alarms.telegramConfigured
+                    ? "Tanımlı"
+                    : "Tanımlı değil"}
+              </dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-xs text-muted-foreground">
+              Telegram yalnız kendi alarmınızda bildirim seçeneğini açtığınızda kullanılır.
+            </p>
+            <Link href="/alarms" className="text-xs font-medium text-primary underline underline-offset-4">
+              Alarm merkezini aç
+            </Link>
+          </div>
+        </section>
       </section>
 
       <section className="grid min-h-0 flex-1 gap-3">
-        <div className="min-h-[420px] border border-border bg-surface">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <div className="flex items-center gap-2">
-              <span className="label-uppercase">Loglar</span>
-              <span className="mono-numbers text-[11px] text-muted-foreground">
+        <div className="terminal-panel min-h-[420px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="label-uppercase">Sistem Log Konsolu</span>
+              <span className="mono-numbers rounded-sm border border-border bg-base px-2 py-0.5 text-[11px] text-muted-foreground">
                 {filteredLogs.length} / {logs?.length ?? 0} satır
               </span>
+              <span className="mono-numbers text-[11px] text-loss">Hata: {logCounts.errors}</span>
+              <span className="mono-numbers text-[11px] text-warning">Uyarı: {logCounts.warnings}</span>
+              <span className="mono-numbers text-[11px] text-muted-foreground">Bilgi: {logCounts.infos}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex gap-1" role="group" aria-label="Log seviyesi filtresi">
@@ -146,8 +280,10 @@ export default function HealthPage() {
                     aria-pressed={logLevel === option.value}
                     onClick={() => setLogLevel(option.value)}
                     className={cn(
-                      "min-h-9 rounded-sm border px-2.5 text-xs transition-colors",
-                      logLevel === option.value ? "border-foreground/40 bg-raised text-foreground" : "border-border text-muted-foreground hover:bg-raised"
+                      "min-h-8 rounded-sm border px-2.5 text-xs transition-colors",
+                      logLevel === option.value
+                        ? "border-primary/50 bg-primary/10 text-foreground"
+                        : "border-border text-muted-foreground hover:bg-raised"
                     )}
                   >
                     {option.label}
@@ -160,13 +296,23 @@ export default function HealthPage() {
                 placeholder="Log ara…"
                 value={logSearch}
                 onChange={(event) => setLogSearch(event.target.value)}
-                className="min-h-11 w-44 text-base sm:min-h-9 sm:text-xs"
+                className="min-h-9 w-44 text-base sm:min-h-8 sm:text-xs"
               />
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-h-9 text-xs"
+                className="min-h-8 text-xs"
+                disabled={filteredLogs.length === 0}
+                onClick={exportLogsText}
+              >
+                Log indir (.log)
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-8 text-xs"
                 aria-pressed={logsPaused}
                 onClick={() => setLogsPaused((value) => !value)}
               >
@@ -176,7 +322,7 @@ export default function HealthPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-h-9 text-xs"
+                className="min-h-8 text-xs"
                 onClick={() => void refetchLogs()}
                 disabled={logsFetching}
               >
@@ -196,7 +342,14 @@ export default function HealthPage() {
                 {logsErrorObj instanceof Error ? (
                   <div className="text-[11px] text-muted-foreground">{logsErrorObj.message}</div>
                 ) : null}
-                <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void refetchLogs()} disabled={logsFetching}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() => void refetchLogs()}
+                  disabled={logsFetching}
+                >
                   {logsFetching ? "Yenileniyor..." : "Tekrar dene"}
                 </Button>
               </div>
@@ -215,7 +368,6 @@ export default function HealthPage() {
               ))}
           </div>
         </div>
-
       </section>
     </PageShell>
   )
@@ -230,12 +382,13 @@ function LogLine({
     message: string
   }
 }) {
+  const normalizedLevel = (log.level || "INFO").toUpperCase()
   const levelClass =
-    log.level === "ERROR" || log.level === "CRITICAL"
-      ? "text-loss"
-      : log.level === "WARNING"
-        ? "text-warning"
-        : "text-muted-foreground"
+    normalizedLevel === "ERROR" || normalizedLevel === "CRITICAL"
+      ? "border-loss/40 bg-loss/10 text-loss"
+      : normalizedLevel === "WARNING" || normalizedLevel === "WARN"
+        ? "border-warning/40 bg-warning/10 text-warning"
+        : "border-border bg-surface text-muted-foreground"
 
   const date = new Date((log.timestamp || "").replace(" ", "T"))
   const timeLabel = Number.isNaN(date.getTime())
@@ -247,10 +400,12 @@ function LogLine({
       })
 
   return (
-    <div className="grid grid-cols-[74px_64px_1fr] gap-2 border-b border-[rgba(255,255,255,0.04)] px-2 py-1 text-[11px] last:border-b-0">
+    <div className="grid grid-cols-[78px_76px_1fr] items-start gap-2.5 border-b border-border/40 px-2.5 py-1.5 text-[11px] transition-colors last:border-b-0 hover:bg-raised/40">
       <span className="mono-numbers text-muted-foreground">{timeLabel}</span>
-      <span className={cn("mono-numbers", levelClass)}>{log.level}</span>
-      <span className="text-foreground">{log.message}</span>
+      <span className={cn("mono-numbers inline-flex justify-center rounded-sm border px-1.5 py-0.5 text-[10px] font-semibold", levelClass)}>
+        {log.level}
+      </span>
+      <span className="break-words text-foreground">{log.message}</span>
     </div>
   )
 }

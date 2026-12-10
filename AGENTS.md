@@ -1,5 +1,32 @@
 # AGENTS.md — Rapot kod tabanı rehberi
 
+**9–10 Aralık — Kurumsal Terminal Arayüz Yükseltmesi (Aşama T1–T4).** Kullanıcı
+onayıyla arka uç Python kodu (`rapot-api-1` `638b043`), dört etkin alarm kuralı,
+izleme listeleri ve 15 SQLite tablosu kesintisiz korunarak yalnız ön yüz
+(`rapot-frontend-1`) dört aşamada kurumsal terminal standardına yükseltildi:
+- **T1 (`41fc23fd74fc76b00ff0f72f96bd02008b87bd72`, 9 Aralık 17:14:59 UTC / 20:14:59 TSİ yayın, 17:15:16 UTC ayrı kabul, CI `48355759991`, imaj `48357495730`):**
+  Derin kurumsal tema (`#07080d` / `#0c0e16` / `#10b981` / `#f43f5e`), gruplu yan
+  ve mobil menü, canlı BIST seans + TSİ saatli üst çubuk, Ana Sayfa (`/`) açık
+  etiketli isteğe bağlı **`Gecikmeli günlük veri`** (`source=legacy`) anahtarı +
+  hızlı sembol çipleri ve `/login` güvenlik/görünürlük yükseltmesi.
+- **T2 (`a8b1bdce3efa39019234769d31985f4ab8ae81d0`, 10 Aralık 10:16:17 UTC / 13:16:17 TSİ yayın, 10:16:32 UTC ayrı kabul, CI `48520312430`, imaj `48520419458`):**
+  Gelişmiş Grafik (`/chart`) canlı OHLCV telemetri şeridi + BIST için isteğe bağlı
+  gecikmeli günlük mum anahtarı ve Takipçi (`/scanner`) 4'lü KPI özeti + 16 periyotlu
+  RSI ısı haritası hücreleri + satır içi Grafik/Alarm aksiyonları.
+- **T3 (`78d6366fa66507832c35ef49cd65b4733342c1b3`, 10 Aralık 10:40:34 UTC / 13:40:34 TSİ yayın, 10:40:45 UTC ayrı kabul, CI `48524392696`, imaj `48524478273`):**
+  `/alarms`, `/alarms/legacy` ve `/alarms/local` birleşik sekme geçişi, kural
+  hazırlık ilerleme çubuğu, durum/teslim filtreleri, formül korumalı olay CSV dışa
+  aktarma ve `/trades` çok boyutlu filtreleme/sıralama + CSV dışa aktarma.
+- **T4 (AI, Araştırma, Takvim, Sistem Sağlığı, Ayarlar ve Belgeler):** `/ai` hızlı
+  sembol çipleri, güven barı, MD/JSON rapor dışa aktarma, arşiv filtreleme ve 5
+  periyotluk Strateji Laboratuvarı Türkçe tipografi + CSV matrisi; `/research`
+  parametre tablosu ve JSON arşiv indirme; `/calendar` ağ yoklamasız canlı küresel
+  seans matrisi, UTC mum kapanış sayaçları ve 2026 BIST tatil takvimi; `/health`
+  veri/oturum matrisi, seviye sayaçları ve `.log` indirme; `/settings` güvenlik
+  mimarisi özeti ve 5 yerel depolama anahtarı yönetimi. Küresel `Ctrl+K` eklenmedi;
+  hiçbir ekranda canlı BIST iddiası yapılmaz. Ayrıntı ve yayın makbuzları
+  [devam planında](docs/RAPOT_DEVAM_PLANI.md) ve [ön yüz rehberinde](docs/FRONTEND.md).
+
 **7 Aralık — Borsapy kaldırma.** Kullanıcı talimatıyla otomatik TradingView
 veri erişimi önce üretimde kapatıldı. Kaldırma değişikliği paket, veri
 uçları, hesap bağlantısı, taşıma kodu ve ek imaj yolunu kaldırır. Binance
