@@ -301,7 +301,9 @@ def test_kline_capacity_preserves_ticker_connection(api_auth_users, monkeypatch)
         socket.send_json({"type": "auth", "token": ticket})
         assert socket.receive_json()["type"] == "authenticated"
         assert socket.receive_json()["type"] == "init"
-        socket.send_json({"id": 1, "action": "subscribe_kline", "symbol": "BTCUSDT", "interval": "1h"})
+        socket.send_json(
+            {"id": 1, "action": "subscribe_kline", "symbol": "BTCUSDT", "interval": "1h"}
+        )
         assert socket.receive_json() == {"id": 1, "error": "kline_capacity"}
         socket.send_json({"id": 2, "action": "subscribe_tickers", "symbols": ["BTCUSDT"]})
         assert socket.receive_json() == {"id": 2, "result": None}

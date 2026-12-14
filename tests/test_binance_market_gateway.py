@@ -69,12 +69,17 @@ async def test_catalog_requests_trading_spot_and_keeps_usdt_tick_metadata(monkey
     catalog = await gateway.symbol_catalog()
     assert await gateway.symbol_catalog() is catalog
     assert calls == [
-        ("/api/v3/exchangeInfo", {"permissions": "SPOT", "showPermissionSets": "false", "symbolStatus": "TRADING"})
+        (
+            "/api/v3/exchangeInfo",
+            {"permissions": "SPOT", "showPermissionSets": "false", "symbolStatus": "TRADING"},
+        )
     ]
     assert catalog == {
         "count": 1,
         "symbols": ["BTCUSDT"],
-        "metadata": {"BTCUSDT": {"baseAsset": "BTC", "quoteAsset": "USDT", "tickSize": "0.01000000"}},
+        "metadata": {
+            "BTCUSDT": {"baseAsset": "BTC", "quoteAsset": "USDT", "tickSize": "0.01000000"}
+        },
     }
 
 

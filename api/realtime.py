@@ -250,7 +250,9 @@ async def websocket_ticker(websocket: WebSocket):
                         try:
                             await ws_manager.subscribe_kline(*target)
                         except ValueError:
-                            await manager.send_json(websocket, {"id": message.get("id"), "error": "kline_capacity"})
+                            await manager.send_json(
+                                websocket, {"id": message.get("id"), "error": "kline_capacity"}
+                            )
                             continue
                         chart = target
                         manager.join(websocket, f"kline_{chart[0]}_{chart[1]}")
