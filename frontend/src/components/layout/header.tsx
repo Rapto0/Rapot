@@ -36,11 +36,11 @@ export function Header() {
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
-                apiState === "connected" ? "bg-profit" : apiState === "error" ? "bg-loss" : "bg-neutral"
+                apiState === "connected" ? "bg-profit" : apiState === "error" || apiState === "degraded" ? "bg-loss" : "bg-neutral"
               )}
             />
             <span className="label-uppercase text-[10px] tracking-[0.06em]">
-              {apiState === "connected" ? "API Bağlı" : apiState === "error" ? "API Kopuk" : apiState === "loading" ? "API Yükleniyor" : "API Bilinmiyor"}
+              {apiState === "connected" ? "API Bağlı" : apiState === "degraded" ? "API Kısmi arıza" : apiState === "error" ? "API Kopuk" : apiState === "loading" ? "API Yükleniyor" : "API Bilinmiyor"}
             </span>
           </div>
 

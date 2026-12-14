@@ -18,6 +18,7 @@ from application.services.advanced_alarm_service import (
     get_advanced_alarm_engine,
     telegram_configured,
 )
+from application.services.advanced_alarm_simulation import SIMULATION_SLOT, simulate_alarm
 from infrastructure.repositories import advanced_alarm_repository as repository
 
 
@@ -132,6 +133,38 @@ class IndicatorPreview(AlarmSymbol):
         self.inputs = validate_config(self.indicator, self.inputs, self.chart_timeframe)
         requirements(self.indicator, self.inputs, self.chart_timeframe)
         return self
+
+
+class AlarmSimulation(AlarmSymbol):
+    model_config = ConfigDict(extra="forbid")
+    condition: dict
+    timeframe: str = Field(max_length=10)
+    mode: Literal["on_enter", "once_per_bar", "cooldown"]
+    cooldown_seconds: int = Field(ge=1, le=86400)
+
+
+@router.post("/simulate")
+@limiter.limit("12/minute")
+def simulate(
+    request: Request, payload: AlarmSimulation, user: User = Depends(get_current_admin_user)
+) -> dict:
+    if not SIMULATION_SLOT.acquire(blocking=False):
+        raise HTTPException(429, "Başka bir simülasyon çalışıyor. Biraz sonra tekrar deneyin.")
+    try:
+        return simulate_alarm(
+            get_advanced_alarm_engine().hub,
+            payload.model_dump(include={"symbol", "market_type"}),
+            payload.condition,
+            payload.timeframe,
+            payload.mode,
+            payload.cooldown_seconds,
+        )
+    except BistDataUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    finally:
+        SIMULATION_SLOT.release()
 
 
 @router.get("/indicators/catalog")

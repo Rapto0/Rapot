@@ -6,11 +6,11 @@ interface ChartPageProps {
 }
 
 export default async function ChartPage({ searchParams }: ChartPageProps) {
-  const { symbol, market } = resolveChartSelection(await searchParams)
+  const { symbol, market, timeframe } = resolveChartSelection(await searchParams)
 
   return (
     <div className="h-full min-h-0">
-      <AdvancedChartPage initialSymbol={symbol} initialMarket={market} />
+      <AdvancedChartPage initialSymbol={symbol} initialMarket={market} initialTimeframe={timeframe} />
     </div>
   )
 }

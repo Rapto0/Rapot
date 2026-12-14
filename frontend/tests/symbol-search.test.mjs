@@ -165,7 +165,9 @@ test('changing market updates the example without guessing from or overwriting t
 test('landing page uses the search component and clear heading hierarchy without a seconds claim', () => {
   const model = load('../src/lib/market-feed.ts');
   const category = load('../src/components/dashboard/market-category.tsx', {
-    '@/lib/bist-session': load('../src/lib/bist-session.ts'),
+    '@/lib/bist-session': load('../src/lib/bist-session.ts', {
+      './exchange-days.json': {default: JSON.parse(readFileSync(new URL('../src/lib/exchange-days.json', import.meta.url), 'utf8'))},
+    }),
     'react/jsx-runtime': jsxRuntime, 'lucide-react': icons,
     '@/lib/market-feed': model,
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },

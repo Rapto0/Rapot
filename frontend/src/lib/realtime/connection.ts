@@ -7,7 +7,7 @@ type TokenProvider = () => string | null | Promise<string | null>;
 interface SocketOptions {
   url: () => string;
   onMessage: (data: string) => void;
-  onOpen?: () => void;
+  onOpen?: (socket: WebSocket) => void;
   onState?: (state: ConnectionState) => void;
   getToken?: TokenProvider;
   onAuthFailure?: () => void;
@@ -56,7 +56,7 @@ export function createReconnectingSocket(options: SocketOptions) {
       const ready = () => {
         attempts = 0;
         options.onState?.('connected');
-        options.onOpen?.();
+        options.onOpen?.(current);
       };
       const deny = () => {
         enabled = false;
@@ -148,6 +148,11 @@ interface RealtimeConnectionOptions {
 }
 
 export function createRealtimeConnection(options: RealtimeConnectionOptions) {
+  const tickerSymbols = new Map<string, number>();
+  let tickerSocket: WebSocket | null = null;
+  function syncTickers() {
+    tickerSocket?.send(JSON.stringify({ action: 'subscribe_tickers', symbols: [...tickerSymbols.keys()] }));
+  }
   const subscriptions = new Map<string, { count: number; socket: ReturnType<typeof createReconnectingSocket> }>();
   let disposed = false;
 
@@ -165,7 +170,14 @@ export function createRealtimeConnection(options: RealtimeConnectionOptions) {
     getToken: options.getToken,
     onAuthFailure: denyAll,
     url: () => `${options.baseUrl()}/ticker`,
-    onState: (state) => options.getStore().setConnectionState(state),
+    onOpen: (socket) => {
+      tickerSocket = socket;
+      if (tickerSymbols.size) syncTickers();
+    },
+    onState: (state) => {
+      if (state !== 'connected') tickerSocket = null;
+      options.getStore().setConnectionState(state);
+    },
     onMessage: (raw) => dispatchTickerSocketMessage(raw, tickerHandlers),
   });
   function disconnect() {
@@ -188,13 +200,22 @@ export function createRealtimeConnection(options: RealtimeConnectionOptions) {
     disconnect,
     subscribe(type: 'ticker' | 'kline' | 'trade', symbol: string, interval = '1m') {
       if (disposed) return () => {};
-      // The ticker endpoint already broadcasts every tracked symbol.
-      if (type === 'ticker') {
-        ticker.connect();
-        return () => {};
-      }
       const normalizedSymbol = symbol.trim().toUpperCase();
       if (!normalizedSymbol) return () => {};
+      if (type === 'ticker') {
+        const count = tickerSymbols.get(normalizedSymbol) ?? 0;
+        tickerSymbols.set(normalizedSymbol, count + 1);
+        if (!count) syncTickers();
+        ticker.connect();
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          const remaining = (tickerSymbols.get(normalizedSymbol) ?? 1) - 1;
+          if (remaining) tickerSymbols.set(normalizedSymbol, remaining);
+          else if (tickerSymbols.delete(normalizedSymbol)) syncTickers();
+        };
+      }
       const endpoint = type === 'kline'
         ? `/kline/${encodeURIComponent(normalizedSymbol)}?interval=${encodeURIComponent(interval)}`
         : `/trades/${encodeURIComponent(normalizedSymbol)}`;

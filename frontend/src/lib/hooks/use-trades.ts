@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { fetchStats, fetchTrades, transformStats, transformTrade, type TradesParams } from '@/lib/api/client';
+import { fetchOpenTradeExposure, fetchStats, fetchTradeAnalytics, fetchTrades, transformStats, transformTrade, type TradesParams } from '@/lib/api/client';
 import { useSession } from './use-session';
 
 export type Trade = ReturnType<typeof transformTrade>;
 export const TRADE_HISTORY_LIMIT = 100;
+const TRADE_REFRESH_MS = 15_000;
 
 interface UseTradesOptions {
     status?: 'all' | 'OPEN' | 'CLOSED' | 'CANCELLED';
@@ -35,6 +36,7 @@ export function useTrades(options: UseTradesOptions = {}) {
         queryKey: ['trades', sessionKey, status],
         queryFn: ({ signal }) => fetchTradesData({ status }, signal),
         enabled: allowed,
+        refetchInterval: TRADE_REFRESH_MS,
         retry: false,
     });
 }
@@ -47,6 +49,29 @@ export function useClosedTrades() {
     return useTrades({ status: 'CLOSED' });
 }
 
+export function useOpenTradeExposure() {
+    const { allowed, sessionKey } = useTradesAccess();
+    return useQuery({
+        queryKey: ['trades', 'open-exposure', sessionKey],
+        queryFn: ({ signal }) => fetchOpenTradeExposure(signal),
+        enabled: allowed,
+        refetchInterval: TRADE_REFRESH_MS,
+        retry: false,
+    });
+}
+
+export function useTradeAnalytics() {
+    const { allowed, sessionKey } = useTradesAccess();
+    return useQuery({
+        queryKey: ['trades', 'analytics', sessionKey],
+        queryFn: ({ signal }) => fetchTradeAnalytics(signal),
+        enabled: allowed,
+        staleTime: 60_000,
+        refetchInterval: 60_000,
+        retry: false,
+    });
+}
+
 export function useTradeStats() {
     const { allowed, sessionKey } = useTradesAccess();
 
@@ -54,6 +79,7 @@ export function useTradeStats() {
         queryKey: ['trades', 'stats', sessionKey],
         queryFn: ({ signal }) => fetchStats(signal),
         enabled: allowed,
+        refetchInterval: TRADE_REFRESH_MS,
         retry: false,
         select: (stats) => {
             const normalized = transformStats(stats);
@@ -62,6 +88,7 @@ export function useTradeStats() {
                 open: normalized.openPositions,
                 closed: normalized.closedPositions,
                 totalPnL: normalized.totalPnL,
+                realizedPnL: normalized.realizedPnL,
                 winRate: normalized.winRate,
                 openPnL: null,
                 closedPnL: normalized.totalPnL,

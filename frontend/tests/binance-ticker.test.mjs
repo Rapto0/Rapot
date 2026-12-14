@@ -13,7 +13,7 @@ const shared = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
 const plain = value => JSON.parse(JSON.stringify(value));
-const quote = (s = 'BTCUSDT', c = '123.5') => ({ s, c, p: '0', P: '0', E: 1 });
+const quote = (s = 'BTCUSDT', c = '123.5') => ({ s, c, p: '0', P: '0', E: 1_000_000 });
 
 function harness({ symbols = ['BTCUSDT'], options, online = true, failures = 0, compatibility = false } = {}) {
   let now = 1_000_000;
@@ -66,8 +66,21 @@ function harness({ symbols = ['BTCUSDT'], options, online = true, failures = 0, 
       this.commands = [];
       sockets.push(this);
     }
-    open() { this.readyState = 1; this.onopen?.({}); }
-    message(value) { this.onmessage?.({ data: typeof value === 'string' ? value : JSON.stringify(value) }); }
+    open() {
+      this.readyState = 1; this.onopen?.({});
+      assert.deepEqual(this.commands.pop(), { type: 'auth', token: 'test-ticket' });
+      this.message({type:'authenticated'});
+      const first = this.commands.pop();
+      if (first) { assert.equal(first.action, 'subscribe_tickers'); this.initialSymbols = first.symbols; this.ack(first); }
+    }
+    message(value) {
+      const q = value?.data ?? value;
+      if (q && typeof q === 'object' && 's' in q) {
+        value = {type:'ticker_delta',data:[{symbol:q.s,price:q.c,priceChangePercent:q.P,priceChange:q.p,
+          timestamp: Number.isSafeInteger(q.E) && q.E > 0 && q.E < 8.64e15 ? new Date(q.E).toISOString() : null}]};
+      }
+      this.onmessage?.({ data: typeof value === 'string' ? value : JSON.stringify(value) });
+    }
     error() { this.onerror?.({}); }
     close(code = 1000) { this.readyState = 3; this.closeCount++; this.onclose?.({ code }); }
     send(raw) { this.commands.push(JSON.parse(raw)); }
@@ -98,7 +111,7 @@ function harness({ symbols = ['BTCUSDT'], options, online = true, failures = 0, 
   });
   vm.runInContext(shared, context);
   const transport = context.exports;
-  let feed = new transport.BinanceTickerFeed();
+  let feed = new transport.BinanceTickerFeed(() => 'wss://rapot.test/api/realtime/ws/ticker', () => 'test-ticket');
   context.exports = {};
   vm.runInContext(compiled, context);
   const hook = context.exports[compatibility ? 'useBinanceTicker' : 'useBinanceTickerFeed'];
@@ -119,6 +132,8 @@ function harness({ symbols = ['BTCUSDT'], options, online = true, failures = 0, 
   };
   const h = {
     render, read: () => render(), sockets, attempts, timers, listeners,
+    watchKline: (target, receive) => feed.watchKline(target, receive),
+    watchAlarms: (receive, ready) => feed.watchAlarms(receive, ready),
     latest: () => sockets.at(-1),
     get now() { return now; },
     get updates() { return updates; },
@@ -148,7 +163,7 @@ function harness({ symbols = ['BTCUSDT'], options, online = true, failures = 0, 
     unmount() { main.forEach(slot => slot.cleanup?.()); feed.reset(); },
     newSession() {
       this.unmount();
-      feed = new transport.BinanceTickerFeed();
+      feed = new transport.BinanceTickerFeed(() => 'wss://rapot.test/api/realtime/ws/ticker', () => 'test-ticket');
       return render();
     },
     replayEffects() {
@@ -164,13 +179,97 @@ function harness({ symbols = ['BTCUSDT'], options, online = true, failures = 0, 
 test('normalizes, deduplicates and sorts subscriptions without reconnecting on array identity changes', () => {
   const h = harness({ symbols: ['ethusdt', ' BTCUSDT ', 'ETHUSDT', '', 'bad/symbol'] });
   assert.equal(h.read().status, 'connecting');
-  assert.equal(h.latest().url, 'wss://stream.binance.com:9443/stream?streams=btcusdt@ticker/ethusdt@ticker');
+  assert.equal(h.latest().url, 'wss://rapot.test/api/realtime/ws/ticker');
   h.latest().open();
   assert.equal(h.read().status, 'connected');
   h.render({ symbols: ['BTCUSDT', 'ethusdt'] });
   assert.equal(h.sockets.length, 1);
   assert.equal(h.latest().closeCount, 0);
   assert.equal(h.timers.size, 0, 'Opening watchdog is cleared after open');
+});
+
+test('chart changes and releases a single kline subscription alongside the existing ticker subscription', () => {
+  const h = harness();
+  const socket = h.latest();
+  socket.open();
+  const updates = [];
+  const target = { symbol: 'BTCUSDT', interval: '1d' };
+  const quoteEvent = (overrides = {}) => ({ type: 'kline', data: {
+    ...target, time: 900_000, open: 10, high: 12, low: 9, close: 11, volume: 4, isClosed: false, ...overrides,
+  } });
+  const release = h.watchKline(target, row => updates.push(row));
+  h.advance(400);
+  assert.deepEqual(socket.commands.at(-1), { id: 2, action: 'subscribe_kline', ...target });
+  socket.ack();
+  socket.message(quoteEvent({ interval: '1h' }));
+  socket.message(quoteEvent({ high: 8 }));
+  socket.message(quoteEvent());
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].close, 11);
+  release();
+  const releaseOther = h.watchKline({ symbol: 'ETHUSDT', interval: '1M' }, row => updates.push(row));
+  socket.message(quoteEvent());
+  h.advance(400);
+  assert.deepEqual(socket.commands.at(-1), { id: 3, action: 'subscribe_kline', symbol: 'ETHUSDT', interval: '1M' });
+  socket.ack();
+  socket.message(quoteEvent({ symbol: 'ETHUSDT', interval: '1M', close: 12 }));
+  assert.equal(updates.length, 2);
+  releaseOther();
+  h.advance(400);
+  assert.deepEqual(socket.commands.at(-1), { id: 4, action: 'subscribe_kline', symbol: null });
+  socket.ack();
+  socket.message(quote());
+  h.advance(250);
+  assert.equal(h.read().prices.BTCUSDT.price, 123.5);
+  assert.equal(h.sockets.length, 1);
+  h.unmount();
+});
+
+test('alarm notices share the ticker socket and are accepted only for an active alarm observer', () => {
+  const h = harness();
+  const socket = h.latest();
+  socket.open();
+  const updates = [];
+  const ready = [];
+  const data = { id: 7, engine: 'advanced', symbol: 'BTCUSDT', market: 'Kripto', rule_name: 'Örnek alarm', timeframe: '1h' };
+  const frame = { type: 'alarm_triggered', data };
+  socket.message(frame);
+  const release = h.watchAlarms(notice => updates.push(plain(notice)), () => ready.push(true));
+  h.advance(400);
+  assert.deepEqual(socket.commands.at(-1), { id: 2, action: 'subscribe_alarms' });
+  socket.ack();
+  socket.message({ ...frame, data: { ...data, market: 'invalid' } });
+  socket.message({ ...frame, data: { ...data, refresh_history: true } });
+  assert.deepEqual(ready, [true]);
+  assert.deepEqual(updates, [{ id: 7, symbol: 'BTCUSDT', market: 'Kripto', rule_name: 'Örnek alarm', timeframe: '1h', refresh_history: true }]);
+  release();
+  socket.message(frame);
+  assert.equal(updates.length, 1);
+  assert.equal(h.sockets.length, 1);
+  h.unmount();
+});
+
+test('a kline capacity denial postpones the chart command without dropping ticker updates', () => {
+  const h = harness();
+  const socket = h.latest();
+  socket.open();
+  h.watchKline({ symbol: 'BTCUSDT', interval: '1d' }, () => {});
+  h.advance(400);
+  const chart = socket.commands.at(-1);
+  socket.message({ id: chart.id, error: 'kline_capacity' });
+  socket.message(quote());
+  h.advance(250);
+  assert.equal(h.read().prices.BTCUSDT.price, 123.5);
+  h.render({ symbols: ['ETHUSDT'] });
+  h.advance(150);
+  const tickers = socket.commands.at(-1);
+  assert.equal(tickers.action, 'subscribe_tickers');
+  assert.deepEqual(tickers.symbols, ['ETHUSDT']);
+  socket.ack();
+  h.advance(29_600);
+  assert.deepEqual(socket.commands.at(-1), { id: 4, action: 'subscribe_kline', symbol: 'BTCUSDT', interval: '1d' });
+  assert.equal(h.sockets.length, 1);
+  h.unmount();
 });
 
 test('single and combined packets keep price/change/priceChange and record browser receipt time before flush', () => {
@@ -386,13 +485,10 @@ test('symbol changes hide removed prices immediately and update the open socket 
   assert.equal(h.sockets.length, 1);
   lateMessage({ data: JSON.stringify(quote()) });
   lateFlush();
-  assert.deepEqual(old.commands.map(({ method, params }) => [method, params]), [['UNSUBSCRIBE', ['btcusdt@ticker']]]);
-  old.ack();
-  h.advance(399);
+  h.advance(150);
   assert.equal(old.commands.length, 1);
-  h.advance(1);
-  assert.deepEqual(old.commands.at(-1).params, ['ethusdt@ticker']);
-  assert.equal(old.commands.at(-1).method, 'SUBSCRIBE');
+  assert.deepEqual(old.commands[0].symbols, ['ETHUSDT']);
+  assert.equal(old.commands[0].action, 'subscribe_tickers');
   old.ack();
   h.latest().message(quote('BTCUSDT'));
   h.latest().message(quote('ETHUSDT', '600'));
@@ -517,20 +613,21 @@ test('two consumers share prices and one socket while keeping their own display 
   const h = harness();
   const socket = h.latest();
   socket.open();
-  socket.message({ ...quote(), E: 1_700_000_000_000 });
+  socket.message({ ...quote(), E: 1_000_000 });
   h.advance(250);
   const panel = h.attach({ symbols: ['BTCUSDT', 'ETHUSDT'], options: { flushIntervalMs: 120_000, firstFlushMs: 800 } });
   assert.equal(h.sockets.length, 1);
   assert.equal(panel.read().prices.BTCUSDT.price, 123.5);
   assert.equal(panel.read().receivedAtBySymbol.BTCUSDT, 1_000_000);
-  assert.equal(panel.read().sourceTimeBySymbol.BTCUSDT, 1_700_000_000_000);
+  assert.equal(panel.read().sourceTimeBySymbol.BTCUSDT, 1_000_000);
   assert.equal(panel.read().liveBySymbol.BTCUSDT, true);
-  assert.deepEqual(socket.commands.at(-1).params, ['ethusdt@ticker']);
+  h.advance(150);
+  assert.deepEqual(socket.commands.at(-1).symbols, ['BTCUSDT', 'ETHUSDT']);
   socket.ack();
-  socket.message({ ...quote('BTCUSDT', '99'), E: 1_699_999_999_999 });
+  socket.message({ ...quote('BTCUSDT', '99'), E: 999_999 });
   h.advance(250);
   assert.equal(h.read().prices.BTCUSDT.price, 123.5);
-  socket.message({ ...quote('BTCUSDT', '125'), E: 1_700_000_001_000 });
+  socket.message({ ...quote('BTCUSDT', '125'), E: 1_000_500 });
   socket.message(quote('ETHUSDT', '2000'));
   h.advance(250);
   assert.equal(h.read().prices.BTCUSDT.price, 125);
@@ -539,8 +636,8 @@ test('two consumers share prices and one socket while keeping their own display 
   assert.equal(panel.read().prices.ETHUSDT.price, 2000);
   panel.release();
   assert.equal(h.sockets.length, 1);
-  assert.deepEqual(socket.commands.at(-1).params, ['ethusdt@ticker']);
-  assert.equal(socket.commands.at(-1).method, 'UNSUBSCRIBE');
+  assert.deepEqual(socket.commands.at(-1).symbols, ['BTCUSDT']);
+  assert.equal(socket.commands.at(-1).action, 'subscribe_tickers');
 });
 
 test('reconnection marks carried prices as stored, then recovers promptly; a new session has no prices', () => {
@@ -568,6 +665,7 @@ test('an unacknowledged membership update reconnects and restores the current un
   const socket = h.latest();
   socket.open();
   const panel = h.attach({ symbols: ['ETHUSDT'] });
+  h.advance(400);
   const pending = socket.commands.at(-1);
   socket.message({ id: pending.id + 1, result: null });
   h.advance(7999);
@@ -576,7 +674,7 @@ test('an unacknowledged membership update reconnects and restores the current un
   assert.equal(panel.read().status, 'reconnecting');
   h.advance(2000);
   assert.equal(h.sockets.length, 2);
-  assert.match(h.latest().url, /btcusdt@ticker\/ethusdt@ticker/);
+  assert.equal(h.latest().url, 'wss://rapot.test/api/realtime/ws/ticker');
   h.latest().open();
   h.latest().message(quote('ETHUSDT', '124'));
   h.advance(250);

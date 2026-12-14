@@ -1,5 +1,93 @@
 # AGENTS.md — Rapot kod tabanı rehberi
 
+**13 Aralık · Araştırma Merkezi.** Şablonlar yöneticiye ait kayıt deposunda
+düzenleniyor. Sürüm 1 JSON ile tek şablon ve tüm liste dışa aktarılıyor.
+Dosya, önizleme onayından sonra yeni kayıtlar olarak içe aktarılıyor.
+Seçili sembol ve piyasa Grafik, AI ve Takipçi adreslerine taşınıyor.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**13 Aralık · AI arşivi ve Strateji Laboratuvarı.** Arşiv seçimi saklanan
+raporu açar. URL sembol, piyasa, strateji ve periyodu doldurur. Laboratuvar
+üstteki seçimi izler ve hesaplama kullanıcı isteğiyle çalışır.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**13 Aralık · İşlem analizi.** Kapanmış işlemlerin kümülatif PnL eğrisi,
+maksimum düşüşü ve sembol dağılımı TRY ve USDT için ayrı hesaplanıyor.
+Tarihsiz kapanışlar, PnL kayıtlıysa sembol toplamına katılıyor.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**13 Aralık · İşlemler ekranı.** Açık kripto pozisyonları ortak WebSocket
+fiyatıyla değerleniyor. TRY ve USDT PnL toplamları ayrı gösteriliyor.
+Açık pozisyon toplamı tablo filtresinden bağımsız. Güncel fiyatı olan
+pozisyonlar kapsam sayacıyla gösterilir. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**13 Aralık · Alarm düzenleyicisi.** Alarm ve liste formları katalogdan
+sembol önerir. Son 200 kapanmış mum simülasyonu, isteğe bağlı tarayıcı sesi
+ve tetik periyodunu taşıyan grafik bağlantıları çalışma kopyasında.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Alarm merkezi ve canlı olaylar.** Yöneticiye ait tetikler
+mevcut WebSocket üzerinden bildirim gösterir ve olay geçmişini yeniler.
+Beş saniyelik geçmiş sorgusu bağlantı yokken sürer. Masaüstü ve mobilde
+yerel kural ve tetik kabulü tamamlandı. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Takipçi açılış ve geri dönüş ölçümü.** İlk kullanılabilir
+satır fiyat ve RSI'ı birlikte gerektirir. İlk canlı RSI ayrı ölçülür.
+Sekme aynı takip kimliğini kullanır. Önbellekteki RSI yeni yanıt gelene
+kadar son kayıt olarak gösterilir. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · İkili ve dörtlü grafik yerleşimleri.** Karşılaştırma
+panelleri ana sembolü izleyebilir veya kendi sembol ve periyotlarını
+kullanabilir. İmleç zaman üzerinden eşitlenir. Ana grafik canlı akışta,
+ek paneller 240 mumla ve periyodik sorguyla çalışır.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Canlı kripto mumu ve grafik geçmişi.** Aktif Binance sembolü
+ve yerel periyot ortak fiyat WebSocket'inde izlenir. `before` ile gelen
+eski mumlar sol tarafa eklenir ve görünür zaman aralığı korunur.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Grafik yerleşimi ve çizim araçları.** Aranabilir çizim paneli
+solda açılır ve araç seçilince tuvali serbest bırakır. Grafik çalışma alanı
+tam ekran ve izleme paneli yerleşimini yönetir. Mevcut fiyat tuvali
+kapsayıcının boyutunu izler. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Grafik araç çubuğu ve izleme paneli.** Üst araç çubuğu,
+izleme paneli ve liste işlem pencereleri ayrı bileşenlerdir. Zaman dilimi
+ve gösterge menüleri dar ekranda araç çubuğuna göre konumlanır. Grafik ve
+tam evren taraması üç ekran genişliğinde yerel Chromium'da doğrulandı.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Oturum ve grafik panelleri.** Oturum değişiminde ortak ekran
+çerçevesi korunur ve özel sorgu, akış ve sayfa durumu temizlenir. Gösterge
+panelleri açık kaldıkları sürece mevcut grafik örneğini kullanır. Ana tuval
+ve gösterge ayar penceresi ayrı bileşenlerdir. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Tam evren taraması.** `/market/screener` ve Takipçi görünümü
+hazır fiyat ve gösterge belleğiyle sunucu tarafı filtreleme ve sayfalama yapar.
+Kapsam alan bazında gösterilir.
+[Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Faz 2 yerel çalışma kopyası.** Strateji ve eski BIST mum
+işleme adımları API olay döngüsünün dışında. Ortak SQLite önbelleği WAL
+modunda. Sağlık ekranı sunucuda seviye filtreli log sayfalamasını kullanır.
+Başarılı manuel AI analizi arşive yazılır. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · Takipçi açılışı ve tekrar ziyaret.** Görünür kripto
+satırları ilk RSI değerini önce hazırlayan düzeni kullanır. Aynı 25
+sembolde 120. saniyede 22 satır ve 231 hücre canlıydı. Geri dönülen
+sayfada doğrulanmış son görünüm ayrı tutulur. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**12 Aralık · yerel Faz 1 kabulü.** BTCUSDT 16/16 canlı RSI periyodu
+18,0 saniyede hazırlandı. Beş gösterge 24,1 saniyede en az iki farklı borsa
+zamanıyla doğrulandı. Alarm kaydı ve kullanıcıya özel WebSocket teslimi
+yerel entegrasyon testinde geçti. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
+**11 Aralık · yerel Faz 1.** Binance fiyat ve mum ağ geçidi, seçici WebSocket
+aboneliği, kripto RSI/gösterge adaptörü ve seans takvimi çalışma kopyasındadır.
+Gerçek BTCUSDT ile 16 periyot ve beş gösterge önizlemesi doğrulandı.
+Üretim kaynağı ve faz geçişleri [devam planında](docs/RAPOT_DEVAM_PLANI.md).
+
 **7 Aralık — Borsapy kaldırma.** Kullanıcı talimatıyla otomatik TradingView
 veri erişimi önce üretimde kapatıldı. Kaldırma değişikliği paket, veri
 uçları, hesap bağlantısı, taşıma kodu ve ek imaj yolunu kaldırır. Binance

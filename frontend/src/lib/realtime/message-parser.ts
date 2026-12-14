@@ -53,6 +53,14 @@ export function dispatchTickerSocketMessage(
         });
         break;
       }
+      case 'ticker_delta':
+        if (Array.isArray(message.data)) {
+          for (const row of message.data) {
+            const ticker = parseTicker(row);
+            if (ticker) handlers.onTicker(ticker);
+          }
+        }
+        break;
       case 'ticker': {
         const ticker = parseTicker(message.data);
         if (ticker) handlers.onTicker(ticker);

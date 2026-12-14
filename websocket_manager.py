@@ -7,12 +7,13 @@ import asyncio
 import json
 import math
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
+from itertools import batched
 from time import monotonic
 from typing import Any
 
@@ -21,6 +22,8 @@ import aiohttp
 from logger import get_logger
 
 logger = get_logger(__name__)
+SUBSCRIPTION_BATCH_SIZE = 16
+MAX_STREAM_SUBSCRIPTIONS = 1024
 
 
 def normalize_stream_symbol(symbol: str) -> str:
@@ -67,7 +70,7 @@ class StreamType(Enum):
     AGG_TRADE = "aggTrade"
 
 
-@dataclass
+@dataclass(slots=True)
 class TickerData:
     """Standardized ticker data structure."""
 
@@ -78,8 +81,9 @@ class TickerData:
     high_24h: float
     low_24h: float
     volume_24h: float
-    quote_volume_24h: float
-    timestamp: datetime = field(default_factory=datetime.now)
+    quote_volume_24h: float | None
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+    source_epoch: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -90,7 +94,7 @@ class TickerData:
             "high24h": self.high_24h,
             "low24h": self.low_24h,
             "volume24h": self.volume_24h,
-            "quoteVolume24h": self.quote_volume_24h,
+            "quoteVolume24h": self.quote_volume_24h if self.quote_volume_24h is not None else 0,
             "timestamp": self.timestamp.isoformat(),
         }
 
@@ -159,6 +163,7 @@ class BinanceWebSocketManager:
         self._session: aiohttp.ClientSession | None = None
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._running = False
+        self.connection_epoch = 0
         self._reconnect_delay = 1
         self._max_reconnect_delay = 60
         self._subscriptions: set[str] = set()
@@ -167,11 +172,16 @@ class BinanceWebSocketManager:
         self._message_id = 0
         self._next_control_at = 0.0
         self._control_sleep = asyncio.sleep
-        self._pending_controls: dict[int, tuple[str, str]] = {}
+        self._pending_controls: dict[int, tuple[str, tuple[str, ...]]] = {}
         self._last_subscription_error: str | None = None
         self._connection_task: asyncio.Task | None = None
         self._callbacks: dict[str, list[Callable]] = defaultdict(list)
+        self._btc_minutes: deque[tuple[int, float]] = deque(maxlen=1440)
         self._ticker_cache: dict[str, TickerData] = {}
+
+    @property
+    def connected(self):
+        return self._ws is not None and not self._ws.closed
 
     async def start(self):
         """Start the WebSocket manager."""
@@ -241,18 +251,21 @@ class BinanceWebSocketManager:
 
     async def _connect(self):
         """Establish WebSocket connection."""
-        if not self._subscriptions:
-            # Default: subscribe to all USDT pairs mini ticker
-            await self.subscribe_all_tickers()
+        # The mini ticker is the terminal's shared price feed.
+        await self.subscribe_all_tickers()
         # Serialize the initial subscription snapshot with dynamic requests so
         # a subscription arriving during the handshake cannot be lost.
         async with self._subscription_lock:
-            streams = "/".join(sorted(self._subscriptions))
-            url = f"{self.COMBINED_URL}?streams={streams}"
+            url = f"{self.COMBINED_URL}?streams=!miniTicker@arr"
             self._ws = await asyncio.wait_for(
                 self._session.ws_connect(url, heartbeat=30), timeout=10
             )
+            self.connection_epoch += 1
             self._pending_controls.clear()
+            for group in batched(
+                sorted(self._subscriptions - {"!miniTicker@arr"}), SUBSCRIPTION_BATCH_SIZE
+            ):
+                await self._send_subscription("SUBSCRIBE", group)
         self._reconnect_delay = 1
         logger.info(f"Connected to Binance WebSocket with {len(self._subscriptions)} streams")
 
@@ -359,13 +372,11 @@ class BinanceWebSocketManager:
             # Parse and distribute data
             if event_type == "24hrMiniTicker":
                 ticker = self._parse_mini_ticker(payload)
-                self._ticker_cache[ticker.symbol] = ticker
-                await self._notify("ticker", ticker.to_dict())
+                await self._record_ticker(ticker, payload.get("E"))
 
             elif event_type == "24hrTicker":
                 ticker = self._parse_ticker(payload)
-                self._ticker_cache[ticker.symbol] = ticker
-                await self._notify("ticker", ticker.to_dict())
+                await self._record_ticker(ticker, payload.get("E"))
 
             elif event_type == "trade":
                 trade = self._parse_trade(payload)
@@ -382,6 +393,29 @@ class BinanceWebSocketManager:
             logger.warning("Malformed payload for stream %s ignored: %s", stream_name, exc)
         except Exception:
             logger.exception("Unexpected payload processing error for stream %s.", stream_name)
+
+    async def _record_ticker(self, ticker, event_ms):
+        if event_ms is not None:
+            ticker.timestamp = datetime.fromtimestamp(int(event_ms) / 1000, UTC)
+            ticker.source_epoch = self.connection_epoch
+        previous = self._ticker_cache.get(ticker.symbol)
+        if previous and previous.timestamp > ticker.timestamp:
+            return
+        self._ticker_cache[ticker.symbol] = ticker
+        if ticker.symbol == "BTCUSDT":
+            minute = int(ticker.timestamp.timestamp()) // 60
+            if self._btc_minutes and self._btc_minutes[-1][0] == minute:
+                self._btc_minutes.pop()
+            self._btc_minutes.append((minute, ticker.price))
+        await self._notify("ticker", ticker.to_dict())
+
+    def btc_history(self):
+        cutoff = int(datetime.now(UTC).timestamp()) // 60 - 1440
+        return [
+            {"time": datetime.fromtimestamp(minute * 60, UTC).strftime("%H:%M"), "value": price}
+            for minute, price in self._btc_minutes
+            if minute > cutoff
+        ]
 
     def _parse_mini_ticker(self, data: dict) -> TickerData:
         """Parse mini ticker data."""
@@ -412,7 +446,7 @@ class BinanceWebSocketManager:
             high_24h=float(data.get("h", 0)),
             low_24h=float(data.get("l", 0)),
             volume_24h=float(data.get("v", 0)),
-            quote_volume_24h=float(data.get("q", 0)),
+            quote_volume_24h=float(data["q"]) if data.get("q") is not None else None,
         )
 
     def _parse_ticker(self, data: dict) -> TickerData:
@@ -471,8 +505,8 @@ class BinanceWebSocketManager:
         if "!miniTicker@arr" not in self._subscriptions:
             await self._subscribe_stream("!miniTicker@arr")
 
-    async def _send_subscription(self, method: str, stream: str) -> None:
-        if self._ws is None or self._ws.closed:
+    async def _send_subscription(self, method: str, streams: tuple[str, ...]) -> None:
+        if not streams or self._ws is None or self._ws.closed:
             return
         # Binance allows 5 incoming messages/s including ping/pong. Spread
         # control requests to <3/s under the subscription lock, leaving headroom.
@@ -484,9 +518,9 @@ class BinanceWebSocketManager:
                 await self._control_sleep(delay)
             if len(self._pending_controls) >= 1024:
                 raise RuntimeError("Too many unacknowledged Binance stream requests")
-            self._pending_controls[request_id] = (method, stream)
+            self._pending_controls[request_id] = (method, streams)
             await asyncio.wait_for(
-                self._ws.send_json({"method": method, "params": [stream], "id": request_id}),
+                self._ws.send_json({"method": method, "params": list(streams), "id": request_id}),
                 timeout=5,
             )
         except BaseException:
@@ -499,24 +533,38 @@ class BinanceWebSocketManager:
             self._next_control_at = monotonic() + 0.35
 
     async def _subscribe_stream(self, stream: str) -> None:
+        await self._subscribe_stream_group((stream,))
+
+    async def _subscribe_stream_group(
+        self, streams: tuple[str, ...], *, skip_if_full=False
+    ) -> bool:
         async with self._subscription_lock:
-            count = self._subscription_counts.get(stream, 0)
-            if count == 0:
-                if len(self._subscriptions) >= 1024:
-                    raise ValueError("Binance stream subscription limit reached")
-                await self._send_subscription("SUBSCRIBE", stream)
-                self._subscriptions.add(stream)
-            self._subscription_counts[stream] = count + 1
+            added = tuple(stream for stream in streams if stream not in self._subscription_counts)
+            if len(self._subscriptions) + len(added) > MAX_STREAM_SUBSCRIPTIONS:
+                if skip_if_full:
+                    return False
+                raise ValueError("Binance stream subscription limit reached")
+            await self._send_subscription("SUBSCRIBE", added)
+            self._subscriptions.update(added)
+            for stream in streams:
+                self._subscription_counts[stream] = self._subscription_counts.get(stream, 0) + 1
+            return True
 
     async def _unsubscribe_stream(self, stream: str) -> None:
+        await self._unsubscribe_stream_group((stream,))
+
+    async def _unsubscribe_stream_group(self, streams: tuple[str, ...]) -> None:
         async with self._subscription_lock:
-            count = self._subscription_counts.get(stream, 0)
-            if count > 1:
-                self._subscription_counts[stream] = count - 1
-            elif count == 1:
-                self._subscription_counts.pop(stream, None)
-                self._subscriptions.discard(stream)
-                await self._send_subscription("UNSUBSCRIBE", stream)
+            removed = []
+            for stream in streams:
+                count = self._subscription_counts.get(stream, 0)
+                if count > 1:
+                    self._subscription_counts[stream] = count - 1
+                elif count == 1:
+                    self._subscription_counts.pop(stream)
+                    self._subscriptions.discard(stream)
+                    removed.append(stream)
+            await self._send_subscription("UNSUBSCRIBE", tuple(removed))
 
     async def subscribe_ticker(self, symbol: str):
         """Subscribe to a specific symbol's ticker."""
@@ -534,6 +582,27 @@ class BinanceWebSocketManager:
     async def unsubscribe_kline(self, symbol: str, interval: str = "1m") -> None:
         await self._unsubscribe_stream(
             f"{normalize_stream_symbol(symbol).lower()}@kline_{normalize_kline_interval(interval)}"
+        )
+
+    async def subscribe_kline_group(
+        self, items: tuple[tuple[str, str], ...], *, skip_if_full=False
+    ) -> bool:
+        return await self._subscribe_stream_group(
+            self._kline_stream_names(items), skip_if_full=skip_if_full
+        )
+
+    async def unsubscribe_kline_group(self, items: tuple[tuple[str, str], ...]) -> None:
+        await self._unsubscribe_stream_group(self._kline_stream_names(items))
+
+    @staticmethod
+    def _kline_stream_names(items):
+        if len(items) > SUBSCRIPTION_BATCH_SIZE:
+            raise ValueError("Binance stream subscription batch limit reached")
+        return tuple(
+            dict.fromkeys(
+                f"{normalize_stream_symbol(symbol).lower()}@kline_{normalize_kline_interval(interval)}"
+                for symbol, interval in items
+            )
         )
 
     async def subscribe_trade(self, symbol: str):
@@ -574,6 +643,21 @@ class BinanceWebSocketManager:
     def get_cached_tickers(self) -> dict[str, dict]:
         """Get all cached ticker data."""
         return {symbol: ticker.to_dict() for symbol, ticker in self._ticker_cache.items()}
+
+    def screener_tickers(self, symbols):
+        if self._ws is None or self._ws.closed:
+            return {}
+        return {
+            symbol: (
+                ticker.timestamp.timestamp(),
+                ticker.price,
+                ticker.price_change_percent,
+                ticker.quote_volume_24h,
+            )
+            for symbol in symbols
+            if (ticker := self._ticker_cache.get(symbol)) is not None
+            and ticker.source_epoch == self.connection_epoch
+        }
 
     def get_ticker(self, symbol: str) -> dict | None:
         """Get cached ticker for a specific symbol."""

@@ -143,6 +143,7 @@ function harness({ session = { user: { username: 'admin', is_admin: true }, expi
       useQueryClient: () => ({ setQueryData(key, update) { const target = key[0] === 'server-alarms' ? queries.rules : queries.events; target.data = update(target.data); dirty = true; } }),
     },
     'lucide-react': Object.fromEntries(['Bell', 'Pencil', 'Plus', 'RefreshCw', 'Trash2'].map(name => [name, () => null])),
+    '@/components/alarms/alarm-symbol-picker': { AlarmSymbolPicker: 'alarm-symbol-picker' },
     '@/components/ui/action-dialog': { ActionDialog: Dialog }, '@/components/ui/button': { Button: 'button' },
     '@/components/ui/input': { Input: 'input' }, '@/components/ui/page-shell': { PageShell: 'main' }, '@/components/ui/select': { Select: 'select' },
     '@/lib/api/alarms-api': api, '@/lib/api/core': { ApiError }, '@/lib/hooks/use-session': { useSession: () => session },
@@ -191,7 +192,7 @@ test('refresh failures preserve existing rules and history while reporting unkno
 test('URL prefill does not mutate until explicit save and defaults notification off', async () => {
   const h = harness({ search: '?symbol=ETHUSDT&market=Kripto' });
   assert.equal(h.requests.length, 0);
-  assert.equal(h.input('cryptoSymbols').props.value, 'ETHUSDT');
+  assert.equal(h.nodes().find(node => node.type === 'alarm-symbol-picker' && node.props.market === 'Kripto').props.value, 'ETHUSDT');
   assert.equal(h.input('notify_telegram').props.checked, false);
   await h.form().props.onSubmit({ preventDefault() {} }); h.render();
   assert.equal(h.requests[0][0], 'createServerAlarm');
@@ -222,7 +223,7 @@ test('failed save preserves draft and pending guard prevents duplicate submit', 
   assert.equal(h.requests.length, 1);
   assert.equal(h.form().props['aria-busy'], true);
   reject(new ApiError('Service unavailable', 503)); await first; h.render();
-  assert.equal(h.input('cryptoSymbols').props.value, 'ETHUSDT');
+  assert.equal(h.nodes().find(node => node.type === 'alarm-symbol-picker' && node.props.market === 'Kripto').props.value, 'ETHUSDT');
   assert.match(h.text(), /Sunucuya ulaşılamadı veya geçici bir hata/);
   assert.doesNotMatch(h.text(), /Alarm sunucuya kaydedildi/);
 });
@@ -277,9 +278,11 @@ test('runtime failure or stale cycle cannot be presented as healthy and headings
 
 test('chart creates server form links and legacy page is explicit without local migration', () => {
   const chart = source('../src/components/charts/advanced-chart.tsx');
-  assert.match(chart, /\/alarms\?symbol=/);
-  assert.match(chart, /\/alarms\?watchlist=/);
-  assert.doesNotMatch(chart, /handleCreateWatchlistAlarmRule|createWatchlistAlarmRule/);
-  assert.match(chart, /kaydetmeden alarm başlamaz/);
-  assert.match(chart, /Eski yerel liste alarmları/);
+  const drawer = source('../src/components/charts/chart-watchlist-drawer.tsx');
+  assert.match(chart, /<ChartWatchlistDrawer/);
+  assert.match(drawer, /\/alarms\?symbol=/);
+  assert.match(drawer, /\/alarms\?watchlist=/);
+  assert.doesNotMatch(chart + drawer, /handleCreateWatchlistAlarmRule|createWatchlistAlarmRule/);
+  assert.match(drawer, /kaydetmeden alarm başlamaz/);
+  assert.match(drawer, /Eski yerel liste alarmları/);
 });

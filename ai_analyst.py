@@ -801,7 +801,7 @@ def analyze_with_gemini(
         summary="Bos yanit.",
     )
 
-    if save_to_db and result["text"]:
+    if save_to_db and result["text"] and not parse_ai_response(analysis_text).error_code:
         save_analysis_to_db(
             symbol=symbol,
             market_type=market_type,

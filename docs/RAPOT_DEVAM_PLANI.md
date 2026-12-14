@@ -2,6 +2,545 @@
 
 ## Kaldığımız nokta
 
+**13 Aralık 2026 · Takvim, Sistem Sağlığı ve Ayarlar.** Faz 3B’nin
+son üç ekranı bu sırayla ele alındı. Değişiklikler yerel çalışma
+kopyasında. Üretim yayını ve aynı sunucudaki kabul bekliyor.
+
+1. **Takvim.** Ekonomik duyurular İstanbul tarihine göre bugünden
+   açılıyor. Tüm kayıtlar, ülke, önem ve tarih aralığı aynı uçtan
+   filtreleniyor. Saati bilinen duyurularda tarih ve saat birlikte TSİ’ye
+   çevriliyor. Saati açıklanmayanlarda geri sayım yapılmıyor. Finnhub ek
+   akışı kullanılamadığında resmî kayıtlar gösteriliyor. 15 Aralık ABD
+   üretici fiyat endeksi, 17 Aralık ABD dış ticaret fiyat endeksleri ve
+   TCMB toplantı özeti resmî takvimlerden eklendi. 2027 BIST tatil
+   projeksiyonu ekranda tahmini olarak işaretleniyor.
+   [BLS Aralık takvimi](https://www.bls.gov/schedule/2026/12_sched_list.htm) ·
+   [TCMB PPK takvimi](https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB%20TR/Main%20Menu/Temel%20Faaliyetler/Para%20Politikasi/PPK/2026) ·
+   [BIST tatil günleri](https://www.borsaistanbul.com/resmi-tatil-gunleri)
+2. **Sistem Sağlığı.** API’nin yapılandırılmış 503 yanıtı kısmi arıza
+   olarak görünüyor. Veritabanı, gerçek zamanlı servis ve alarm motoru
+   ayrı gösteriliyor. Son ölçüm, güncel/izlenen sembol sayısı ve fiyat
+   yaşları ekranda. Kayıtlar, sunucu tarih ve saatiyle gösteriliyor.
+   Okuma hatasında neden ve varsa son alınan sayfa görünüyor. Log dosyası
+   değiştiğinde en yeni sayfa yeniden açılabiliyor.
+3. **Ayarlar.** Kaynak durumu Sistem Sağlığı’na, şablonlar Araştırma
+   Merkezi’ne bağlandı. JSON dışa aktarma, beş yönetilen tarayıcı
+   tercihinin geçerli alanlarını kullanıyor. Sıfırlama onayda seçilen
+   anahtarı kaldırıyor. Depolama engeli ekranda belirtiliyor ve diğer
+   sekmedeki tercih değişiklikleri listeye ve alarm sesi düğmesine
+   yansıyor.
+
+Yerel FastAPI, standalone Next.js ve Chromium ile 320, 390 ve 1.366
+pikselde sayfa genişliği ve akışlar doğrulandı. Takvim kabulü kaynak
+kesintisini, birleşik filtreleri ve saat bilgisi eksik kayıtları kapsadı.
+Sağlık kabulü 503’ten 200’e dönüşü, log filtresini, arşiv sayfasını ve
+dosya değişiminden toparlanmayı kapsadı. Ayarlar kabulünde JSON indirme,
+tek tercih sıfırlama, depolama engeli, ses tercihi ve sekmeler arası
+eşitleme geçti.
+
+Yük testi dahil 2.077 Python ve 353 ön yüz testi geçti. Ruff, ESLint,
+tip denetimi, üretim derlemesi ve standalone API proxy/WebSocket kontrolü
+tamamlandı. 470 kilitli bağımlılığın denetiminde bulgu çıkmadı.
+
+Sonraki adım aynı VPS’te API ve ön yüzün birlikte yayın kabulü. Gerçek
+seans ölçümü, BIST’in dört mevcut kuralının izinli veri kabulü ve
+sunucunun kaynak ölçümü ayrı açık işler olarak kalıyor.
+
+**13 Aralık 2026 · Araştırma Merkezi.** Yönetici yeni şablon oluşturabilir,
+kayıtlı şablonun adını, işlem türünü ve JSON parametrelerini düzenleyebilir.
+Eski kayıtlar mevcut depodan yüklenir. Sunucu kayıt sahibini ve düzenlenen
+sürümü doğrular. Çakışmada taslak ekranda kalır ve son kayıt yeniden açılabilir.
+
+Seçili şablon veya tüm liste sürüm 1 JSON dosyası olarak indirilebilir.
+Dosya önizlemesi içeri alınacak şablonları gösterir. Onaylanan şablonlar
+tek veritabanı işlemiyle yeni kopyalar olarak kaydedilir. Tek nesne ve
+düz şablon dizisi de kabul edilir. Dışa aktarılan şablonlarda sunucu kimliği
+ve sürüm tarihi bulunmaz. Hesap başına 100 şablon sınırı geçerlidir.
+
+Şablondaki semboller ve portföy pozisyonları seçimde gösterilir. Sembol
+ve piyasa elle de girilebilir. Grafik seçili enstrümanı açar, AI formu
+sembol ve piyasayla dolar, Takipçi aynı piyasa ve sembol aramasıyla açılır.
+AI yorumu kullanıcı isteğiyle çalışır.
+
+390 ve 1.366 pikselde yerel Chromium ile yönetici oturumu, şablon oluşturma,
+düzenleme çakışması, tekli ve toplu JSON aktarımı ile üç hedefte sembol
+ve piyasanın korunması doğrulandı. AI açılışında yorum isteği sıfırdı.
+Yük testi dahil 2.075 Python ve 348 ön yüz testi, Ruff, ESLint, tip denetimi,
+üretim derlemesi ve standalone proxy/WS kontrolü geçti. 470 bağımlılıkta
+denetim bulgusu sıfırdı. Yayın ve üretim kabulü bekliyor.
+
+**13 Aralık 2026 · AI ve Strateji Laboratuvarı.** Manuel analiz arşivinde
+seçilen kayıt doğrudan kendi detay uç noktasından açılıyor. Saklanan
+güven puanı, risk, açıklama, destek/direnç seviyeleri ve periyot matrisi
+birlikte gösteriliyor. Eski düz metin raporların satır düzeni korunuyor.
+Son 16 manuel kayıt, sinyale bağlı eski kayıtlar elendikten sonra
+seçiliyor. Yeni yorum için arşivde ayrı bir düğme var. Kayıtlı strateji
+ve periyodu doğrulanabilen raporlar bu seçimlerle tekrar çalıştırılıyor.
+
+`/ai` adresi `symbol`, `market`, `strategy` ve `timeframe` değerlerini
+formda açıyor. Giriş bağlantısı bu seçimi koruyor. Strateji Laboratuvarı
+üstteki sembol, piyasa ve stratejiyi izliyor. URL açılışı ve arşiv seçimi
+kayıt okuma ve form doldurma adımlarıyla sınırlı. Hesaplama isteği
+kullanıcı düğmesine bağlı. Yeni arşiv seçimi önceki detay isteğini iptal
+ediyor ve açılan rapora odaklanıyor.
+
+Yerel FastAPI, Next.js ve Chromium ile 390 ve 1.366 pikselde URL ön dolumu,
+misafir bağlantısı, arşivde seviye/güven/periyot görünümü, satır düzeni ve
+Laboratuvar eşgüdümü doğrulandı. Arşiv açılışında model çağrısı sıfırdı.
+Yeniden yorumla düğmesi, kayıtlı haftalık COMBO seçimiyle sentetik modele
+bir istek iletti. Yük testi dahil 2.072 Python ve 346 ön yüz testi, Ruff,
+ESLint, tip denetimi, üretim derlemesi ve standalone proxy/WS kontrolü
+geçti. 470 bağımlılıkta denetim bulgusu sıfırdı.
+
+Üretim yayını bekliyor.
+
+**13 Aralık 2026 · İşlem analizi.** TRY ve USDT için ayrı kümülatif
+gerçekleşmiş PnL eğrileri, maksimum düşüş ve sembol bazında dağılım
+eklendi. Analiz, tablo filtresinden ve son 100 kayıt sınırından bağımsız
+olarak tüm kapanmış işlem geçmişini kullanıyor. Kümülatif PnL sıfırdan
+başlıyor. Maksimum düşüş, önceki zirve ile sonraki dip arasındaki en büyük
+tutar farkı. Kapanış zamanı aynı olan işlemler tek gözlemde toplanıyor.
+
+Kapanış zamanı eksik, PnL'si kayıtlı işlemler sembol dağılımına katılıyor.
+Eğri ve düşüş hesabı yalnız kapanış zamanı ve PnL'si belli kayıtlara
+dayanıyor. Eksik kayıtların sayısı ekranda gösteriliyor. Sunucu büyük
+geçmişte grafik noktalarını sınırlandırırken zirve, dip ve düşüşü tüm uygun
+kapanışlardan hesaplıyor. Sembol dağılımı mutlak PnL etkisine göre sıralı
+ve sayfalı.
+
+Yerel Chromium'da 320, 390 ve 1.366 pikselde sentetik kapanışlarla iki grafik,
+sayfalama ve tablo filtresinden bağımsız analiz doğrulandı. TRY eğrisi
++70 ve düşüşü 60, USDT eğrisi +22 ve düşüşü 8 oldu. Ayrı 25.000 kapanışlık
+yerel SQLite ölçümünde iki para birimi için 12.500'er kayıt değerlendirildi.
+Yanıt her grafik için 183 nokta döndürdü. Beş ölçüm 369–444 ms sürdü.
+Yük testi dahil 2.071 Python ve 344 ön yüz testi, Ruff, ESLint, tip
+denetimi, üretim derlemesi ve standalone proxy/WS kontrolü geçti.
+470 bağımlılıkta denetim bulgusu sıfırdı.
+
+**13 Aralık 2026 · İşlemler ekranında canlı fiyat ve para birimi toplamları.**
+Açık Binance Spot TRY ve USDT pariteleri mevcut fiyat WebSocket'ini
+kullanıyor. Açık alış ve satış kayıtlarında giriş fiyatı, miktar ve
+güncel fiyat üzerinden gerçekleşmemiş kâr/zarar ve yüzde gösteriliyor.
+Bağlantı kesilirse tabloda son fiyat kaydı kalıyor. Canlı değerleme ve
+toplamlar, güncel fiyat geldiğinde yeniden hesaplanıyor.
+
+Gerçekleşmiş ve gerçekleşmemiş PnL kartları TRY ile USDT'yi ayrı gösteriyor.
+Gerçekleşmiş toplamlar kapanmış işlem kayıtlarından geliyor. Kapanış
+PnL'si eksikse ilgili para biriminin gerçekleşmiş toplamı bekliyor. Açık pozisyon
+toplamları, işlem geçmişindeki 100 satır ve durum filtresinden bağımsız
+olarak sunucuda parite bazında gruplanıyor. Kapsam satırında kaç açık
+pozisyonun değerlendirildiği görünüyor. Açık BIST pozisyonları TRY
+kapsamında sayılıyor ve bu aşamada canlı değerleme bekliyor. TRY veya
+USDT olarak belirlenemeyen kayıtlar bu iki toplamın dışında kalıyor.
+
+Yerel FastAPI, Next.js ve Chromium'da 390 ve 1.366 pikselde üç kripto
+paritesi sentetik WebSocket fiyatlarıyla sınandı. Test toplamları TRY
+için gerçekleşmiş +75 ve gerçekleşmemiş +25, USDT için gerçekleşmiş
+−12 ve gerçekleşmemiş +100 oldu. Kapalı işlem filtresi ve bağlantı
+kesintisi doğrulandı. Yük testi dahil 2.068 Python ve 343 ön yüz testi,
+Ruff, ESLint, tip denetimi, üretim derlemesi ve standalone proxy/WS
+kontrolü geçti. Eksik kapanış PnL'si kuralı ayrıca API ve yük testinde
+doğrulandı. 470 bağımlılıkta denetim bulgusu sıfırdı.
+
+**13 Aralık 2026 · Alarm düzenleyicisi.** Kalıcı alarm, eski sunucu alarmı
+ve izleme listesi formları BIST ile Binance USDT kataloglarından öneri
+gösteriyor. Seçilen kodlar kaldırılabilir etiketlerle gösteriliyor.
+Toplu giriş boşluk, virgül ve satır sonu ile ayrılıyor. Geçersiz grup
+mevcut seçimi koruyor. Katalog dışında elle girilen kodlar için listeye
+ekleme ile veri kapsamı ayrı kontrol ediliyor.
+
+Özel Pine ayarlarında temel parametreler ve gelişmiş periyot eşikleri
+ayrı panellerde. Yeni simülasyon tek sembolde en çok 200 kapanmış mumu
+mevcut koşul değerlendiricisi ve tekrar kurallarıyla inceliyor. Eksik
+veri, değerlendirilen mum sayısını azaltıyor. Desteklenen standart mum
+alanları ve özel Pine çıktıları kullanılabilir. Ana periyottan farklı
+standart alanlar, COMBO ve HUNTER için bu önizleme kullanılmıyor.
+Simülasyon alarmı kaydetmez ve bildirim oluşturmaz. BIST verisi mevcut
+kaynağın erişimine bağlıdır.
+
+Sesli uyarı Alarmlar ve Ayarlar ekranlarından bu tarayıcı için açılıyor.
+Tarayıcı, yeni sekmede ses için ilk kullanıcı etkileşimini bekleyebilir.
+Merkezdeki yeni gelişmiş alarm tetiklerinin periyodu olayla birlikte
+saklanıyor. Olay ve bildirim bağlantıları desteklenen sembol ve periyotla
+grafiği açıyor. Tek sembollü kural doğrudan açılabiliyor. Çok sembollü
+kuralda son tetik varsa onun grafiği gösteriliyor. Eski olaylar ve grafiğin
+desteklemediği periyotlar için bağlantı, sembolün grafiğini açıyor.
+
+390 ve 1.366 pikselde yerel Chromium ile klavyeden katalog seçimi,
+hatalı toplu girişin seçimi koruması, Pine ayar katmanları ve 200 kapanmış
+mumda iki tetik doğrulandı. Akıştan gelen yeni olay bir ses üretti,
+grafik 1 saatle açıldı. Test fiyatları sentetik, Telegram teslimi kapalıydı.
+Salt okunur ayrı kontrolde Binance Spot'tan 500 BTCUSDT saatlik mumu
+alındı. Son 200 kapanışta RSI(14)'ün 50'yi yukarı kesmesi koşulu yedi
+tetik verdi.
+Yük testi dahil 2.066 Python ve 341 ön yüz testi, Ruff, ESLint, tip
+denetimi, üretim derlemesi ve standalone proxy/WS kontrolü geçti.
+SQLite güncellemesi eski olay kaydını korudu. 470 bağımlılıkta denetim
+bulgusu sıfırdı.
+
+**12 Aralık 2026 · Alarm merkezi ve canlı olaylar.** Yönetici oturumu,
+mevcut fiyat WebSocket'i üzerinden kendi alarm olaylarına da abone oluyor.
+Sunucu tetik kaydını yazdıktan sonra açık Rapot ekranında kural adı,
+sembol ve grafik bağlantısıyla bir bildirim gösteriliyor. Alarmlar ekranı
+yalnız yeni olayları istiyor. Bağlantı yeniden kurulduğunda son kayıtlar
+eşitleniyor. Beş saniyelik geçmiş sorgusu bağlantı kesintilerinde sürüyor.
+
+Yerel FastAPI, Next.js ve Edge Chromium ile bir BTCUSDT fiyat kuralı
+oluşturuldu ve etkinleştirildi. Test fiyatı 90'dan 110'a çıktığında canlı
+bildirim masaüstünde 239 ms, 390 pikselde 89 ms içinde göründü. Aynı
+olay geçmişte sırasıyla 479 ve 322 ms içinde yer aldı. WebSocket'in
+kullanılamadığı mobil koşuda geçmiş 4,95 saniyede yenilendi. Bu süreler
+yerel motora test fiyatı verildiği andan başlıyor.
+
+115 seviyesinde aynı kural ikinci olay üretmedi. Duraklatma ve silme
+tarayıcıdan yapıldı, olay geçmişi korundu. THYAO ve BTCUSDT aynı izleme
+listesine kaydedildi. Son masaüstü koşusunda geçmişteki bağlantı açıldı
+ve BTCUSDT'nin Kripto grafiğine gittiği doğrulandı.
+Testte Telegram teslimi kapalıydı. Yük testi dahil 2.062 Python ve 340 ön
+yüz testi, Ruff, ESLint, tip denetimi, üretim derlemesi ve standalone
+proxy/WS kontrolü geçti. 470 bağımlılıkta denetim bulgusu sıfırdı.
+
+**12 Aralık 2026 · Takipçi ilk açılış ve geri dönüş tarayıcı kabulü.**
+Yerel ilk denemede Binance WebSocket bağlantısı kuruldu. Genel REST
+adresinden sembol kataloğu alınamadığı için `/symbols/crypto` 503 döndü.
+Binance'in herkese açık piyasa verisi adresi katalog ve mum isteklerini
+yanıtladı. Ortak salt okunur piyasa ağ geçidi bu adresi kullanıyor.
+Katalog yalnız işlemdeki Spot çiftlerini istiyor. Aynı 540 USDT çiftinin
+yerel karşılaştırmasında sıkıştırılmış yanıt 148.141 bayttan 54.172 bayta
+indi. [Binance Spot REST belgeleri](https://developers.binance.com/en/docs/products/spot/rest-api) ·
+[Sembol kataloğu parametreleri](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/general).
+
+Takipçi sembol listesini URL ve tercihleri okuduktan sonra istiyor. İlk
+sayısal RSI bekleniyorsa beşinci saniyede erken kontrol yapılıyor.
+Hazırlık sürerse 10 ve 20 saniyelik hazırlık aralıkları devreye giriyor.
+Sekme içinde aynı takip kimliği tekrar kullanılıyor. Etkin olmayan
+sayfanın son yanıtı iki dakikaya kadar tutuluyor ve yeni yanıt gelene
+kadar son kayıt olarak gösteriliyor. İlk kullanıma hazır tablo ölçümü, aynı
+görünür satırda hem fiyat hem sayısal RSI olmasını gerektiriyor. İlk canlı
+RSI ayrı ölçülüyor. [Takipçi testleri](../frontend/tests/rsi-tracker.test.mjs).
+
+Yerel FastAPI, Next.js ve Chromium ile gerçek Binance Spot üzerinden
+görünür 25 sembol ve 400 RSI hücresi ölçüldü. Süreler tarayıcı gezinmesi
+veya tıklamasıyla başlar. İlk sayısal RSI ile ilk kullanılabilir satır bu
+koşularda birlikte görüldü.
+
+| Yerel koşu | İlk fiyat | İlk fiyat ve RSI aynı satırda | İlk canlı RSI | Son gözlem |
+| --- | ---: | ---: | ---: | --- |
+| Masaüstü ilk açılış, 22.38 TSİ | 8,05 sn | 23,15 sn | 23,15 sn | 90. sn'de 69/400 sayısal, 48 canlı |
+| Masaüstü tekrar soğuk açılış, 22.40 TSİ | 19,37 sn | 33,25 sn | 43,41 sn | 65. sn'de 48/400 sayısal, 32 canlı |
+| Aynı masaüstü koşusunda ikinci sayfa | 1,05 sn | 15,60 sn | 25 sn içinde görülmedi | 5 sayısal kayıt |
+| Aynı masaüstü koşusunda 25 sn sonra ilk sayfaya dönüş | 0,04 sn | 0,04 sn | 10,07 sn | İlk ekranda 48 sayısal son kayıt |
+| 390 px mobil ilk açılış, 22.43 TSİ | 8,91 sn | 23,15 sn | 23,15 sn | 48. sn'de 27/400 sayısal, 20 canlı |
+| Mobilde 14 sn sonra ilk sayfaya dönüş | 0,03 sn | 0,03 sn | 18 sn içinde görülmedi | İlk ekranda 27 sayısal son kayıt |
+| Daraltılmış katalogla son masaüstü ilk açılış, 22.45 TSİ | 9,26 sn | 12,99 sn | 23,11 sn | 62. sn'de 52/400 sayısal, 32 canlı |
+| Son masaüstü koşusunda 25 sn sonra ilk sayfaya dönüş | 0,04 sn | 0,04 sn | 10,10 sn | İlk ekranda 52 sayısal son kayıt |
+
+Tam evren taramasından dönüşte ilk kullanılabilir satır masaüstünde
+0,04 sn, mobilde 0,03 sn içinde görüldü. Her iki tarayıcıda da sayfalama
+ve görünüm değişimlerinde tek takip kimliği kullanıldı. 390 pikselde
+yatay kaydırma tablo içinde kaldı. Yerel BIST kontrolünde 25 satır açıldı
+ve yapılandırılmış canlı RSI kaynağı olmadığı gösterildi.
+
+Yük testi dahil 2.062 Python ve 338 ön yüz testi geçti. Ruff, ESLint,
+tip denetimi, üretim derlemesi ve standalone API/WebSocket proxy kontrolü
+geçti. Bağımlılık denetiminde 470 pakette sıfır bulgu kaydedildi.
+
+Takipçi'nin ilk açılış süresi ve canlı RSI kapsamı üretimde ayrıca ölçülür.
+
+**12 Aralık 2026 · İkili ve dörtlü grafik yerleşimleri.** Üst çubukta
+tekli, ikili yatay, ikili dikey ve dörtlü ızgara seçilebiliyor. Dar
+ekranlarda grafikler alt alta diziliyor. Karşılaştırma panelleri ana
+sembole bağlı başlıyor. Her panel kendi sembolünü ve periyodunu kullanabilir
+ve seçimini ana grafiğe taşıyabilir. Yerleşim değişirken ana tuval ve açık
+sayfadaki panel seçimleri korunuyor.
+
+İmleç eşitleme iki yönlü ve isteğe bağlı. Paneller aynı zaman anını kendi
+mum aralığında gösteriyor. O aralıkta mum yoksa eşleşme gösterilmiyor.
+Ana grafik mevcut canlı Binance mum akışını kullanıyor. En çok üç ek
+panel, panel başına en çok 240 mumla ve kriptoda 60 saniyelik yenilemeyle
+çalışıyor. BIST karşılaştırması yapılandırılmış günlük kapanış kaynağını
+kullanıyor. Gizlenen paneller kaldırılıyor ve bekleyen sorguları iptal
+edilebiliyor. [Grafik testleri](../frontend/tests/chart-route.test.mjs).
+
+Yerel Chromium'da 1.366, 390 ve 320 piksel genişlikte sentetik verilerle
+yerleşimler, bağımsız sembol ve periyot seçimi, ana sembolü izleme ve ana
+grafiğe taşıma geçti. Masaüstünde iki yönlü imleç, 1 saat ve 4 saatlik
+mumlar arasında doğrulandı. Yerleşim değişikliği geçmiş isteği başlatmadı.
+Kullanıcının sola kaydırması geçmiş isteğini başlattı. Yük testi dahil
+2.061 Python ve 336 ön yüz testi, Ruff, ESLint, tip denetimi, üretim
+derlemesi ve standalone API/WebSocket proxy kontrolü geçti. 470 bağımlılıkta
+sıfır denetim bulgusu vardı.
+
+**12 Aralık 2026 · Canlı kripto mumu ve grafik geçmişi.** `/chart`, aktif
+Binance Spot sembolünün yerel periyoduna mevcut fiyat WebSocket'i üzerinden
+abone oluyor. Aynı mumun OHLCV değerleri güncelleniyor, bir sonraki mum
+geldiğinde seriye ekleniyor. Sağ kenarda açık mumun kapanış sayacı var.
+Akış koptuğunda son kayıt tutuluyor. Aradaki mumlar eksikse grafik güncel
+geçmiş yanıtını bekliyor. Bir mum aboneliğine kapasite ayrılamazsa fiyat
+akışı sürüyor ve mum aboneliği 30 saniye sonra tekrar deneniyor.
+
+Binance'in yerel 13 grafik periyodu WebSocket kullanıyor. Birleştirilmiş
+periyotlar periyodik API yanıtıyla, BIST mumları yapılandırılmış gün sonu
+kaynağıyla gösteriliyor. Sola kaydırma, ilk görünen muma yaklaşınca `before`
+ile en çok 500 eski mum istiyor. Aynı anda tek sayfa yükleniyor. Yeni mumlar
+mevcut zaman aralığı korunarak sola ekleniyor. Bu görünüm için ek geçmiş
+sınırı 4.000 mum. Alt çubuktan elle yükleme ve hata sonrası yeniden deneme
+var. Sembol, periyot veya oturum değişince bekleyen geçmiş isteği iptal
+ediliyor. [Grafik testleri](../frontend/tests/chart-time.test.mjs) ·
+[WebSocket istemci testleri](../frontend/tests/binance-ticker.test.mjs).
+
+Yerel Chromium'da 1.366, 390 ve 320 piksel genişlikte sentetik HTTP ve
+WebSocket yanıtlarıyla aynı mumun iki güncellemesi, kapanış sayacı, farklı
+sembolün elenmesi ve geçmişin bitişi doğrulandı. Masaüstünde sola kaydırma
+700 muma 80 eski mum ekledi ve merkezdeki zamanı korudu. Dar ekranlarda
+alt çubuktan elle geçmiş yükleme geçti. Yük testi dahil 2.061 Python ve
+334 ön yüz testi geçti. Ruff, ESLint, tip denetimi, üretim derlemesi ve
+standalone API/WebSocket proxy kontrolü geçti. 470 bağımlılıkta sıfır bulgu
+kaydedildi.
+
+**12 Aralık 2026 · Grafik yerleşimi ve çizim araçları.** Grafik çalışma
+alanı, izleme paneli ve işlem pencerelerini ayrı alanlarda düzenliyor.
+Fiyat tuvali ekrana göre boyutlanıyor. `ResizeObserver`, izleme paneli
+açılıp kapandığında mevcut grafiğin boyutunu değiştiriyor. Tarayıcı tam
+ekran isteğini reddederse uygulama içi tam ekran kullanılabiliyor.
+
+Çizim araçları soldaki aranabilir panelde. Araç seçilince panel kapanıyor
+ve dar ekranda fiyat tuvali çizime açılıyor. Çizimler piyasa, sembol ve
+zaman dilimine göre tarayıcıda saklanıyor. Bir çizim iptal edilirken
+Escape önce çizim işlemini kapatıyor.
+[Çizim testleri](../frontend/tests/chart-drawings.test.mjs) ·
+[Grafik yaşam döngüsü testleri](../frontend/tests/chart-time.test.mjs).
+
+Yerel Chromium'da sentetik API yanıtlarıyla 1.366, 390 ve 320 piksel
+genişlikte sol panel, iki noktalı trend çizgisi, zaman dilimine göre ayrı
+kayıt ve tam ekran dönüşü geçti. 390 ve 320 pikselde çizimler dokunmayla
+yapıldı ve tarayıcı tam ekran isteğini reddettiğinde uygulama içi kip
+doğrulandı. Masaüstünde izleme paneli kapatılıp açıldığında aynı fiyat
+tuvali yeni genişliğe uydu. Yük testi dahil 2.060 Python ve 328 ön yüz
+testi geçti. Ruff, ESLint, tip denetimi, üretim derlemesi ve standalone
+API/WebSocket proxy kontrolü geçti. 470 bağımlılıkta sıfır bulgu kaydedildi.
+
+**12 Aralık 2026 · Grafik araç çubuğu ve izleme paneli.** Sembol arama,
+zaman dilimi, fiyat durumu ve gösterge menüsü üst araç çubuğuna taşındı.
+İzleme paneli sunucu listelerini ve bu tarayıcıdaki eski listeleri ayrı
+sekmede açıyor. Liste adlandırma, sembol ekleme ve silme pencereleri ayrı
+bileşende. Zaman dilimi ve gösterge menüleri dar ekranda araç çubuğunun
+genişliğine göre konumlanıyor.
+
+Yerel Chromium'da 1.366, 390 ve 320 piksel genişlikte sentetik API
+yanıtlarıyla sembol ve periyot değiştirme, RSI paneli açma, yerel liste
+penceresi, sunucu listesi seçimi, tam evren filtresi ve ikinci sonuç sayfası
+doğrulandı. Yük testi dahil 2.060 Python ve 327 ön yüz testi geçti. Ruff,
+ESLint, tip denetimi, üretim derlemesi ve standalone API/WebSocket proxy
+kontrolü geçti. Bağımlılık denetiminde 470 pakette sıfır bulgu vardı.
+[Grafik testleri](../frontend/tests/chart-route.test.mjs).
+
+**12 Aralık 2026 · Oturum geçişi ve grafik panelleri.** Oturum açma, çıkış
+ve süre dolumunda üst çubuk, gezinme ve ana ekran çerçevesi aynı React
+örneklerini korur. Ortak sorgu istemcisi, önceki oturumun bekleyen
+sorgularını durdurur ve sonuçlarını temizler. WebSocket fiyat belleği
+sıfırlanır. Özel sayfa içeriği ve bildirimleri yeni oturum için yeniden
+kurulur. Üst çubuğun sağlık sorgusu yeni oturum kaydını kullanır.
+
+RSI, MACD, Williams %R ve CCI panelleri açık kaldıkları sürece tek grafik
+örneği kullanır. Son mumun değeri güncellenir ve yeni mum mevcut seriye eklenir. Geçmiş
+düzeltilirse veya görünümün sembolü ya da periyodu değişirse seri verisi
+yeniden yüklenir. Ana grafiğin görünür zaman aralığı panellerle eşitlenir.
+Panel kapanırken grafik, boyut gözlemcisi ve imleç işlemi serbest bırakılır.
+Gecikmeli modül yüklemesinde kapanmış panelin tekrar oluşturulması testte
+engellendi. Ana grafik tuvali, veri durumu ve gösterge ayar penceresi ayrı
+bileşenlere taşındı. [Grafik testleri](../frontend/tests/chart-time.test.mjs) ·
+[Oturum testi](../frontend/tests/browser-preferences.test.mjs).
+
+Yerel kabulde yük testi dahil 2.060 Python ve 324 ön yüz testi geçti.
+Ruff, ESLint, tip denetimi, üretim derlemesi ve standalone API/WebSocket
+proxy kontrolü geçti. Bağımlılık denetiminde 470 pakette sıfır bulgu vardı.
+
+**12 Aralık 2026 · Tam evren taraması.** `/scanner` ekranındaki **Tam evren
+taraması** görünümü, `POST /market/screener` üzerinden mevcut KAP pay evreni
+ve Binance Spot USDT kataloğunda koşul ve sıralamayı sayfalamadan önce
+uygular. En çok sekiz koşul aynı anda kullanılabilir. Hazır verisi olmayan
+sembol o koşulu geçmez. Sonuçta her alan için veri bulunan sembol sayısı,
+toplam kapsam ve kaynak zamanı gösterilir. RSI takipçisi kendi görünür
+sayfasını ve izleme listesi seçimini kullanmaya devam eder.
+
+Binance fiyatı, 24 saatlik değişimi ve USDT işlem hacmi mevcut ortak
+akıştan okunur. Tarama gerektiğinde ortak sembol kataloğunu yeniler.
+RSI 14, EMA 20 ve COMBO/HUNTER skorları bellekte bulunan doğrulanmış
+gözlemleri kullanır. Kapanmış mum skorları sonuçta işaretlenir. Mevcut
+gösterge hazırlığı sembole ve periyoda göre değişir. Tarama isteği hazır
+veriyi okumakla sınırlıdır. BIST canlı fiyatı, değişimi
+ve hacmi için izinli güncel kaynak eksik kaldığında alanlar boş görünür.
+
+631 sentetik sembolde fiyat sıralaması ve dört gösterge koşuluyla 40
+yerel ölçüm yapıldı. Medyan 21,78 ms, p95 56,45 ms idi. Bu süre bellek
+okuma, filtreleme ve sayfalamayı kapsar. Ağ ve üretim ölçümü açık.
+[API kabulü](../tests/test_market_screener.py) ·
+[Ön yüz kabulü](../frontend/tests/scanner-page.test.mjs).
+
+16:28 TSİ yerel Binance denemesinde Spot USDT kataloğu 540 sembol içerdi.
+Katalog ve WebSocket başlangıcından 14,36 saniye sonra 162 sembolde fiyat,
+24 saatlik değişim ve hacim hazırdı. Hacme göre azalan taramanın ikinci
+sayfasında sıralı 25 sembol döndü. Bu tek gözlem, kripto piyasa fiyatı ve
+hacim taramasını kapsar.
+
+Yerel kabulde yük testi dahil 2.060 Python ve 319 ön yüz testi geçti.
+Ruff, ESLint, tip denetimi, üretim derlemesi ve OpenAPI sözleşmesi doğrulandı.
+Standalone testinde tarama isteğinin gövdesi, oturum çerezi ve CSRF başlığı
+proxy üzerinden iletildi. Bağımlılık taramasında 470 paket için sıfır bulgu vardı.
+
+**12 Aralık 2026 · Faz 2 API yanıt süreleri ve sağlık ekranı.** Strateji
+incelemesi ve eski BIST mumlarının ağ, pandas ve seri üretim adımları
+artık API olay döngüsünün dışında çalışır. Grafik ve strateji incelemesi
+ortak günlük mum önbelleğini kullanır. Grafik 2010 başlangıcını, strateji
+eski 2015 hesap aralığını kullanır. Fiyat önbelleği SQLite WAL modunda
+çalışır. Okuma sayaçları artık işlem belleğindedir ve süreç yeniden
+başlatıldığında sıfırlanır. Önceden diske yazılmış sayaçlar okunabilir.
+
+Sağlık ekranı en yeni loglardan başlar ve daha eski bloklara geçebilir.
+API her istekte en fazla 128 KiB log bloğu ve satır sınırı için bir bayt
+okur. Sayfalama etkin log dosyasıyla sınırlıdır. Seviye filtresi sunucuda,
+metin araması açık log sayfasında çalışır.
+Sağlık göstergesi yenileme sırasında son başarılı ölçümü en fazla 90
+saniye korur. Başarılı manuel AI analizi arşive yazılır ve liste yenilenir.
+AI kabulünde sağlayıcı yanıtı testte üretildi. Ön yüz test aracına
+`useRef`, `useCallback`, `useId` ve `useSyncExternalStore` desteği eklendi.
+
+Yaklaşık 10 MiB sentetik logda aynı 120 satırı okuyan iki yöntemin 20'şer
+yerel ölçümünde medyan süre 10,94 ms'den 0,23 ms'ye indi. Ölçüm yalnızca
+dosya okuma ve satır ayrıştırmayı kapsar.
+[API ve önbellek testleri](../tests/test_phase_two_responsiveness.py) ·
+[AI arşiv testi](../tests/test_api_market_analysis.py).
+
+Yerel kabulde yük testi dahil 2.051 Python ve 317 ön yüz testi geçti.
+Ruff, ESLint, tip denetimi, üretim derlemesi, standalone API/WebSocket
+proxy kontrolü ve OpenAPI sözleşmesi doğrulandı. Bağımlılık denetiminde
+470 paket için sıfır bulgu kaydedildi.
+
+**12 Aralık 2026 · Takipçi ilk açılış ve tekrar ziyaret.** Kripto
+Takipçisi, görünür sayfada henüz hesabı olmayan sembollerden en çok
+dördünün ilk RSI periyodunu bir turda hazırlıyor. Günlük canlı mum
+abonelikleri önce açılıyor. Aynı temel Binance mumuna bağlı açılış
+tanıkları ortak geçmiş isteğini kullanıyor. Kurallar mevcut sıra ve ortak
+istek bütçesiyle değerlendirilir.
+
+Takipçi son hazırladığı kompakt hesapları 400 hücre sınırı içinde
+15 dakikaya kadar saklıyor. Başka sayfadan dönüldüğünde o sayfanın
+hesapları, canlı mum eşleşmesi yeniden doğrulanana kadar önbellek
+önceliği alıyor. Ön yüzde eksik hücreler ilk dakikada 10 saniyede bir,
+dördüncü dakikaya kadar 20 saniyede bir yeniden okunuyor.
+
+Aynı 25 USDT sembolüyle 09:36–09:38 TSİ yerel soğuk başlangıç ölçümü.
+İlk canlı hücre 5 saniyelik örnekte görüldü. Önceki koşuda bu örnek
+15 saniyedeydi. 15. saniyede en az bir canlı RSI değeri bulunan satır
+sayısı 1'den 8'e çıktı. 120. saniyede 22 satırda en az bir canlı RSI,
+23 satırda en az bir sayısal RSI vardı. Hücre dağılımı 231 canlı,
+14 son mum ve 155 hazırlıktı. Önceki aynı zaman kesitinde 14 satır ve
+207 hücre canlıydı. Bunlar tekil yerel koşular. Üretim ölçümü bekliyor.
+
+Bu koşuda ikinci sayfaya geçip 20 saniye sonra ilk sayfaya dönüldü.
+İlk yanıtta 23 satır son kaydı gösterdi. 245 hesap önbellekteydi.
+Yeni mum doğrulaması ile ilk canlı hücre 10,1 saniyelik örnekte geldi,
+24,1 saniyede 72 canlı hücre görüldü. Sonraki değişiklikte ortak
+bağlantıda yer varsa yeni sayfanın ilk günlük abonelik grubu, eski
+sayfanın abonelikleri kapatılırken açılıyor. Kapasite doluysa önce eski
+abonelikler serbest bırakılıyor.
+
+Son kaynakla 09:40–09:43 TSİ tekrar ölçümünde 120. saniyede 260 hücre
+ve 21 satır canlıydı. 8 hücre son mum, 1 hücre eski ve 131 hücre hazırlık
+durumundaydı. İkinci sayfadan döndükten sonraki ilk yanıtta 22 satırda
+son kayıt vardı. İlk canlı hücre 4 saniyelik örnekte görüldü. Her iki
+koşuda örnekleme ilk açılışta 5 saniye, geri dönüşte 2 saniyeydi.
+24. saniyede ilk koşudaki 72 canlı hücreye karşı son koşuda 117 canlı
+hücre ve 12 canlı satır vardı.
+
+Son kaynakta isteğe bağlı yük testi dahil 2.047 Python testi ve 315 ön
+yüz testi geçti. Ruff, ESLint, tip denetimi, üretim derlemesi ve
+standalone WebSocket proxy kontrolü geçti. Bağımlılık denetimi 470 paket
+için sıfır güvenlik bulgusu verdi.
+
+**12 Aralık 2026 · Faz 1 yerel doğrulama.** 09:11–09:12 TSİ BTCUSDT soğuk
+başlangıç denemesinde 18,0 saniyede 16/16 RSI periyodu hazırdı. 24,1
+saniyede beş özel göstergenin her birinde en az iki farklı borsa zamanı
+görüldü. Örnekleme aralığı iki saniyeydi. Aynı denemede ayrı BIST takipçi
+görünümü 25 sembol istedi ve kripto kotasını kullanmadı. Önceki ağ
+denemesinde bir dakikalık geçmişin 30'ar mumluk iki sayfası ayrıştı,
+20 adet bir saatlik mumun kapanış sınırı ve 540 USDT çiftinin kataloğu doğrulandı.
+Alarm motoru testi yerel veritabanında olayı kaydettikten sonra yalnız
+ilgili yönetici WebSocket oturumuna bildirim ulaştırdı. Üretim yayını bekliyor.
+
+25 sembol × 16 periyot karşılaştırmasının ilk turunda ilk sayısal hücre
+5 saniyelik, ilk canlı hücre 10 saniyelik örnekte görüldü. 150 saniyede
+210 hücre canlıydı. 240 saniyede 292 canlı, 6 son mumdan hesaplanmış,
+10 eski ve 92 bekleyen hücre vardı. O örnekte 19 satırda en az bir canlı
+değer vardı. Bu koşu, tek tek Binance mum aboneliği ile yapıldı. Sonraki
+değişiklik aynı bağlantıda 16'ya kadar mum aboneliğini tek mesajda iletir.
+[Binance abonelik protokolü](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams)
+
+Aynı 25 sembolün toplu abonelik turunda 120. saniyede 177 hücre canlıydı
+(ilk tur 154). 240. saniyede 360 canlı, 7 son mumdan hesaplanmış, 10 eski
+ve 23 bekleyen hücre görüldü. En az bir canlı hücresi olan satır sayısı
+19'dan 23'e çıktı. İlk canlı hücre ikinci turda 15 saniyelik örnekteydi
+(ilk tur 10 saniye). Her tur tek yerel soğuk başlangıç ölçümüdür.
+Sonraki değişiklik ortak günlük, haftalık veya aylık mumları aynı istek
+grubundaki türetilmiş periyotlar için yeniden kullanır. 16 periyotluk
+soğuk geçmiş talebinin standart iki grubunda REST sayfa hesabı sembol
+başına 18'den 12'ye indi. İlk canlı mum tanıklarının istekleri bu hesaba
+dahil değildir.
+
+Paylaşılan temel mumlarla yapılan son 120 saniyelik koşuda 207 hücre
+canlı, 1 hücre son mumdan hesaplanmış ve 192 hücre beklemedeydi. 14 satırda
+en az bir canlı değer görüldü. Aynı zaman kesitindeki üç yerel sonuç
+154 → 177 → 207 canlı hücre oldu. Son koşu 240 saniye sürdürülmedi.
+
+25.000 sentetik işlemli yerel bakım testinde, eşzamanlı üç WebSocket ile
+REST çalışırken WebSocket teslimi p95 20,65 ms ve `/trades?limit=50`
+yanıtı p95 23,84 ms ölçüldü. Ölçüm sunucu içi ASGI testidir. Dış HTTPS
+kontrolünde üretim `/api/health`, `/scanner` ve `/calendar` 200 döndürdü.
+
+Yerel kabulde 2.041 Python ve 315 ön yüz testi geçti. Standart turda
+atlanan isteğe bağlı yük testi ayrıca etkinleştirilip geçti. Ruff,
+ön yüz lint ve tip denetimi, üretim derlemesi ve standalone proxy/WS
+testi geçti. Bağımlılık denetiminde 470 paket ve sıfır güvenlik bulgusu
+kaydedildi. Compose yapılandırması örnek ortam dosyalarıyla doğrulandı.
+
+**11 Aralık 2026 · Faz 1 yerel çalışma kopyasında.** BTCUSDT takipçisinde
+Binance Spot verisiyle 16/16 RSI periyodu hazır oldu. Aynı denemede HTF RSI
+Score üç, RSI Snapshot iki, RSI/SMI/RMI oy göstergeleri dörder farklı borsa
+zamanında hazır sonuç verdi. İlk denemede eksik olan yedi günlük periyot
+ikinci denemeden önce düzeltildi. Ölçüm tek sembolün yerel uygulamadaki
+gösterge hazırlığını kapsar. Üretimde kayıtlı son sürüm aşağıdaki 7 Aralık yayınıdır.
+
+| Sıra | Teslim ve kabul |
+|---|---|
+| **1 · Veri akışı** | Binance fiyatı ve metrikler ortak bellekten, grafik ve alarm mumları tek HTTP havuzundan gelir. WebSocket seçilen fiyatları 250 ms aralıkla toplar. Takipçi fiyatları saniyede bir yenilenir ve geçmiş en çok on periyotluk gruplarla hazırlanır. Resmî ekonomik takvim, seans takvimi ve isteğe bağlı EOD sağlayıcıları hazır. Açık seans BIST kabulü ve sunucu kapasite ölçümü bekliyor. |
+| **2 · Performans ve modülerlik** | Olay döngüsü, ortak mum önbelleği, log sayfalama, sağlık yenilemesi, manuel analiz arşivi, tam evren taraması, oturum kabuğu ve gösterge panelleri yerel çalışma kopyasında. Grafik çalışma alanı, tuval, üst araç çubuğu, izleme paneli, çizim araçları ve işlem pencereleri ayrıldı. |
+| **3A · Kabuk, Grafik, Takipçi** | Tam evren koşul ve sayfalama akışı yerel tarayıcıda geçti. Canlı yerel Binance mumları, `before` ile geçmiş ve ikili/dörtlü grafik seçimi ile eşgüdümü çalışma kopyasında. Takipçi'nin ilk kullanılabilir tablosu ve geri dönüşü gerçek Binance verisiyle yerel tarayıcıda ölçüldü. Üretim kabulü bekliyor. |
+| **3B · Kalan ekranlar** | Alarm Merkezi, İşlemler, AI ve Strateji Laboratuvarı, Araştırma Merkezi, Takvim, Sistem Sağlığı ve Ayarlar çalışma kopyasında. Üretim yayını ve kabulü bekliyor. |
+
+Her geçişte Python ve ön yüz testleri, lint, tip denetimi, üretim derlemesi,
+standalone proxy/WS ve bağımlılık denetimi çalışır. Bir fazın yerel kabulü
+ve sunucudaki yayımlanma kaydı ayrı tutulur. Yeni veri satın almadan ve
+mevcut VPS ile ilerlenir. BIST'in dört mevcut kuralı için izinli, güncel
+kaynak ve gözlemlenmiş değerlendirme gerekir. EOD anahtarı bu kabulü sağlamaz.
+
+Sağlayıcı ayarlarında iki BIST günlük kaynak tanımlandıysa önce
+`TWELVEDATA_API_KEY` kullanılır. Yalnız `EODHD_API_KEY` tanımlıysa EODHD,
+borsa kimliğini ve TRY para birimini doğruladıktan sonra günlük kapanış
+serisini sunar. `FINNHUB_API_KEY` izinli hesaplarda resmî takvime ek
+duyurular getirir ve erişim reddinde resmî takvim gösterilmeye devam eder.
+Anahtar gerektiren akışlar yerel test yanıtlarıyla doğrulandı. EVDS'nin
+yayımladığı ekonomik zaman serileri için ayrı entegrasyon ve lisanslı BIST
+canlı akış sözleşmesi açık. Mevcut kapanış RSI dosya beslemesi izinli
+kayıtları gösterebilir. [EODHD borsa kataloğu](https://eodhd.com/financial-apis/exchanges-api-list-of-tickers-and-trading-hours) ·
+[Finnhub takvim yetkisi](https://finnhub.io/docs/api/economic-calendar) ·
+[TCMB EVDS kapsamı](https://evds3.tcmb.gov.tr/hakkinda)
+
+İsteğe bağlı imzalı webhook alıcısı mevcut middleware yoluna eklendi.
+Yerel testte geçerli imza kabul edildi, değiştirilmiş gövde, süresi geçmiş
+imza ve eksik zaman damgası reddedildi. Gerçek bir relay, dış teslim ve
+üretim ayarı bekliyor. [Webhook sözleşmesi](MIDDLEWARE.md)
+
 **7 Aralık 2026 — Borsapy kaldırma kararı.** Kullanıcı, Said Sürücü’nün
 Borsapy paketinin ve bağlı veri toplama yollarının kaldırılmasını istedi.
 Değişiklik paket ve alt bağımlılıklarını, bağlantı ekranını, veri uçlarını,
@@ -38,6 +577,9 @@ BIST veri erişimi bulunana kadar bekliyor. Kullanıcının mevcut VPS ile ve ye
 | VPS | 1 vCPU, 957 MiB RAM. 11:46 TSİ’de 30 saniyelik kapalı seans örneğinde CPU %8,31–64,77, kullanılabilir RAM 245,7–249,1 MiB, swap kullanımı 415,7 MiB ve 65 sayfa giriş/923 sayfa çıkış görüldü. Yayın kabulünde 3,12 GiB boş disk vardı. |
 
 ## Sıradaki işler ve ertelenen kabul
+
+Aşağıdaki numaralar önceki BIST yayınlarının ölçüm sırasıdır. Aktif
+geliştirme sırası belgenin başındaki 1 → 2 → 3A → 3B tablosundadır.
 
 | Sıra | Durum | İş | Kabul ve sonraki karar |
 |---|---|---|---|

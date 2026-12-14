@@ -57,6 +57,7 @@ MAX_HISTORY_RETRY_SECONDS = 1800
 MAX_SEED_CHECKS_PER_TURN = 64
 MAX_COVERAGE_SYMBOLS = 4000
 MAX_COVERAGE_PAIRS = 4096
+TRACKER_OPENING_BATCH = 4
 PROVIDER_PAUSED_MESSAGE = "Bu gösterge için veri kaynağı yapılandırılmadı."
 
 
@@ -83,7 +84,7 @@ def _digest(value):
 
 
 def _symbol(symbol, market):
-    pattern = r"[A-Z0-9]{1,20}" if market == "BIST" else r"[A-Z0-9]{2,20}USDT"
+    pattern = r"[A-Z0-9]{1,20}" if market == "BIST" else r"[A-Z0-9]{1,20}USDT"
     if (
         market not in {"BIST", "Kripto"}
         or not isinstance(symbol, str)
@@ -121,6 +122,15 @@ def _crypto_end(stamp, timeframe):
             boundary += timedelta(days=(-boundary.weekday()) % 7)
         end = min(end, boundary.timestamp())
     return end
+
+
+def _binance_end(stamp, timeframe):
+    # Spot klines and epoch-aligned derived buckets continue across January.
+    if timeframe.endswith("M"):
+        start = datetime.fromtimestamp(stamp, UTC)
+        year, month = divmod(start.month - 1 + int(timeframe[:-1]), 12)
+        return start.replace(year=start.year + year, month=month + 1, day=1).timestamp()
+    return stamp + _duration(timeframe)
 
 
 def _bist_daily_end(stamp, metadata):
@@ -192,7 +202,9 @@ def native_bars(frame, timeframe, market, now):
         ):
             raise ValueError("Native mum fiyat/zaman verisi geçersiz.")
         end = (
-            _crypto_end(timestamp, timeframe)
+            _binance_end(timestamp, timeframe)
+            if market == "Kripto" and metadata.get("exchange") == "binance_spot"
+            else _crypto_end(timestamp, timeframe)
             if market == "Kripto"
             else _bist_daily_end(timestamp, metadata)
             if timeframe == "1D"
@@ -373,7 +385,11 @@ class CustomIndicatorData:
             active_previews = frozenset(
                 key for key, (expires, _) in self._previews.items() if expires > self._clock()
             )
-            tracker_demands = self.tracker.demands(self._clock())
+            tracker_demands = {
+                key: periods
+                for key, periods in self.tracker.demands(self._clock()).items()
+                if not self.provider_paused(key[0])
+            }
             tracker_keys = frozenset(
                 (*member, tf) for member, periods in tracker_demands.items() for tf in periods
             )
@@ -388,6 +404,8 @@ class CustomIndicatorData:
 
             for identity, symbols, all_bist in self._memberships:
                 for member in sorted(set(symbols) | (set(self._universe) if all_bist else set())):
+                    if self.provider_paused(member[0]):
+                        continue
                     jobs[(*member, identity)] = self._configs[identity]
                     if len(jobs) >= MAX_LIVE_JOBS:
                         break
@@ -395,7 +413,11 @@ class CustomIndicatorData:
                     break
             rule_job_keys = frozenset(jobs)
             for key, (expires, config) in self._previews.items():
-                if expires > self._clock() and len(jobs) < MAX_LIVE_JOBS:
+                if (
+                    expires > self._clock()
+                    and len(jobs) < MAX_LIVE_JOBS
+                    and not self.provider_paused(key[0])
+                ):
                     jobs[key] = config
         self.live.configure(
             jobs.items(), rule_job_keys=rule_job_keys, tracker_demands=tracker_demands
@@ -462,20 +484,23 @@ class CustomIndicatorData:
     def _provider_epoch(self) -> int:
         return self.provider.memory_epoch() if self.provider is not None else 0
 
-    def provider_paused(self):
+    def provider_paused(self, market_type=None):
         """Local configuration only; never obtain an auth token or touch the provider."""
-        return self.provider is None or getattr(self.provider, "native_enabled", True) is False
+        if self.provider is None or getattr(self.provider, "native_enabled", True) is False:
+            return True
+        supports = getattr(self.provider, "supports_market", None)
+        return bool(market_type and supports and not supports(market_type))
 
     def tracker_snapshot(self, view, market, symbols, periods):
         """Renew only the visible selection. Request threads do no provider I/O."""
         now = self._clock()
-        paused = self.provider_paused()
+        paused = self.provider_paused(market)
         epoch = self._provider_epoch()
         members = tuple((market, symbol) for symbol in symbols)
         with self._lock:
             previous = self.tracker.views.get(view)
             demands = self.tracker.request(
-                view, members, {NATIVE_TIMEFRAMES[tf] for tf in periods}, now
+                view, () if paused else members, {NATIVE_TIMEFRAMES[tf] for tf in periods}, now
             )
             current = self.tracker.views.get(view)
             changed = (previous[1:] if previous and previous[0] > now else None) != (
@@ -519,7 +544,7 @@ class CustomIndicatorData:
                             received_at = quote["received_at"]
                         elif seed and seed.epoch == epoch and seed.matches(witness[0]):
                             value, bar_time = (
-                                seed.state.value(seed.current.close),
+                                seed.state.value(witness[0][-1].close),
                                 seed.current.time,
                             )
                             status = "candle" if value is not None else "insufficient"
@@ -556,8 +581,36 @@ class CustomIndicatorData:
             "rows": rows,
             "observed_at": now,
             "length": RSI_LENGTH,
-            "source": None if paused else "native_provider",
+            "source": None if paused else getattr(self.provider, "source", "native_provider"),
         }
+
+    def screener_rsi(self, market, members, periods, now):
+        """Read current RSI rows without renewing leases, seeds or subscriptions."""
+        if not periods or self.provider_paused(market):
+            return {}
+        values = {}
+        with self._lock:
+            connection = self.live._connection
+            if self._stop.is_set() or connection is None or not connection.connected:
+                return values
+            epoch = self._provider_epoch()
+            for member, row in self.tracker.rows.items():
+                if (
+                    member[0] != market
+                    or member[1] not in members
+                    or row["epoch"] != epoch
+                    or not all(
+                        -5 <= now - row[key] <= TRACKER_STALE_SECONDS
+                        for key in ("source_time", "received_at")
+                    )
+                ):
+                    continue
+                for period, native in periods.items():
+                    cell = row["cells"].get(native)
+                    witness = self.live.tracker_witness((*member, native)) if cell else None
+                    if witness and cell["bar_time"] == witness[0][-1].time:
+                        values[(member[1], period)] = (cell["value"], row["source_time"])
+        return values
 
     def invalidate_tracker(self, member=None, key=None):
         with self._lock:
@@ -580,13 +633,14 @@ class CustomIndicatorData:
                 )
 
     def _tracker_history_step(self):
-        """One bounded symbol batch per turn, sharing the alarm worker and gateway."""
+        """Prepare one visible batch using the existing alarm worker and gateway."""
         from infrastructure.providers.native_indicator_history import MAX_BATCH_CHARTS
 
         if self.provider_paused():
             return
         now, epoch = self._clock(), self._provider_epoch()
         fetch = getattr(self.provider, "custom_indicator_histories", None)
+        opening_fetch = getattr(self.provider, "tracker_opening_history", None)
         limit = MAX_BATCH_CHARTS if callable(fetch) else 1
         with self._lock:
             if now < self.tracker.next_history or not self.tracker.views:
@@ -595,27 +649,32 @@ class CustomIndicatorData:
             if connection is None or not connection.connected:
                 return
             batch = None
+            opening = []
             for member, periods in self.tracker.demands(now).items():
                 pending = []
+                has_seed = False
+                can_select = batch is None or (callable(opening_fetch) and member[0] == "Kripto")
                 for tf in sorted(periods):
                     key = (*member, tf)
                     cached = self._native.get(key)
-                    if batch is not None and cached is None:
+                    if not can_select and cached is None:
                         continue
                     witness = self.live.tracker_witness(key)
                     seed = self.tracker.seeds.get(key)
+                    if not witness:
+                        continue
                     if (
-                        not witness
-                        or now < self.tracker.retry.get(key, 0)
-                        or (
-                            seed
-                            and seed.epoch == epoch
-                            and seed.matches(witness[0])
-                            and now - seed.loaded < TRACKER_HISTORY_REFRESH
-                        )
+                        seed
+                        and seed.epoch == epoch
+                        and seed.matches(witness[0])
+                        and now - seed.loaded < TRACKER_HISTORY_REFRESH
                     ):
+                        has_seed = True
+                        continue
+                    if now < self.tracker.retry.get(key, 0):
                         continue
                     if seed is None and self.tracker.restore_seed(key, witness[0], epoch, now):
+                        has_seed = True
                         continue
                     if (
                         cached
@@ -628,53 +687,65 @@ class CustomIndicatorData:
                         )
                         if built.matches(witness[0]):
                             self.tracker.install(key, built)
+                            has_seed = True
                             continue
-                    if batch is None and len(pending) < limit:
+                    if can_select and len(pending) < limit:
                         pending.append(tf)
                 if pending:
                     # Later rows can already have local history. Publish that
                     # work before the first uncached provider batch blocks.
-                    batch = member, pending
+                    if batch is None:
+                        batch = member, pending
+                    if callable(opening_fetch) and member[0] == "Kripto" and not has_seed:
+                        timeframe = "1D" if "1D" in pending else pending[0]
+                        opening.append((*member, timeframe))
             if batch is None:
                 return
             member, pending = batch
+            requests = opening[:TRACKER_OPENING_BATCH] or [(*member, tf) for tf in pending]
             self.tracker.next_history = now + TRACKER_HISTORY_SPACING
-            token = self.publication_token(member)
+            tokens = {key[:2]: self.publication_token(key[:2]) for key in requests}
         market, symbol = member
         try:
             exchange = "BIST" if market == "BIST" else "BINANCE"
-            if callable(fetch):
-                frames = fetch(
-                    symbol,
-                    exchange=exchange,
-                    requests=dict.fromkeys(pending, TRACKER_HISTORY_BARS),
+            if opening:
+                opened = opening_fetch(
+                    {symbol: tf for _, symbol, tf in requests}, TRACKER_HISTORY_BARS
                 )
+                frames = {key: opened.get(key[1]) for key in requests}
             else:
-                frames = {
-                    pending[0]: self.provider.custom_indicator_history(
+                if callable(fetch):
+                    history = fetch(
                         symbol,
                         exchange=exchange,
-                        timeframe=pending[0],
-                        bars=TRACKER_HISTORY_BARS,
+                        requests=dict.fromkeys(pending, TRACKER_HISTORY_BARS),
                     )
-                }
+                else:
+                    history = {
+                        pending[0]: self.provider.custom_indicator_history(
+                            symbol,
+                            exchange=exchange,
+                            timeframe=pending[0],
+                            bars=TRACKER_HISTORY_BARS,
+                        )
+                    }
+                frames = {key: history.get(key[2]) for key in requests}
         except Exception:
             frames = {}
         seeds = {}
-        for tf in pending:
+        for key in requests:
             try:
-                bars = native_bars(frames[tf], tf, market, self._clock())
-                seeds[tf] = TrackerSeed.build(bars, epoch, self._clock())
+                bars = native_bars(frames[key], key[2], key[0], self._clock())
+                seeds[key] = TrackerSeed.build(bars, epoch, self._clock())
             except Exception:
-                seeds[tf] = None
+                seeds[key] = None
         with self._lock:
             if self._stop.is_set() or self.provider_paused() or self._provider_epoch() != epoch:
                 return
-            demanded = self.tracker.demands(self._clock()).get(member, ())
-            for tf, seed in seeds.items():
-                if tf not in demanded:
+            demanded = self.tracker.demands(self._clock())
+            for key, seed in seeds.items():
+                if key[2] not in demanded.get(key[:2], ()):
                     continue
-                key = (*member, tf)
                 witness = self.live.tracker_witness(key)
                 if (
                     seed
@@ -682,7 +753,7 @@ class CustomIndicatorData:
                     and seed.matches(witness[0])
                     and connection is self.live._connection
                     and connection.connected
-                    and token == self.publication_token(member)
+                    and tokens[key[:2]] == self.publication_token(key[:2])
                 ):
                     self.tracker.install(key, seed)
                     self.tracker.retry.pop(key, None)
@@ -742,7 +813,7 @@ class CustomIndicatorData:
             "current": None,
             "previous": None,
         }
-        if self.provider_paused():
+        if self.provider_paused(symbol["market_type"]):
             return {**unavailable, "reason": PROVIDER_PAUSED_MESSAGE}
         tf = {"1d": "1D", "1wk": "1W"}.get(ref.get("timeframe"), ref.get("timeframe"))
         key = (symbol["market_type"], symbol["symbol"], tf)
@@ -1389,7 +1460,7 @@ class CustomIndicatorData:
 
     def process(self, key, config, generation):
         """Worker seam used by isolated tests; never called from a request/snapshot."""
-        if self.provider_paused():
+        if self.provider_paused(key[0]):
             return
         from application.services.custom_indicators.catalog import evaluate
 
@@ -1838,7 +1909,7 @@ class CustomIndicatorData:
             return True
 
     def _read(self, key, now, *, require_latest=True):
-        if self.provider_paused():
+        if self.provider_paused(key[0]):
             return None, "unknown", PROVIDER_PAUSED_MESSAGE
         result = self._results.get(key)
         config = self.live._configs.get(key)
@@ -1974,7 +2045,7 @@ class CustomIndicatorData:
 
     def _observation(self, key, ref, trigger, now):
         """Read an already identified operand; diagnostic reads reuse the same guards."""
-        if self.provider_paused():
+        if self.provider_paused(key[0]):
             return {
                 "ready": False,
                 "reason": PROVIDER_PAUSED_MESSAGE,
@@ -2131,7 +2202,7 @@ class CustomIndicatorData:
                     }
                     result = self._results.get(key)
                     reason = None
-                    if self.provider_paused():
+                    if self.provider_paused(member[0]):
                         reason = "provider_paused"
                     elif identity in self._coverage_truncated_configs or not selected:
                         reason = "metadata_capacity"

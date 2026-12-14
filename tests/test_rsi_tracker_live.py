@@ -20,8 +20,23 @@ from application.services.rsi_tracker import (
     NATIVE_TIMEFRAMES,
     TrackerSeed,
 )
+from infrastructure.providers.binance_native_indicators import BinanceNativeIndicatorProvider
 from tests.test_custom_indicator_bootstrap import configured, quote, witness
 from tests.test_custom_indicator_data import NOW, Provider, frame
+
+
+def test_paused_bist_tabs_do_not_take_live_crypto_slots():
+    provider = BinanceNativeIndicatorProvider(
+        SimpleNamespace(stream=SimpleNamespace(connection_epoch=1)), None
+    )
+    service = CustomIndicatorData(provider=provider, clock=lambda: NOW)
+    paused = service.tracker_snapshot(
+        "bist", "BIST", ["THYAO", *(f"S{i:02}" for i in range(24))], ["1D"]
+    )
+    assert paused["rows"]["THYAO"]["cells"]["1D"]["status"] == "paused"
+    active = service.tracker_snapshot("crypto", "Kripto", ["BTCUSDT"], ["1D"])
+    assert active["rows"]["BTCUSDT"]["cells"]["1D"]["status"] == "waiting"
+    assert set(service.tracker.demands(NOW)) == {("Kripto", "BTCUSDT")}
 
 
 def test_intrabar_rsi_uses_same_price_for_all_16_periods_without_compounding_quotes():

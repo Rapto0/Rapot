@@ -81,7 +81,11 @@ function extractDetailMessage(payload: unknown): string | null {
 
 export async function fetchApi<T>(
     url: string,
-    { timeoutMs = DEFAULT_API_TIMEOUT_MS, ...options }: RequestInit & { timeoutMs?: number } = {}
+    { timeoutMs = DEFAULT_API_TIMEOUT_MS, onResponseHeaders, acceptErrorResponse, ...options }: RequestInit & {
+        timeoutMs?: number;
+        onResponseHeaders?: (headers: Headers) => void;
+        acceptErrorResponse?: (status: number, payload: unknown) => boolean;
+    } = {}
 ): Promise<T> {
     const headers = new Headers(options.headers);
     if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -91,7 +95,7 @@ export async function fetchApi<T>(
     const generation = coreApi ? getSessionGeneration() : null;
     if (
         coreApi
-        && /\/(?:market\/(?:rsi-tracker|overview|indices|metrics|ticker)|candles\/[^/]+|research\/saved|calendar)$/.test(new URL(url, window.location.origin).pathname)
+        && /\/(?:market\/(?:rsi-tracker|screener|overview|indices|metrics|ticker)|candles\/[^/]+|research\/saved(?:\/[^/]+)?|calendar)$/.test(new URL(url, window.location.origin).pathname)
         && !activeSession
         && !headers.has('Authorization')
     ) {
@@ -138,9 +142,14 @@ export async function fetchApi<T>(
                 : response.status === 403 ? 'Bu işlem için yetkiniz bulunmuyor.'
                     : response.status === 429 ? 'İstek sınırına ulaşıldı. Biraz sonra tekrar deneyin.'
                         : `API error: ${response.statusText}`;
-            if (DETAIL_STATUSES.has(response.status)) {
+            if (DETAIL_STATUSES.has(response.status) || acceptErrorResponse) {
                 try {
-                    const detail = extractDetailMessage(await response.json());
+                    const payload: unknown = await response.json();
+                    if (acceptErrorResponse?.(response.status, payload)) {
+                        onResponseHeaders?.(response.headers);
+                        return payload as T;
+                    }
+                    const detail = extractDetailMessage(payload);
                     if (detail) message = detail;
                 } catch (error) {
                     if (signal?.aborted) throw error;
@@ -149,7 +158,9 @@ export async function fetchApi<T>(
             throw new ApiError(message, response.status);
         }
         try {
-            return await response.json() as T;
+            const data = await response.json() as T;
+            onResponseHeaders?.(response.headers);
+            return data;
         } catch (error) {
             if (signal?.aborted) throw error;
             throw new ApiError('Invalid JSON response', response.status);

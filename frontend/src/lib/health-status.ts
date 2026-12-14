@@ -1,6 +1,8 @@
 import type { ApiHealth } from './api/types';
 import type { AdvancedAlarmStatus } from './api/advanced-alarms-api';
 
+export const HEALTH_MEASUREMENT_MAX_AGE_MS = 90_000;
+
 interface StatusQuery<T> {
   data?: T;
   dataUpdatedAt?: number;
@@ -10,8 +12,9 @@ interface StatusQuery<T> {
   isStale: boolean;
 }
 
-function usable<T>(query: StatusQuery<T>) {
-  return !query.isError && !query.isLoading && !query.isFetching && !query.isStale;
+function usable<T>(query: StatusQuery<T>, now: number) {
+  const measuredAt = lastHealthMeasurementAt(query);
+  return !query.isError && measuredAt !== null && now - measuredAt <= HEALTH_MEASUREMENT_MAX_AGE_MS;
 }
 
 export function lastHealthMeasurementAt(query: Pick<StatusQuery<unknown>, 'data' | 'dataUpdatedAt'>) {
@@ -20,20 +23,30 @@ export function lastHealthMeasurementAt(query: Pick<StatusQuery<unknown>, 'data'
     && time > 0 && Number.isFinite(new Date(time).getTime()) ? time : null;
 }
 
+export function isDegradedApiHealth(value: unknown) {
+  if (value === null || typeof value !== 'object') return false;
+  const data = value as Partial<ApiHealth>;
+  return data.status === 'unhealthy'
+    && (data.database === 'error' || data.database === 'connected')
+    && (data.realtime === 'error' || data.realtime === 'running')
+    && (data.database === 'error' || data.realtime === 'error');
+}
+
 /** A reachable API, an alarm worker and fresh market data are separate facts. */
-export function deriveApiHealth(query: StatusQuery<ApiHealth>) {
-  const data = usable(query) ? query.data : undefined;
+export function deriveApiHealth(query: StatusQuery<ApiHealth>, now = Date.now()) {
+  const data = usable(query, now) ? query.data : undefined;
   const confirmed = data?.status === 'healthy' && data.database === 'connected'
     && data.realtime === 'running';
+  const degraded = isDegradedApiHealth(data);
   const apiState = query.isError ? 'error' as const
-    : query.isLoading || query.isFetching ? 'loading' as const
-      : confirmed ? 'connected' as const : 'unknown' as const;
+    : !query.data && (query.isLoading || query.isFetching) ? 'loading' as const
+      : confirmed ? 'connected' as const : degraded ? 'degraded' as const : 'unknown' as const;
   return {
     apiState,
-    label: { connected: 'Bağlı', error: 'Doğrulanamadı', loading: 'Yükleniyor', unknown: 'Bilinmiyor' }[apiState],
-    tone: apiState === 'connected' ? 'profit' as const : apiState === 'error' ? 'loss' as const : 'neutral' as const,
+    label: { connected: 'Bağlı', degraded: 'Kısmi arıza', error: 'Doğrulanamadı', loading: 'Yükleniyor', unknown: 'Bilinmiyor' }[apiState],
+    tone: apiState === 'connected' ? 'profit' as const : apiState === 'error' || apiState === 'degraded' ? 'loss' as const : 'neutral' as const,
     lastMeasuredAt: lastHealthMeasurementAt(query),
-    uptime: confirmed && Number.isFinite(data.uptime_seconds) && data.uptime_seconds >= 0
+    uptime: (confirmed || degraded) && data && Number.isFinite(data.uptime_seconds) && data.uptime_seconds >= 0
       && typeof data.uptime_human === 'string' ? data.uptime_human : '—',
     database: data?.database === 'connected' ? 'Bağlı' : data?.database === 'error' ? 'Hata' : 'Bilinmiyor',
     realtime: data?.realtime === 'running' ? 'Çalışıyor' : data?.realtime === 'error' ? 'Hata' : 'Bilinmiyor',
@@ -49,10 +62,10 @@ function optionalDuration(value: unknown): number | null {
 }
 
 export function deriveAlarmRuntime(query: StatusQuery<AdvancedAlarmStatus>, now = Date.now()) {
-  const data = usable(query) ? query.data : undefined;
+  const data = usable(query, now) ? query.data : undefined;
   const lastCycle = typeof data?.last_cycle_at === 'string' ? Date.parse(data.last_cycle_at) : NaN;
   const recentCycle = Number.isFinite(lastCycle) && now - lastCycle >= -5000 && now - lastCycle <= 30_000;
-  const state = query.isLoading || query.isFetching ? 'loading'
+  const state = !query.data && (query.isLoading || query.isFetching) ? 'loading'
     : !data || query.isError ? 'unknown'
       : data.last_error != null ? 'error'
         : data.running === false ? 'stopped'

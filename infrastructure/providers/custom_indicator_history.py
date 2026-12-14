@@ -8,7 +8,7 @@ SESSION_KEYS = ("timezone", "session", "session_regular", "session_holidays", "c
 
 
 def validate_native_request(symbol, exchange, timeframe, bars):
-    pattern = r"[A-Z0-9]{1,20}" if exchange == "BIST" else r"[A-Z0-9]{2,20}USDT"
+    pattern = r"[A-Z0-9]{1,20}" if exchange == "BIST" else r"[A-Z0-9]{1,20}USDT"
     if exchange not in {"BIST", "BINANCE"} or not re.fullmatch(pattern, symbol):
         raise ValueError("Özel gösterge sembolü desteklenmiyor.")
     match = re.fullmatch(r"([1-9][0-9]*)([SDWM]?)", timeframe)

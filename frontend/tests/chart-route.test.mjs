@@ -6,6 +6,7 @@ import * as React from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { hooks, load, nodes, primitives, text } from './view-harness.mjs';
 
 function loadSource(path, imports = {}) {
   const compiled = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
@@ -23,17 +24,77 @@ function loadSource(path, imports = {}) {
 }
 
 const route = loadSource('../src/lib/chart-route.ts');
+const comparison = loadSource('../src/lib/chart-comparison.ts');
 const page = loadSource('../src/app/chart/page.tsx', {
   'react/jsx-runtime': jsxRuntime,
   '@/lib/chart-route': route,
   '@/components/charts/advanced-chart': {
     AdvancedChartPage: props => React.createElement('output', {
       'data-symbol': props.initialSymbol, 'data-market': props.initialMarket,
+      'data-timeframe': props.initialTimeframe,
     }),
   },
 }).default;
 
 const selection = params => JSON.parse(JSON.stringify(route.resolveChartSelection(params)));
+
+test('comparison layouts mount only visible charts and keep independent symbols and periods across layout changes', () => {
+  const state = hooks();
+  const { ChartComparisonGrid, comparisonHeight } = load('../src/components/charts/multi-chart-workspace.tsx', {
+    react: state.react, 'next/dynamic': { default: () => 'comparison-chart' },
+    '@/lib/chart-comparison': comparison, '@/lib/utils': primitives['@/lib/utils'],
+  });
+  const primaryChild = jsxRuntime.jsx('primary-chart', {});
+  const cursor = new comparison.ChartCursorSync();
+  const render = (layout, market = 'Kripto', symbol = 'BTCUSDT') => {
+    state.reset();
+    const tree = nodes(ChartComparisonGrid({ layout, primary: { market, symbol }, cursor, heightClass: comparisonHeight(layout, false),
+      catalogs: { bist: [], crypto: [] }, session: null, onPromote() {}, children: primaryChild }));
+    assert.ok(tree.includes(primaryChild));
+    return tree.filter(node => node.type === 'comparison-chart').map(node => node.props);
+  };
+  assert.equal(render('single').length, 0);
+  assert.equal(render('horizontal').length, 1);
+  assert.equal(render('vertical').length, 1);
+  const grid = render('grid');
+  assert.deepEqual(grid.map(panel => [panel.instrument.symbol, panel.timeframe, panel.linked]), [
+    ['BTCUSDT', '15m', true], ['BTCUSDT', '1h', true], ['BTCUSDT', '4h', true],
+  ]);
+  grid[2].onInstrumentChange({ symbol: 'SOLUSDT', market: 'Kripto' });
+  grid[2].onTimeframeChange('12h');
+  assert.equal(render('single').length, 0);
+  const reopened = render('grid', 'BIST', 'THYAO');
+  assert.deepEqual(reopened.map(panel => [panel.instrument.symbol, panel.timeframe, panel.linked]), [
+    ['THYAO', '1d', true], ['THYAO', '1d', true], ['SOLUSDT', '12h', false],
+  ]);
+  reopened[2].onInstrumentChange(null);
+  assert.equal(render('grid', 'BIST', 'GARAN')[2].instrument.symbol, 'GARAN');
+});
+
+test('chart cursors map by time without highlighting a gap and clear only the owning pointer', () => {
+  const hourly = [{ openAt: 0 }, { openAt: 3600 }, { openAt: 14_400 }];
+  assert.equal(comparison.candleAtCursor(hourly, 5000, '1h'), hourly[1]);
+  assert.equal(comparison.candleAtCursor(hourly, 11_000, '1h'), null);
+  assert.equal(comparison.candleAtCursor(hourly, -1, '1h'), null);
+  const feb = { openAt: Date.parse('2028-02-01T00:00:00Z') / 1000 };
+  assert.equal(comparison.candleAtCursor([feb], Date.parse('2028-02-29T13:00:00Z') / 1000, '1mo'), feb);
+  assert.equal(comparison.candleAtCursor([feb], Date.parse('2028-03-01T00:00:00Z') / 1000, '1mo'), null);
+
+  const cursor = new comparison.ChartCursorSync();
+  const times = [[], [], []];
+  cursor.setEnabled(true);
+  const release = times.map((values, index) => cursor.subscribe(index, time => values.push(time)));
+  cursor.publish(1, 5000);
+  cursor.publish(0, null);
+  cursor.publish(1, 5000);
+  assert.deepEqual(times, [[5000], [], [5000]]);
+  release[1]();
+  assert.deepEqual(times, [[5000, null], [], [5000, null]]);
+  cursor.publish(0, 8000);
+  cursor.setEnabled(false);
+  cursor.publish(0, 9000);
+  assert.deepEqual(times[2], [5000, null, 8000, null]);
+});
 
 test('chart awaits Next searchParams before selecting the requested crypto chart', async () => {
   let resolve;
@@ -65,6 +126,15 @@ test('missing, repeated and mixed-case query values have deterministic defaults'
   assert.deepEqual(selection({ symbol: 'asels', market: 'unknown' }), { symbol: 'ASELS', market: 'BIST' });
 });
 
+test('alarm links open supported chart periods without guessing unsupported history', async () => {
+  assert.deepEqual(selection({ symbol: 'BTCUSDT', market: 'Kripto', timeframe: '240' }), { symbol: 'BTCUSDT', market: 'Kripto', timeframe: '4h' });
+  assert.equal(selection({ timeframe: '3D' }).timeframe, '3d');
+  assert.equal(selection({ timeframe: '1m' }).timeframe, undefined);
+  assert.equal(selection({ timeframe: '5S', market: 'Kripto' }).timeframe, undefined);
+  const html = renderToStaticMarkup(await page({ searchParams: Promise.resolve({ symbol: 'BTCUSDT', market: 'Kripto', timeframe: '4h' }) }));
+  assert.match(html, /data-timeframe="4h"/);
+});
+
 test('invalid symbol syntax falls back within the selected market', () => {
   for (const symbol of [' ', 'BTC/USDT', '../x', 'BTC?market_type=BIST', '<script>', 'A'.repeat(33), 'SI\nSE', 'İSCTR']) {
     assert.deepEqual(selection({ symbol, market: 'Kripto' }), { symbol: 'BTCUSDT', market: 'Kripto' });
@@ -77,6 +147,88 @@ test('invalid symbol syntax falls back within the selected market', () => {
 
 test('chart without searchParams renders the default BIST chart', async () => {
   assert.match(renderToStaticMarkup(await page({})), /data-symbol="THYAO" data-market="BIST"/);
+});
+
+test('toolbar forwards symbol, period and indicator actions with market-specific periods', () => {
+  const state = hooks();
+  const calls = [];
+  const icons = new Proxy({}, { get: () => 'test-icon' });
+  const { ChartTopToolbar } = load('../src/components/charts/chart-top-toolbar.tsx', {
+    '@/lib/chart-comparison': comparison,
+    ...primitives, react: state.react, 'lucide-react': icons,
+    '@/components/ui/icon-button': { IconButton: 'button' },
+    '@/lib/market-feed': { finiteNumber: value => typeof value === 'number' && Number.isFinite(value) },
+    '@/lib/indicators': { AVAILABLE_INDICATORS: [{ id: 'rsi', name: 'RSI', shortName: 'RSI' }] },
+    './chart-constants': {
+      BIST_ALLOWED_TIMEFRAMES: new Set(['1d']), CRYPTO_WATCHLIST: ['BTCUSDT'],
+      QUICK_TIMEFRAMES: [{ label: '1G', value: '1d' }, { label: '1D', value: '1m' }],
+      TIMEFRAME_CATEGORIES: [{ category: 'Gün', items: [{ label: 'Günlük', value: '1d' }] }],
+    },
+  });
+  const props = {
+    marketType: 'BIST', symbol: 'THYAO', timeframe: '1d', timeZoneLabel: 'Türkiye saati', dataSource: 'BIST',
+    symbolSearch: { open: true, query: 'ase', bistSymbols: ['ASELS', 'THYAO'], onSelect: (...args) => calls.push(args) },
+    quote: {}, activeIndicators: [], onTimeframeChange: value => calls.push(['period', value]),
+    indicatorActions: { add: id => calls.push(['indicator', id]) },
+  };
+  const render = () => { state.reset(); return nodes(ChartTopToolbar(props)); };
+  let tree = render();
+  tree.find(node => node.type === 'button' && text(node) === 'ASELSBIST').props.onClick();
+  tree.find(node => node.type === 'button' && text(node) === '1G').props.onClick();
+  assert.ok(!tree.some(node => text(node) === '1D'));
+  tree.find(node => node.props.label === 'İndikatör menüsünü aç').props.onClick();
+  tree = render();
+  tree.find(node => node.type === 'button' && text(node) === 'RSI').props.onClick();
+  assert.deepEqual(calls, [['ASELS', 'BIST'], ['period', '1d'], ['indicator', 'rsi']]);
+  assert.ok(render().some(node => node.props.label === 'İndikatör menüsünü aç'));
+  props.marketType = 'Kripto';
+  assert.ok(render().some(node => node.type === 'button' && text(node) === '1D'));
+});
+
+test('watchlist drawer keeps local actions and server navigation on their own source tabs', () => {
+  const calls = [];
+  const icons = new Proxy({}, { get: () => 'test-icon' });
+  const { ChartWatchlistDrawer } = load('../src/components/charts/chart-watchlist-drawer.tsx', {
+    ...primitives, 'lucide-react': icons, '@/components/ui/icon-button': { IconButton: 'button' },
+    '@/lib/watchlist-alarms': { ALARM_INDICATOR_OPTIONS: [], ALARM_TIMEFRAME_OPTIONS: [] },
+    './chart-constants': { WATCHLIST_UTILITY_ITEMS: [] },
+    './server-watchlist-panel': { ServerWatchlistPanel: 'server-list' },
+  });
+  const props = {
+    symbol: 'BTCUSDT', marketType: 'Kripto', sessionKey: 'admin:1', source: 'local',
+    onSourceChange: value => calls.push(['source', value]), onSelect: (...args) => calls.push(['symbol', ...args]),
+    local: { activeList: { id: 'local / 1', rows: [{ kind: 'symbol', marketType: 'Kripto', rawSymbol: 'ETHUSDT' }] },
+      panel: 'alerts', rules: [], cryptoQuotes: new Map(), bistQuotes: new Map(), symbolCount: 1 },
+    actions: { removeRow: index => calls.push(['remove', index]) },
+    layout: {},
+  };
+  const root = nodes(ChartWatchlistDrawer(props));
+  const body = root.find(node => node.type.name === 'LocalChartWatchlist');
+  const local = nodes(body.type(body.props));
+  local.find(node => node.type === 'button' && node.props.title?.startsWith('ETHUSDT')).props.onClick();
+  local.find(node => node.props.label === 'ETHUSDT satırını kaldır').props.onClick();
+  assert.ok(local.some(node => node.props.href === '/alarms?watchlist=local%20%2F%201'));
+  assert.ok(!root.some(node => node.type === 'server-list'));
+  root.find(node => node.type === 'button' && text(node) === 'Sunucu listeleri').props.onClick();
+  const server = nodes(ChartWatchlistDrawer({ ...props, source: 'server' })).find(node => node.type === 'server-list');
+  assert.equal(server.key, 'admin:1');
+  server.props.onSelect('THYAO', 'BIST');
+  assert.deepEqual(calls, [['symbol', 'ETHUSDT', 'Kripto'], ['remove', 0], ['source', 'server'], ['symbol', 'THYAO', 'BIST']]);
+});
+
+test('watchlist dialogs retain text and confirmation modes', () => {
+  const { ChartWatchlistDialog } = load('../src/components/charts/chart-watchlist-dialog.tsx', {
+    '@/components/ui/action-dialog': { ActionDialog: 'watchlist-dialog' },
+  });
+  const render = dialog => ChartWatchlistDialog({ dialog }).props;
+  const rename = render({ type: 'renameWatchlist', watchlistId: 'local', value: 'Günlük' });
+  assert.equal(rename.mode, 'prompt');
+  assert.equal(rename.value, 'Günlük');
+  const clear = render({ type: 'clearWatchlistNotes', watchlistId: 'local', watchlistName: 'Günlük' });
+  assert.equal(clear.mode, 'confirm');
+  assert.equal(clear.variant, 'danger');
+  assert.match(clear.description, /Günlük/);
+  assert.equal(render(null).open, false);
 });
 
 test('candle requests preserve AbortSignal and encode route/query values', async () => {

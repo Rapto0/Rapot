@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Loader2, Search, Target } from "lucide-react"
 
 import {
@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn, getTimeAgo } from "@/lib/utils"
+import { analysisSymbol } from "@/lib/ai-analysis-context"
 
 type MarketType = "AUTO" | "BIST" | "Kripto"
 type StrategyType = "COMBO" | "HUNTER"
@@ -18,6 +19,7 @@ type StrategyType = "COMBO" | "HUNTER"
 interface StrategyInspectorPanelProps {
   selectedSymbol?: string | null
   selectedMarketType?: "BIST" | "Kripto" | null
+  selectedStrategy?: StrategyType
 }
 
 const SUMMARY_ROWS = [
@@ -33,19 +35,17 @@ const SUMMARY_ROWS = [
 export function StrategyInspectorPanel({
   selectedSymbol,
   selectedMarketType,
+  selectedStrategy = "HUNTER",
 }: StrategyInspectorPanelProps) {
   const [symbol, setSymbol] = useState(selectedSymbol ?? "")
   const [marketType, setMarketType] = useState<MarketType>(selectedMarketType ?? "AUTO")
-  const [strategy, setStrategy] = useState<StrategyType>("HUNTER")
+  const [strategy, setStrategy] = useState<StrategyType>(selectedStrategy)
   const [report, setReport] = useState<ApiStrategyInspector | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
 
-  useEffect(() => {
-    if (!selectedSymbol || symbol.trim().length > 0) return
-    setSymbol(selectedSymbol)
-    if (selectedMarketType) setMarketType(selectedMarketType)
-  }, [selectedMarketType, selectedSymbol, symbol])
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
 
   const timeframes = report?.timeframes ?? []
   const indicatorRows = useMemo(
@@ -61,15 +61,19 @@ export function StrategyInspectorPanel({
     if (!selectedSymbol) return
     setSymbol(selectedSymbol)
     setMarketType(selectedMarketType ?? "AUTO")
+    setStrategy(selectedStrategy)
   }
 
   const runInspection = async () => {
-    const normalizedSymbol = symbol.trim().toUpperCase()
+    if (request.current) return
+    const normalizedSymbol = analysisSymbol(symbol)
     if (!normalizedSymbol) {
-      setError("Sembol girin.")
+      setError("Geçerli bir sembol girin.")
       return
     }
 
+    const controller = new AbortController()
+    request.current = controller
     setIsLoading(true)
     setError(null)
     try {
@@ -77,24 +81,28 @@ export function StrategyInspectorPanel({
         symbol: normalizedSymbol,
         strategy,
         market_type: marketType,
-      })
-      setReport(data)
+      }, controller.signal)
+      if (!controller.signal.aborted) setReport(data)
     } catch (inspectionError) {
+      if (controller.signal.aborted) return
       setReport(null)
       setError(
         inspectionError instanceof Error
           ? inspectionError.message
-          : "Inspector verisi alinamadi."
+          : "Gösterge verisi alınamadı."
       )
     } finally {
-      setIsLoading(false)
+      if (request.current === controller) {
+        request.current = null
+        if (!controller.signal.aborted) setIsLoading(false)
+      }
     }
   }
 
   return (
     <section className="border border-border bg-surface">
       <div className="border-b border-border px-3 py-2">
-        <div className="label-uppercase">Strateji Laboratuvari</div>
+        <div className="label-uppercase">Strateji Laboratuvarı</div>
         <div className="mt-1 text-[10px] text-muted-foreground">
           Seçtiğiniz sembolün göstergelerini beş periyotta karşılaştırın. Hesaplama yalnız isteğinizle başlar; alarm veya emir oluşturmaz.
         </div>
@@ -103,7 +111,10 @@ export function StrategyInspectorPanel({
       <div className="space-y-3 p-3">
         <div className="grid gap-2 xl:grid-cols-[minmax(0,220px)_150px_160px_auto_auto]">
           <Input
+            aria-label="Laboratuvar sembolü"
             value={symbol}
+            maxLength={20}
+            disabled={isLoading}
             onChange={(event) => setSymbol(event.target.value.toUpperCase())}
             placeholder="THYAO veya BTCUSDT"
             className="h-9 text-xs uppercase"
@@ -116,7 +127,9 @@ export function StrategyInspectorPanel({
           />
 
           <select
+            aria-label="Laboratuvar stratejisi"
             value={strategy}
+            disabled={isLoading}
             onChange={(event) => setStrategy(event.target.value as StrategyType)}
             className="h-9 border border-border bg-base px-2 text-xs text-foreground outline-none"
           >
@@ -125,7 +138,9 @@ export function StrategyInspectorPanel({
           </select>
 
           <select
+            aria-label="Laboratuvar piyasası"
             value={marketType}
+            disabled={isLoading}
             onChange={(event) => setMarketType(event.target.value as MarketType)}
             className="h-9 border border-border bg-base px-2 text-xs text-foreground outline-none"
           >
@@ -143,7 +158,7 @@ export function StrategyInspectorPanel({
             aria-busy={isLoading}
           >
             {isLoading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-1.5 h-3.5 w-3.5" />}
-            {isLoading ? "Hesaplaniyor" : "Hesapla"}
+            {isLoading ? "Hesaplanıyor" : "Hesapla"}
           </Button>
 
           <Button
@@ -151,10 +166,10 @@ export function StrategyInspectorPanel({
             variant="outline"
             className="h-9 text-xs"
             onClick={applySelectedSymbol}
-            disabled={!selectedSymbol}
+            disabled={!selectedSymbol || isLoading}
           >
             <Target className="mr-1.5 h-3.5 w-3.5" />
-            Secili Sembol
+            Seçili Sembol
           </Button>
         </div>
 

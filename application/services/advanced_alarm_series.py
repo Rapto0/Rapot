@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_right
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -22,6 +22,7 @@ from ta.volatility import average_true_range
 from application.services.advanced_alarm_conditions import field_key
 from application.services.advanced_alarm_data_cache import MAX_BARS
 from application.services.server_alarm_evaluator import AlarmEvaluationError, _indicator_value
+from infrastructure.providers.exchange_calendar import session_calendar
 
 OHLCV = ["Open", "High", "Low", "Close", "Volume"]
 SECONDS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
@@ -94,6 +95,17 @@ def validate_frame(raw: pd.DataFrame, timeframe: str, market: str, now: float) -
             native_gaps = (stamps[1:][gaps] / 1_000_000_000).tolist()
         if not valid.all():
             raise SeriesError("Mum dizisinde periyot boşluğu veya örtüşmesi var.", reason="gap")
+    elif market == "BIST" and timeframe == "1d":
+        for previous, current in zip(local[:-1], local[1:], strict=True):
+            day = previous.date() + timedelta(days=1)
+            while day < current.date():
+                kind = session_calendar.day_type("BIST", day)
+                if kind in ("regular", "half"):
+                    native_gaps.append(current.timestamp())
+                    break
+                if kind == "unknown":
+                    break
+                day += timedelta(days=1)
     elif market == "Kripto":
         for previous, current in zip(local[:-1], local[1:], strict=True):
             if current.timestamp() != bar_end(previous, timeframe, market):
@@ -138,9 +150,10 @@ def calculate_series(
     now: float,
     *,
     anchors: tuple[float, ...] = (),
+    recent_points: int = 4,
 ) -> Series:
     """Compute each field once per series refresh, outside the alarm evaluation loop."""
-    tail_start = max(0, len(frame) - 4)
+    tail_start = max(0, len(frame) - recent_points)
     selected = set(range(tail_start, len(frame)))
     # Most rules need only four points. Calendar DateOffset conversion for all
     # 500 bars is necessary only when another timeframe supplies close anchors.

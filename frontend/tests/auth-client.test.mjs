@@ -272,6 +272,16 @@ test('an unavailable API health response rejects instead of caching success and 
     assert.equal(client.session.getAccessToken(), 'test-token');
 });
 
+test('a structured readiness response preserves component details even with HTTP 503', async () => {
+    const client = createClient();
+    client.login();
+    const degraded = { status: 'unhealthy', database: 'connected', realtime: 'error', uptime_seconds: 42 };
+    client.respond(() => Response.json(degraded, { status: 503 }));
+    assert.deepEqual(await client.ops.fetchHealth(), degraded);
+    await assert.rejects(client.core.fetchApi('/api/another-route'), error => error.status === 503);
+    assert.equal(client.session.getAccessToken(), 'test-token');
+});
+
 test('current 401 clears cookie and bearer sessions, while 403 preserves them', async () => {
     const client = createClient();
     client.loginCookie();

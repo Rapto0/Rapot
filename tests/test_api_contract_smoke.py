@@ -141,7 +141,12 @@ async def test_candles_contract_smoke_for_crypto_intraday(monkeypatch):
         [1711703600000, "102", "106", "101", "104", "1200", 1711703659999, "0", "0", "0", "0", "0"],
         [1711707200000, "104", "108", "103", "107", "900", 1711707259999, "0", "0", "0", "0", "0"],
     ]
-    monkeypatch.setattr(api_main, "_fetch_binance_klines", lambda *_args, **_kwargs: fake_klines)
+
+    async def request_page(path, params):
+        assert params == {"symbol": "BTCUSDT", "interval": "1h", "limit": 3}
+        return fake_klines
+
+    monkeypatch.setattr(api_main.market_gateway, "_request", request_page)
 
     response = await api_main.get_candles(
         _request_stub("/candles/BTCUSDT"),

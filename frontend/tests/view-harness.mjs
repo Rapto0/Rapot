@@ -15,11 +15,30 @@ export function load(relative, imports = {}, suffix = '') {
   } });
   vm.runInContext(code, context); return context.exports;
 }
+let nextHarness = 0;
+
 export function hooks() {
   const values = []; let index = 0;
+  const harness = nextHarness++;
   return { reset: () => { index = 0; }, react: { ...React,
     useState(initial) { const i = index++; if (!(i in values)) values[i] = typeof initial === 'function' ? initial() : initial;
       return [values[i], value => { values[i] = typeof value === 'function' ? value(values[i]) : value; }]; },
+    useRef(initial) {
+      const i = index++;
+      if (!(i in values)) values[i] = { current: initial };
+      return values[i];
+    },
+    useCallback(callback, deps) {
+      const i = index++;
+      const saved = values[i];
+      if (!saved || !saved.deps || !deps || saved.deps.length !== deps.length
+        || !deps.every((value, position) => Object.is(value, saved.deps[position]))) {
+        values[i] = { callback, deps };
+      }
+      return values[i].callback;
+    },
+    useId() { return `:test-${harness}-${index++}:`; },
+    useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot(); },
     useMemo: fn => fn(), useEffect: () => {},
   } };
 }

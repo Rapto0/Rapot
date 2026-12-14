@@ -26,7 +26,7 @@ LEASE_SECONDS = 150
 STALE_SECONDS = 30
 HISTORY_SPACING = 2
 HISTORY_REFRESH = 21600
-IDLE_SEED_SECONDS = LEASE_SECONDS
+IDLE_SEED_SECONDS = 15 * 60
 MAX_IDLE_SEEDS = MAX_TRACKER_SYMBOLS * len(NATIVE_TIMEFRAMES)
 DISPLAY_SYMBOLS = MAX_TRACKER_SYMBOLS * MAX_TRACKER_VIEWS
 DISPLAY_SECONDS = 86400
@@ -136,11 +136,18 @@ class RsiTrackerData:
 
     def prune(self, wanted, now):
         # Keep at most one page of compact seeds without keeping its subscriptions.
+        for key, (expires, _) in tuple(self._idle_seeds.items()):
+            if now >= expires:
+                del self._idle_seeds[key]
         for key in [key for key in self.seeds if key not in wanted]:
             self._idle_seeds[key] = (now + IDLE_SEED_SECONDS, self.seeds.pop(key))
             self._idle_seeds.move_to_end(key)
-        while len(self._idle_seeds) > MAX_IDLE_SEEDS:
-            self._idle_seeds.popitem(last=False)
+        overflow = len(self._idle_seeds) - MAX_IDLE_SEEDS
+        if overflow > 0:
+            # A newly revisited page needs its saved seeds until the live pairs arrive.
+            evictable = [key for key in self._idle_seeds if key not in wanted]
+            for key in evictable[:overflow]:
+                del self._idle_seeds[key]
         self.retry = {key: retry for key, retry in self.retry.items() if key in wanted}
         members = {key[:2] for key in wanted}
         self.rows = {member: row for member, row in self.rows.items() if member in members}

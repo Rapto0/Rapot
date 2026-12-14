@@ -12,6 +12,16 @@ from db_session import get_session_factory
 from infrastructure.time import utc_now_naive
 from models import ResearchWorkspace
 
+WORKSPACE_LIMIT = 100
+
+
+class WorkspaceConflict(ValueError):
+    """The owner reached capacity or the saved revision changed."""
+
+
+def _revision(row: ResearchWorkspace) -> str:
+    return row.updated_at.replace(tzinfo=UTC).isoformat()
+
 
 def _result(row: ResearchWorkspace) -> dict:
     return {
@@ -19,7 +29,7 @@ def _result(row: ResearchWorkspace) -> dict:
         "name": row.name,
         "operation": row.operation,
         "params": json.loads(row.params_json),
-        "updated_at": row.updated_at.replace(tzinfo=UTC).isoformat(),
+        "updated_at": _revision(row),
     }
 
 
@@ -29,37 +39,63 @@ def list_workspaces(owner: str) -> list[dict]:
             select(ResearchWorkspace)
             .where(ResearchWorkspace.owner == owner)
             .order_by(ResearchWorkspace.updated_at.desc(), ResearchWorkspace.id)
-            .limit(100)
+            .limit(WORKSPACE_LIMIT)
         )
         return [_result(row) for row in rows]
 
 
-def save_workspace(owner: str, payload: dict, workspace_id: str | None = None) -> dict:
+def _assign(row: ResearchWorkspace, payload: dict) -> None:
+    row.name = payload["name"]
+    row.operation = payload["operation"]
+    row.params_json = json.dumps(payload["params"], ensure_ascii=False, allow_nan=False)
+    row.updated_at = utc_now_naive()
+
+
+def import_workspaces(owner: str, payloads: list[dict]) -> list[dict]:
     with get_session_factory()() as session:
         session.execute(text("BEGIN IMMEDIATE"))
-        row = None
-        if workspace_id:
-            row = session.scalar(
-                select(ResearchWorkspace).where(
-                    ResearchWorkspace.id == workspace_id, ResearchWorkspace.owner == owner
-                )
-            )
-            if row is None:
-                raise LookupError("Kayıt bulunamadı.")
-        if row is None:
-            count = session.scalar(
-                select(func.count())
-                .select_from(ResearchWorkspace)
-                .where(ResearchWorkspace.owner == owner)
-            )
-            if count >= 100:
-                raise ValueError("En fazla 100 araştırma kaydedilebilir.")
+        count = session.scalar(
+            select(func.count())
+            .select_from(ResearchWorkspace)
+            .where(ResearchWorkspace.owner == owner)
+        )
+        if count + len(payloads) > WORKSPACE_LIMIT:
+            raise WorkspaceConflict(f"En fazla {WORKSPACE_LIMIT} araştırma kaydedilebilir.")
+        rows = []
+        for payload in payloads:
             row = ResearchWorkspace(id=str(uuid4()), owner=owner, created_at=utc_now_naive())
-            session.add(row)
-        row.name = payload["name"]
-        row.operation = payload["operation"]
-        row.params_json = json.dumps(payload["params"], ensure_ascii=False, allow_nan=False)
-        row.updated_at = utc_now_naive()
+            _assign(row, payload)
+            rows.append(row)
+        session.add_all(rows)
+        session.flush()
+        results = [_result(row) for row in rows]
+        session.commit()
+        return results
+
+
+def save_workspace(
+    owner: str,
+    payload: dict,
+    workspace_id: str | None = None,
+    *,
+    expected_updated_at: str | None = None,
+) -> dict:
+    if workspace_id is None:
+        return import_workspaces(owner, [payload])[0]
+    with get_session_factory()() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        row = session.scalar(
+            select(ResearchWorkspace).where(
+                ResearchWorkspace.id == workspace_id, ResearchWorkspace.owner == owner
+            )
+        )
+        if row is None:
+            raise LookupError("Kayıt bulunamadı.")
+        if expected_updated_at is not None and _revision(row) != expected_updated_at:
+            raise WorkspaceConflict(
+                "Şablon başka bir işlemde güncellendi. Son kaydı açıp birleştirin."
+            )
+        _assign(row, payload)
         session.flush()
         result = _result(row)
         session.commit()

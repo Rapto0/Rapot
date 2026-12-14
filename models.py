@@ -97,6 +97,7 @@ class AdvancedAlarmEvent(Base):
     category = Column(String(16), nullable=False)
     symbol = Column(String(25), nullable=False)
     market_type = Column(String(10), nullable=False)
+    timeframe = Column(String(10), nullable=True)
     observation_id = Column(String(160), nullable=False)
     value = Column(Float, nullable=True)
     values_json = Column(Text, nullable=False, default="{}")

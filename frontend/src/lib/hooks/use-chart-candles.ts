@@ -2,19 +2,39 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { fetchCandles } from "@/lib/api/market-api"
+import { API_BASE_URL, fetchApi } from "@/lib/api/core"
+
+const DEFAULT_HISTORY_LIMIT = 1000
 
 export function useChartCandles(
     symbol: string, market: "BIST" | "Kripto", timeframe: string,
     allowed: boolean, username: string | undefined, expiresAt: number | undefined,
+    limit = DEFAULT_HISTORY_LIMIT,
 ) {
-    const historySupported = allowed && market === "Kripto"
+    const capabilities = useQuery({
+        queryKey: ["market-capabilities", username, expiresAt],
+        queryFn: ({signal}) => fetchApi<{BIST: {entitlement: string; native_timeframes: string[]}}>(
+            API_BASE_URL + "/market/capabilities", {signal}),
+        enabled: allowed && market === "BIST",
+        staleTime: 300_000,
+    })
+    const historySupported = allowed && (market === "Kripto" ||
+        Boolean(capabilities.data?.BIST.native_timeframes.includes(timeframe)))
     const selection = [symbol, market, timeframe, username, expiresAt]
     const history = useQuery({
-        queryKey: ["chart-candles", ...selection],
-        queryFn: ({ signal }) => fetchCandles(symbol, market, timeframe, 1000, { signal }),
+        queryKey: ["chart-candles", ...selection, limit],
+        queryFn: ({ signal }) => fetchCandles(symbol, market, timeframe, limit, { signal }),
         enabled: historySupported,
-        refetchInterval: 60_000,
+        staleTime: limit === DEFAULT_HISTORY_LIMIT ? 0 : 60_000,
+        refetchInterval: market === "Kripto" ? 60_000 : false,
         retry: false,
     })
-    return { history, historySupported, scope: JSON.stringify(selection) }
+    let bistStatus = "BIST kaynağı denetleniyor"
+    if (capabilities.isError) bistStatus = "BIST kaynak bilgisi alınamadı"
+    else if (capabilities.data) {
+        bistStatus = capabilities.data.BIST.entitlement === "unavailable"
+            ? "UNCONFIGURED · BIST mum kaynağı yapılandırılmadı"
+            : historySupported ? "EOD · Gün sonu mumları" : "EOD · Kaynak yalnız günlük mum sunuyor"
+    }
+    return { history, historySupported, bistStatus, scope: JSON.stringify(selection) }
 }

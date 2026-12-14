@@ -2,9 +2,8 @@
 
 Pine/TypeScript equivalence is not implied. Binance uses native UTC intervals;
 BIST exposes only native Istanbul daily bars. Daily BIST bars close
-conservatively at the next local midnight. There is no holiday calendar:
-unexpected missing sessions become unavailable, never a delayed signal replay.
-Intraday BIST requests are rejected until a verified session calendar exists.
+conservatively at the next local midnight. Scheduled closures are skipped
+when selecting the expected session. Intraday BIST requests are rejected.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ import numpy as np
 import pandas as pd
 from ta.momentum import rsi, williams_r
 
+from infrastructure.providers.exchange_calendar import session_calendar
 from signals import calculate_combo_signal, calculate_hunter_signal
 
 _ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -67,15 +67,28 @@ class PublicAlarmDataProvider:
     Binance market data is public. No exchange account or order API is used.
     """
 
-    def fetch_bars(self, *, symbol: str, market_type: str, timeframe: str) -> pd.DataFrame:
+    def fetch_bars(
+        self, *, symbol: str, market_type: str, timeframe: str, gateway_loop=None
+    ) -> pd.DataFrame:
         if market_type == "Kripto":
-            from binance.client import Client
+            if gateway_loop is not None:
+                from infrastructure.binance_market_gateway import market_gateway
 
-            client = Client(ping=False, requests_params={"timeout": (3.05, 10)})
-            try:
-                rows = client.get_klines(symbol=symbol, interval=timeframe, limit=301)
-            finally:
-                client.close_connection()
+                future = asyncio.run_coroutine_threadsafe(
+                    market_gateway.native_klines(symbol, timeframe, 301), gateway_loop
+                )
+                try:
+                    rows = future.result(timeout=20)
+                finally:
+                    future.cancel()
+            else:
+                from binance.client import Client
+
+                client = Client(ping=False, requests_params={"timeout": (3.05, 10)})
+                try:
+                    rows = client.get_klines(symbol=symbol, interval=timeframe, limit=301)
+                finally:
+                    client.close_connection()
             if not rows:
                 raise AlarmEvaluationError("Sağlayıcı mum verisi döndürmedi.")
             frame = pd.DataFrame(rows)
@@ -103,7 +116,7 @@ def _validate_request(
         raise AlarmEvaluationError("Piyasa veya periyot desteklenmiyor.")
     if market_type == "BIST" and timeframe != "1d":
         raise AlarmEvaluationError("BIST sunucu alarmları yalnız 1d periyodunu destekler.")
-    pattern = r"[A-Z0-9]{2,20}USDT" if market_type == "Kripto" else r"[A-Z0-9]{1,20}(?:\.IS)?"
+    pattern = r"[A-Z0-9]{1,20}USDT" if market_type == "Kripto" else r"[A-Z0-9]{1,20}(?:\.IS)?"
     if not isinstance(symbol, str) or not re.fullmatch(pattern, symbol):
         raise AlarmEvaluationError("Alarm sembolü geçersiz; kriptoda USDT çifti kullanın.")
     if indicator not in {"rsi", "wr", "combo", "hunter"} or side not in {"dip", "top"}:
@@ -117,9 +130,9 @@ def _validate_request(
         raise AlarmEvaluationError("Skor eşiği tam sayı olmalıdır.")
 
 
-def _previous_weekday(day: pd.Timestamp) -> pd.Timestamp:
+def _previous_session(day: pd.Timestamp) -> pd.Timestamp:
     day -= pd.Timedelta(days=1)
-    while day.dayofweek >= 5:
+    while session_calendar.day_type("BIST", day.date()) == "closed":
         day -= pd.Timedelta(days=1)
     return day
 
@@ -130,10 +143,10 @@ def _expected_latest_open(now: pd.Timestamp, market_type: str, timeframe: str) -
     local = now.tz_convert(_ISTANBUL)
     day = local.normalize()
     if timeframe == "1d":
-        return _previous_weekday(day).tz_convert("UTC")
+        return _previous_session(day).tz_convert("UTC")
     if local.dayofweek < 5 and local.hour >= 11:
         return (day + pd.Timedelta(hours=min(local.hour - 1, 17))).tz_convert("UTC")
-    return (_previous_weekday(day) + pd.Timedelta(hours=17)).tz_convert("UTC")
+    return (_previous_session(day) + pd.Timedelta(hours=17)).tz_convert("UTC")
 
 
 def _closed_bars(
@@ -174,7 +187,7 @@ def _closed_bars(
     if frame.index[-1] != expected:
         message = "Son kapanmış mum eksik veya eski; alarm değerlendirilmedi."
         if market_type == "BIST":
-            message += " Tatil/yarım gün takvimi doğrulanmıyor."
+            message += " Beklenen BIST seansına ait mum alınamadı."
         raise AlarmEvaluationError(message)
     if market_type == "Kripto":
         if (frame.index.to_series().diff().iloc[1:] != _DURATIONS[timeframe]).any():
@@ -287,6 +300,7 @@ class ServerAlarmEvaluator:
         cache_seconds: float = 30,
     ) -> None:
         self.provider = provider or PublicAlarmDataProvider()
+        self._shared_gateway = provider is None
         self.timeout_seconds = timeout_seconds
         self.cache_seconds = min(max(cache_seconds, 0), 30)
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="alarm-data")
@@ -320,6 +334,9 @@ class ServerAlarmEvaluator:
                     symbol=symbol,
                     market_type=market_type,
                     timeframe=timeframe,
+                    **(
+                        {"gateway_loop": asyncio.get_running_loop()} if self._shared_gateway else {}
+                    ),
                 )
                 self._inflight[key] = future
         # Outside lock: callbacks can execute inline when a future already completed.

@@ -11,7 +11,7 @@ import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
 import {
     ALL_RSI_COLUMNS, RSI_PRESETS, RSI_TIMEFRAMES, TRACKER_PAGE_SIZE, TRACKER_REFRESH_MS, RSI_COLUMNS_STORAGE_KEY,
     buildTrackerCsv, parseTrackerUrlState, serializeTrackerUrlState, storedRsiColumns, summarizeRsiCells,
-    trackerAlarmHref, trackerChartHref, trackerNumber, trackerPage, trackerPollInterval, trackerQuoteFresh, trackerResultRows,
+    trackerAlarmHref, trackerChartHref, trackerNumber, trackerOpeningMilestones, trackerPage, trackerPollInterval, trackerQuoteFresh, trackerResultRows,
     rsiDisplayStatus, rsiDisplayValue, rsiSourceTime, toggleRsiColumn,
     type RsiPreset, type RsiSnapshot, type RsiTimeframe, type TrackerMarket, type RsiFilter, type RsiSort,
 } from "@/lib/rsi-tracker"
@@ -20,9 +20,17 @@ import { cn } from "@/lib/utils"
 const control = "inline-flex min-h-11 items-center justify-center rounded border border-border px-3 text-xs transition-colors hover:bg-raised disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
 const refreshPolicy = { refetchInterval: TRACKER_REFRESH_MS, staleTime: TRACKER_REFRESH_MS, retry: false }
 const clock = new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", timeStyle: "medium" })
-const timingMilestones = ["first-response", "first-price", "first-numeric-rsi", "first-usable-table"] as const
+const timingMilestones = ["first-response", "first-rows", "first-price", "first-numeric-rsi", "first-live-rsi", "first-usable-table"] as const
+let browserViewId = ""
 
-function useTrackerTiming(scope: string, response: boolean, price: boolean, hasRows: boolean, numeric: number, total: number) {
+function trackerViewId() {
+    if (typeof window === "undefined") return ""
+    return browserViewId ||= window.crypto.randomUUID()
+}
+
+function useTrackerTiming(scope: string, response: boolean, hasRows: boolean,
+    { price, numeric, live, usable }: ReturnType<typeof trackerOpeningMilestones>,
+    { total, numeric: cells, ready, retained }: ReturnType<typeof summarizeRsiCells>) {
     useEffect(() => {
         const timeline = window.performance
         if (!timeline) return
@@ -38,7 +46,7 @@ function useTrackerTiming(scope: string, response: boolean, price: boolean, hasR
         const timeline = window.performance
         if (!timeline || !total) return
         const record = () => {
-            const reached = [response, price, hasRows && numeric > 0, price && numeric > 0]
+            const reached = [response, hasRows, price, numeric, live, usable]
             for (const [index, milestone] of timingMilestones.entries()) {
                 const name = `rapot.rsi.${milestone}`
                 if (reached[index] && !timeline.getEntriesByName(name, "mark").length) {
@@ -47,11 +55,11 @@ function useTrackerTiming(scope: string, response: boolean, price: boolean, hasR
                 }
             }
             timeline.clearMarks("rapot.rsi.coverage")
-            timeline.mark("rapot.rsi.coverage", { detail: { numeric, total } })
+            timeline.mark("rapot.rsi.coverage", { detail: { numeric: cells, total, ready, retained } })
         }
         const frame = window.requestAnimationFrame(record)
         return () => window.cancelAnimationFrame(frame)
-    }, [scope, response, price, hasRows, numeric, total])
+    }, [scope, response, hasRows, price, numeric, live, usable, total, cells, ready, retained])
 }
 
 function useRsiClock(snapshot: RsiSnapshot | undefined, updatedAt: number) {
@@ -89,13 +97,13 @@ export function RsiTracker() {
     const [filters, setFilters] = useState<RsiFilter[]>([])
     const [sort, setSort] = useState<RsiSort | null>(null)
     const [preferencesLoaded, setPreferencesLoaded] = useState(false)
-    const [view] = useState(() => typeof window === "undefined" ? "" : window.crypto.randomUUID())
+    const [view] = useState(trackerViewId)
     const [preparation] = useState(() => ({ scope: "", startedAt: 0 }))
     const symbolQuery = search.trim().toUpperCase()
     const symbols = useQuery({
         queryKey: ["rsi-tracker-symbols", sessionKey, market],
         queryFn: ({ signal }) => market === "BIST" ? fetchBistSymbols(signal) : fetchCryptoSymbols(signal),
-        enabled: allowed, staleTime: 300_000, retry: false,
+        enabled: allowed && preferencesLoaded, staleTime: 300_000, retry: false,
     })
     const watchlists = useQuery({
         queryKey: ["rsi-tracker-watchlists", sessionKey], queryFn: ({ signal }) => fetchServerWatchlists(signal),
@@ -103,12 +111,12 @@ export function RsiTracker() {
     })
     const selectedList = watchlists.data?.watchlists.find(list => list.id === listId)
     const universe = useMemo(() => {
-        if (!allowed) return []
+        if (!allowed || !preferencesLoaded) return []
         const available = symbols.data?.symbols ?? []
         if (!listId) return available
         const members = new Set(selectedList?.symbols.filter(item => item.market_type === market).map(item => item.symbol))
         return available.filter(symbol => members.has(symbol))
-    }, [allowed, symbols.data, listId, selectedList, market])
+    }, [allowed, preferencesLoaded, symbols.data, listId, selectedList, market])
     const visible = useMemo(() => trackerPage(universe, symbolQuery, descending, page),
         [universe, symbolQuery, descending, page])
     const tracked = visible.rows
@@ -116,7 +124,7 @@ export function RsiTracker() {
     const cryptoSymbols = useMemo(() => allowed && market === "Kripto" ? visible.rows : [], [allowed, market, visible.rows])
     const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS)
     const crypto = useBinanceTickerFeed(cryptoSymbols, {
-        paused: !allowed || market !== "Kripto", flushIntervalMs: TRACKER_REFRESH_MS, firstFlushMs: 800,
+        paused: !allowed || market !== "Kripto", flushIntervalMs: 1000, firstFlushMs: 800,
     })
     const shownColumns = RSI_TIMEFRAMES.filter(item => columns.includes(item.id))
     const columnGroups = [...new Set(shownColumns.map(item => item.group))]
@@ -134,7 +142,7 @@ export function RsiTracker() {
         refetchInterval: query => query.state.data?.source === null && !query.state.data?.closed_source ? false
             : query.state.status === "error" ? TRACKER_REFRESH_MS
             : trackerPollInterval(query.state.data, preparation.startedAt, Date.now()),
-        refetchIntervalInBackground: false, retry: false, staleTime: 0, gcTime: 20_000,
+        refetchIntervalInBackground: false, retry: false, staleTime: 0, gcTime: TRACKER_REFRESH_MS,
         // The view has one server lease. Returning to a cached page must register it again.
         refetchOnWindowFocus: query => query.state.dataUpdatedAt + TRACKER_REFRESH_MS <= Date.now(),
         refetchOnReconnect: true,
@@ -194,17 +202,19 @@ export function RsiTracker() {
     }, [columns, preferencesLoaded])
 
     const liveRsiUnavailable = rsi.data?.source === null
-    const rsiStale = rsi.isError || rsi.isPaused || (expiredRsiAt > 0 && expiredRsiAt === rsi.dataUpdatedAt)
+    const restoringRsi = rsi.data !== undefined && !rsi.isFetchedAfterMount
+    const rsiStale = restoringRsi || rsi.isError || rsi.isPaused || (expiredRsiAt > 0 && expiredRsiAt === rsi.dataUpdatedAt)
     const rsiTimedOut = rsi.error && "status" in rsi.error && rsi.error.status === 408
     const observedAt = useRsiClock(rsi.data, rsi.dataUpdatedAt)
     const resultRows = useMemo(() => trackerResultRows(tracked, rsi.data, filters, sort, !rsiStale, observedAt),
         [tracked, rsi.data, filters, sort, rsiStale, observedAt])
     const readiness = useMemo(() => summarizeRsiCells(tracked, rsi.data, columns, !rsiStale, observedAt), [tracked, rsi.data, columns, rsiStale, observedAt])
     const sessionEnded = market === "BIST" && tracked.length > 0 && tracked.every(symbol => rsi.data?.rows[symbol]?.session_ended)
-    const hasPrice = resultRows.some(symbol => (market === "BIST" ? quotes.data?.[`${symbol}.IS`]?.value : crypto.prices[symbol]?.price) != null
-        || rsi.data?.rows[symbol]?.last_price != null)
+    const opening = useMemo(() => trackerOpeningMilestones(resultRows, rsi.data, columns, !rsiStale, observedAt,
+        symbol => market === "BIST" ? quotes.data?.[`${symbol}.IS`]?.value : crypto.prices[symbol]?.price),
+    [resultRows, rsi.data, columns, rsiStale, observedAt, market, quotes.data, crypto.prices])
     useTrackerTiming(JSON.stringify([sessionKey, market, listId, symbolQuery, descending, page, columns]),
-        rsi.isFetchedAfterMount && rsi.isSuccess, hasPrice, resultRows.length > 0, readiness.numeric, readiness.total)
+        rsi.isFetchedAfterMount && rsi.isSuccess, resultRows.length > 0, opening, readiness)
     const filtering = filters.some(filter => filter.min.trim() || filter.max.trim())
     const skippedMembers = selectedList?.symbols.filter(item => item.market_type === market && !universe.includes(item.symbol)).length ?? 0
     const fetching = symbols.isFetching || watchlists.isFetching || rsi.isFetching || (market === "BIST" && quotes.isFetching)
@@ -273,7 +283,7 @@ export function RsiTracker() {
                 <span className="font-medium text-foreground">{sourceLabel}</span>
                 <span>RSI (14) · Kapanış</span>
                 {sessionEnded && <span className="text-neutral">BIST seansı kapalı</span>}
-                <span>Normal yenileme · {TRACKER_REFRESH_MS / 1000} sn</span>
+                <span>{readiness.waiting > 0 ? "RSI hazırlanıyor" : `RSI yenilemesi · ${TRACKER_REFRESH_MS / 1000} sn`}</span>
                 {tracked.length > 0 && <span className="tabular-nums" title="Son RSI yanıtının ekran alım saati">{lastUpdated ? `Son yenileme ${lastUpdated} TSİ` : "İlk RSI verisi bekleniyor"}</span>}
             </div>
         </div>

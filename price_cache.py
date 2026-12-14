@@ -6,12 +6,14 @@ OHLCV verilerini önbelleğe alarak API çağrılarını azaltır.
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import pandas as pd
 
+from infrastructure.providers.exchange_calendar import bist_cache_ttl
 from logger import get_logger
 from settings import settings
 
@@ -19,6 +21,7 @@ logger = get_logger(__name__)
 
 # Cache veritabanı
 CACHE_DB_PATH = Path(settings.cache_database_path)
+BIST_HISTORY_START = "01-01-2010"
 
 # Cache süreleri (saniye)
 CACHE_TTL = {
@@ -37,6 +40,9 @@ class PriceCache:
     def __init__(self):
         self._init_database()
         self._stats = {"hits": 0, "misses": 0}
+        self._stats_lock = Lock()
+        self._stats_day = datetime.now().date()
+        self._today_stats = {"hits": 0, "misses": 0}
         logger.info(f"PriceCache başlatıldı: {CACHE_DB_PATH}")
 
     def _get_connection(self) -> sqlite3.Connection:
@@ -64,6 +70,7 @@ class PriceCache:
     def _init_database(self) -> None:
         """Cache tablolarını oluşturur."""
         with self._get_cursor() as cursor:
+            cursor.execute("PRAGMA journal_mode=WAL").fetchone()
             # Ana cache tablosu
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS price_cache (
@@ -107,7 +114,7 @@ class PriceCache:
         Returns:
             DataFrame veya None (cache miss)
         """
-        expired_entry = False
+        expired_entry = None
         data_json = None
 
         with self._get_cursor() as cursor:
@@ -129,7 +136,7 @@ class PriceCache:
                     data_json = row["data_json"]
                 else:
                     # Expired entry flag
-                    expired_entry = True
+                    expired_entry = row["expires_at"]
 
         # Expired entry varsa ayrı context'te sil (SQLite locking önleme)
         if expired_entry:
@@ -137,29 +144,30 @@ class PriceCache:
                 cursor.execute(
                     """
                     DELETE FROM price_cache
-                    WHERE symbol = ? AND market_type = ?
+                    WHERE symbol = ? AND market_type = ? AND expires_at = ?
                 """,
-                    (symbol, market_type),
+                    (symbol, market_type, expired_entry),
                 )
 
         # Cache hit durumu
         if data_json:
-            self._stats["hits"] += 1
-            self._update_stats(hit=True)
-
             try:
                 data = json.loads(data_json)
-                df = pd.DataFrame(data)
+                # Older cache rows contain only the columns.
+                df = pd.DataFrame(data.get("columns") if "history_start" in data else data)
+                if "history_start" in data:
+                    df.attrs["history_start"] = data["history_start"]
+                    if data.get("source_hint"):
+                        df.attrs["source_hint"] = data["source_hint"]
                 df.index = pd.to_datetime(df.index)
+                self._update_stats("hits")
                 logger.debug(f"Cache hit: {symbol}")
                 return df
             except Exception as e:
                 logger.error(f"Cache parse hatası: {e}")
-                return None
 
         # Cache miss
-        self._stats["misses"] += 1
-        self._update_stats(hit=False)
+        self._update_stats("misses")
         logger.debug(f"Cache miss: {symbol}")
         return None
 
@@ -185,6 +193,8 @@ class PriceCache:
             # TTL hesapla
             if ttl_seconds is None:
                 ttl_seconds = CACHE_TTL.get(market_type, CACHE_TTL["default"])
+                if market_type == "BIST":
+                    ttl_seconds = bist_cache_ttl(datetime.now(UTC), ttl_seconds)
 
             expires_at = datetime.now() + timedelta(seconds=ttl_seconds)
 
@@ -192,6 +202,14 @@ class PriceCache:
             df_copy = df.copy()
             df_copy.index = df_copy.index.astype(str)
             data_json = df_copy.to_json()
+            if "history_start" in df.attrs:
+                data_json = json.dumps(
+                    {
+                        "columns": json.loads(data_json),
+                        "history_start": df.attrs["history_start"],
+                        "source_hint": df.attrs.get("source_hint"),
+                    }
+                )
 
             # Son tarih
             last_date = str(df.index[-1]) if len(df) > 0 else None
@@ -275,32 +293,15 @@ class PriceCache:
             logger.info(f"Tüm cache temizlendi: {deleted} entries")
             return deleted
 
-    def _update_stats(self, hit: bool) -> None:
-        """İstatistikleri günceller."""
-        today = datetime.now().date()
-
-        with self._get_cursor() as cursor:
-            if hit:
-                cursor.execute(
-                    """
-                    INSERT INTO cache_stats (stat_date, cache_hits)
-                    VALUES (?, 1)
-                    ON CONFLICT(stat_date) DO UPDATE SET
-                        cache_hits = cache_hits + 1,
-                        api_calls_saved = api_calls_saved + 1
-                """,
-                    (today,),
-                )
-            else:
-                cursor.execute(
-                    """
-                    INSERT INTO cache_stats (stat_date, cache_misses)
-                    VALUES (?, 1)
-                    ON CONFLICT(stat_date) DO UPDATE SET
-                        cache_misses = cache_misses + 1
-                """,
-                    (today,),
-                )
+    def _update_stats(self, name: str) -> None:
+        """Record this process's activity without acquiring a SQLite write lock."""
+        with self._stats_lock:
+            today = datetime.now().date()
+            if today != self._stats_day:
+                self._stats_day = today
+                self._today_stats = {"hits": 0, "misses": 0}
+            self._stats[name] += 1
+            self._today_stats[name] += 1
 
     def get_stats(self) -> dict[str, Any]:
         """Cache istatistiklerini döndürür."""
@@ -322,9 +323,12 @@ class PriceCache:
             )
             stat_row = cursor.fetchone()
 
-            hits = stat_row["cache_hits"] if stat_row else 0
-            misses = stat_row["cache_misses"] if stat_row else 0
-            saved = stat_row["api_calls_saved"] if stat_row else 0
+            with self._stats_lock:
+                recent = self._today_stats.copy() if today == self._stats_day else {}
+                session = self._stats.copy()
+            hits = (stat_row["cache_hits"] if stat_row else 0) + recent.get("hits", 0)
+            misses = (stat_row["cache_misses"] if stat_row else 0) + recent.get("misses", 0)
+            saved = (stat_row["api_calls_saved"] if stat_row else 0) + recent.get("hits", 0)
 
             hit_rate = (hits / (hits + misses) * 100) if (hits + misses) > 0 else 0
 
@@ -335,8 +339,8 @@ class PriceCache:
                 "today_misses": misses,
                 "hit_rate": hit_rate,
                 "api_calls_saved": saved,
-                "session_hits": self._stats["hits"],
-                "session_misses": self._stats["misses"],
+                "session_hits": session["hits"],
+                "session_misses": session["misses"],
             }
 
     def get_cached_symbols(self, market_type: str | None = None) -> list:
@@ -374,25 +378,33 @@ def cached_get_bist_data(symbol: str, start_date: str = "01-01-2015") -> pd.Data
     """
     from data_loader import get_bist_data, is_suspicious_bist_ohlcv
 
-    # Cache'e bak
-    cached = price_cache.get(symbol, "BIST")
-    if cached is not None:
-        if is_suspicious_bist_ohlcv(cached):
-            price_cache.invalidate(symbol, "BIST")
-            logger.warning(f"BIST cache invalidated (suspicious open profile): {symbol}")
-        else:
-            return cached
+    symbol = symbol.strip().upper().removesuffix(".IS")
+    start = datetime.strptime(start_date, "%d-%m-%Y").date()
+    requested_history_start = min(start, datetime.strptime(BIST_HISTORY_START, "%d-%m-%Y").date())
+    try:
+        cached = price_cache.get(symbol, "BIST")
+        if cached is not None and not cached.empty:
+            if is_suspicious_bist_ohlcv(cached):
+                price_cache.invalidate(symbol, "BIST")
+                logger.warning("BIST cache invalidated (suspicious open profile): %s", symbol)
+            elif (
+                cached.attrs.get("history_start", cached.index[0].date().isoformat())
+                <= start.isoformat()
+            ):
+                return cached.loc[start.isoformat() :]
+    except sqlite3.Error:
+        logger.warning("BIST cache read failed for %s; fetching history", symbol)
 
-    # API'den çek
-    df = get_bist_data(symbol, start_date, historical=True)
+    df = get_bist_data(symbol, requested_history_start.strftime("%d-%m-%Y"), historical=True)
 
     # Cache'e yaz
     if df is not None and not df.empty and not is_suspicious_bist_ohlcv(df):
+        df.attrs["history_start"] = requested_history_start.isoformat()
         price_cache.set(symbol, "BIST", df)
     elif df is not None and not df.empty:
         logger.warning(f"BIST cache write skipped (suspicious open profile): {symbol}")
 
-    return df
+    return df.loc[start.isoformat() :] if df is not None and not df.empty else df
 
 
 def cached_get_crypto_data(symbol: str, start_str: str = "6 years ago") -> pd.DataFrame | None:
@@ -403,7 +415,11 @@ def cached_get_crypto_data(symbol: str, start_str: str = "6 years ago") -> pd.Da
     from data_loader import get_crypto_data
 
     # Cache'e bak
-    cached = price_cache.get(symbol, "Kripto")
+    try:
+        cached = price_cache.get(symbol, "Kripto")
+    except sqlite3.Error:
+        logger.warning("Crypto cache read failed for %s; fetching history", symbol)
+        cached = None
     if cached is not None:
         return cached
 

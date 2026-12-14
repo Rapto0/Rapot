@@ -23,6 +23,10 @@ Son kaynak karşılaştırması: **12 Ekim 2026 / bot girişlerinin kaldırılma
   model metadata'sı üzerinden eklenir. Mevcut sinyal/trade satırlarına backfill
   uygulanmaz. Eski uygulamaya geri dönüş ek tabloları korur; kurallar eski
   imajda değerlendirilmez. [Alarm sözleşmesi](SERVER_ALARMS.md) yaşam döngüsünü açıklar.
+- `advanced_alarm_events.timeframe` yeni tetiklerde kuralın o andaki
+  periyodunu tutar. Eski tetikler `NULL` olarak okunur ve sembol grafiğine
+  bağlantı verir. Eklemeli güncelleme ve kayıt korunumu yerel SQLite ile
+  sınanır.
 - Borsapy araştırmaları: `research_workspaces` tablosu yöneticiye bağlı sorgu ve
   sanal portföy girdilerini tutar. Sağlayıcı sırları veya sonuçlar bu tabloya
   yazılmaz. Mevcut tablolara backfill uygulanmaz; önceki imaja dönüş ek tabloyu

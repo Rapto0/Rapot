@@ -5,40 +5,42 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Brain, Loader2, RefreshCw } from "lucide-react"
 
 import {
-  fetchAIAnalysis,
+  fetchAIAnalysis, fetchAnalysis,
+  type ApiAIAnalysisDetail,
   type ApiStrategyInspectorTimeframe,
   type StructuredAIAnalysisResponse,
 } from "@/lib/api/client"
-import { useRecentAnalyses, type AIAnalysis } from "@/lib/hooks/use-analyses"
+import { useRecentAnalyses } from "@/lib/hooks/use-analyses"
 import { StrategyInspectorPanel } from "@/components/indicators/strategy-inspector-panel"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn, getTimeAgo } from "@/lib/utils"
 import { usePrivateMarket } from "@/lib/hooks/use-private-market"
 import { ApiError } from "@/lib/api/core"
+import { analysisHref, analysisSymbol, archivedAnalysisContext, DEFAULT_ANALYSIS_CONTEXT, type AnalysisContext } from "@/lib/ai-analysis-context"
 
-type MarketType = "AUTO" | "BIST" | "Kripto"
-type StrategyType = "COMBO" | "HUNTER"
-type TimeframeType = "ALL" | "1D" | "1W" | "2W" | "3W" | "1M"
+type DisplayedAnalysis = { kind: "manual"; report: StructuredAIAnalysisResponse } | { kind: "archive"; report: ApiAIAnalysisDetail }
+type PendingAnalysis = { kind: "manual" | "archive"; controller: AbortController }
 
-export function AITerminal() {
+export function AITerminal({ initialContext = DEFAULT_ANALYSIS_CONTEXT }: { initialContext?: AnalysisContext } = {}) {
   const { allowed, sessionKey } = usePrivateMarket()
-  if (!allowed) return <section className="m-4 space-y-3 border border-border bg-surface p-4"><h1 className="text-xl font-semibold text-foreground">Manuel AI analizi</h1><p className="text-sm text-muted-foreground">Bu ekran yönetici oturumu gerektirir.</p><Link href="/login?next=%2Fai" className="text-sm text-primary underline">Giriş yap</Link></section>
-  return <ManualAITerminal key={sessionKey} />
+  const href = analysisHref(initialContext)
+  if (!allowed) return <section className="m-4 space-y-3 border border-border bg-surface p-4"><h1 className="text-xl font-semibold text-foreground">Manuel AI analizi</h1><p className="text-sm text-muted-foreground">Bu ekran yönetici oturumu gerektirir.</p><Link href={`/login?${new URLSearchParams({ next: href })}`} className="text-sm text-primary underline">Giriş yap</Link></section>
+  return <ManualAITerminal key={`${sessionKey}:${href}`} initialContext={initialContext} />
 }
 
-function ManualAITerminal() {
+function ManualAITerminal({ initialContext = DEFAULT_ANALYSIS_CONTEXT }: { initialContext?: AnalysisContext } = {}) {
   const { allowed } = usePrivateMarket()
-  const [symbol, setSymbol] = useState("")
-  const [marketType, setMarketType] = useState<MarketType>("AUTO")
-  const [strategy, setStrategy] = useState<StrategyType>("HUNTER")
-  const [timeframe, setTimeframe] = useState<TimeframeType>("ALL")
-  const [result, setResult] = useState<StructuredAIAnalysisResponse | null>(null)
+  const [context, setContext] = useState(initialContext)
+  const { symbol, market_type: marketType, strategy, timeframe } = context
+  const [result, setResult] = useState<DisplayedAnalysis | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const request = useRef<AbortController | null>(null)
-  useEffect(() => () => request.current?.abort(), [])
+  const [loadingArchive, setLoadingArchive] = useState<number | null>(null)
+  const request = useRef<PendingAnalysis | null>(null)
+  const resultHeading = useRef<HTMLHeadingElement | null>(null)
+  useEffect(() => () => request.current?.controller.abort(), [])
 
   const recentAnalysesQuery = useRecentAnalyses(16)
 
@@ -52,43 +54,40 @@ function ManualAITerminal() {
 
   const refreshPageData = () => recentAnalysesQuery.refetch()
 
-  const runAnalysis = async () => {
-    const normalizedSymbol = symbol.trim().toUpperCase()
+  const runAnalysis = async (selection = context) => {
+    const normalizedSymbol = analysisSymbol(selection.symbol)
     if (!allowed || request.current) return
     if (!normalizedSymbol) {
-      setError("Sembol girin.")
+      setError("Geçerli bir sembol girin.")
       return
     }
 
     const controller = new AbortController()
-    request.current = controller
+    const pending: PendingAnalysis = { kind: "manual", controller }
+    request.current = pending
     setIsLoading(true)
     setError(null)
     setNotice(null)
     try {
-      const analysis = await fetchAIAnalysis({
-        symbol: normalizedSymbol,
-        market_type: marketType,
-        strategy,
-        timeframe,
-      }, controller.signal)
-      if (request.current === controller && !controller.signal.aborted) {
+      const analysis = await fetchAIAnalysis({ ...selection, symbol: normalizedSymbol }, controller.signal)
+      if (request.current === pending && !controller.signal.aborted) {
         const modelError = analysis.structured_analysis.error_code
         if (modelError) {
           setError(modelError === "timeout" ? "AI modeli zamanında yanıt vermedi." : "AI modeli kullanılabilir bir sonuç üretemedi.")
         } else {
-          setResult(analysis)
+          setResult({ kind: "manual", report: analysis })
+          void recentAnalysesQuery.refetch()
         }
       }
     } catch (analysisError) {
-      if (request.current === controller && !controller.signal.aborted) {
+      if (request.current === pending && !controller.signal.aborted) {
         const message = analysisError instanceof Error ? analysisError.message : "AI analizi alınamadı."
         if (analysisError instanceof ApiError && analysisError.status === 408) setError("Analiz isteği zaman aşımına uğradı.")
         else if (analysisError instanceof ApiError && analysisError.status === 400) setError(`Teknik veri veya istek doğrulanamadı. ${message}`)
         else setError(message)
       }
     } finally {
-      if (request.current === controller) {
+      if (request.current === pending) {
         request.current = null
         if (!controller.signal.aborted) setIsLoading(false)
       }
@@ -96,21 +95,73 @@ function ManualAITerminal() {
   }
 
   const cancelAnalysis = () => {
-    request.current?.abort()
+    const pending = request.current
+    pending?.controller.abort()
     request.current = null
     setIsLoading(false)
-    setNotice("Analiz sonucunu bekleme iptal edildi.")
+    setLoadingArchive(null)
+    setNotice(pending?.kind === "archive" ? "Arşiv kaydını bekleme iptal edildi." : "Analiz sonucunu bekleme iptal edildi.")
   }
 
-  const loadAnalysisContext = (analysis: AIAnalysis) => {
-    setSymbol(analysis.symbol)
-    setMarketType(analysis.marketType)
-    setStrategy(resolveAnalysisStrategy(analysis.scenarioName))
-    setTimeframe("ALL")
+  const openArchive = async (id: number) => {
+    if (!allowed || request.current?.kind === "manual") return
+    if (!request.current && result?.kind === "archive" && result.report.id === id) {
+      resultHeading.current?.focus()
+      return
+    }
+    request.current?.controller.abort()
+    const controller = new AbortController()
+    const pending: PendingAnalysis = { kind: "archive", controller }
+    request.current = pending
+    setLoadingArchive(id)
+    setError(null)
+    setNotice(null)
+    try {
+      const archive = await fetchAnalysis(id, controller.signal)
+      if (request.current !== pending || controller.signal.aborted) return
+      if (archive.signal_id !== null) {
+        setError("Bu kayıt manuel analiz arşivinde bulunamadı.")
+        return
+      }
+      const savedContext = archivedAnalysisContext(archive)
+      if (savedContext) setContext(savedContext)
+      else {
+        const symbol = analysisSymbol(archive.symbol)
+        const market = archive.market_type
+        if (symbol && (market === "BIST" || market === "Kripto")) {
+          setContext(current => ({ ...current, symbol, market_type: market }))
+        }
+      }
+      setResult({ kind: "archive", report: archive })
+    } catch (archiveError) {
+      if (request.current === pending && !controller.signal.aborted) {
+        setError(archiveError instanceof ApiError && archiveError.status === 404
+          ? "Arşiv kaydı bulunamadı. Listeyi yenileyin."
+          : "Arşiv kaydı açılamadı. Yeniden deneyin.")
+      }
+    } finally {
+      if (request.current === pending) {
+        request.current = null
+        setLoadingArchive(null)
+      }
+    }
   }
 
-  const structured = result?.structured_analysis ?? null
-  const inspectionRows = result?.inspection.timeframes ?? []
+  const archive = result?.kind === "archive" ? result.report : null
+  const manual = result?.kind === "manual" ? result.report : null
+  const savedContext = archive && archivedAnalysisContext(archive)
+  const structured = result?.report.structured_analysis ?? null
+  const inspectionRows = manual?.inspection.timeframes ?? archive?.archived_timeframes ?? []
+  const reportTime = manual?.updated_at ?? archive?.created_at
+  const reportStrategy = manual?.strategy ?? savedContext?.strategy
+  const reportTimeframe = manual?.timeframe ?? savedContext?.timeframe
+  const confidence = structured?.confidence_score ?? archive?.confidence_score
+  const risk = structured?.risk_level ?? archive?.risk_level
+  const sentiment = structured?.sentiment_label ?? archive?.sentiment_label
+  const archiveId = archive?.id
+  useEffect(() => {
+    if (archiveId !== undefined) resultHeading.current?.focus()
+  }, [archiveId])
   const isRefreshing = recentAnalysesQuery.isFetching
   const recent = (recentAnalysesQuery.data ?? []).filter(analysis => analysis.signalId === null)
 
@@ -164,7 +215,8 @@ function ManualAITerminal() {
               <Input
                 aria-label="Analiz sembolü"
                 value={symbol}
-                onChange={(event) => setSymbol(event.target.value.toUpperCase())}
+                onChange={(event) => setContext({ ...context, symbol: event.target.value.toUpperCase() })}
+                maxLength={20}
                 placeholder="THYAO veya BTCUSDT"
                 className="min-h-11 text-base uppercase sm:text-xs"
                 onKeyDown={(event) => {
@@ -178,7 +230,7 @@ function ManualAITerminal() {
               <select
                 aria-label="Gösterge"
                 value={strategy}
-                onChange={(event) => setStrategy(event.target.value as StrategyType)}
+                onChange={(event) => setContext({ ...context, strategy: event.target.value as AnalysisContext["strategy"] })}
                 className="min-h-11 border border-border bg-base px-2 text-base text-foreground outline-none sm:text-xs"
               >
                 <option value="HUNTER">HUNTER</option>
@@ -188,7 +240,7 @@ function ManualAITerminal() {
               <select
                 aria-label="Piyasa"
                 value={marketType}
-                onChange={(event) => setMarketType(event.target.value as MarketType)}
+                onChange={(event) => setContext({ ...context, market_type: event.target.value as AnalysisContext["market_type"] })}
                 className="min-h-11 border border-border bg-base px-2 text-base text-foreground outline-none sm:text-xs"
               >
                 <option value="AUTO">AUTO</option>
@@ -199,7 +251,7 @@ function ManualAITerminal() {
               <select
                 aria-label="Periyot"
                 value={timeframe}
-                onChange={(event) => setTimeframe(event.target.value as TimeframeType)}
+                onChange={(event) => setContext({ ...context, timeframe: event.target.value as AnalysisContext["timeframe"] })}
                 className="min-h-11 border border-border bg-base px-2 text-base text-foreground outline-none sm:text-xs"
               >
                 <option value="ALL">Tüm Periyotlar</option>
@@ -214,8 +266,8 @@ function ManualAITerminal() {
                 type="button"
                 variant="outline"
                 className="min-h-11 text-xs"
-                onClick={runAnalysis}
-                disabled={isLoading || !allowed}
+                onClick={() => runAnalysis()}
+                disabled={isLoading || loadingArchive !== null || !allowed}
                 aria-busy={isLoading}
               >
                 {isLoading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Brain className="mr-1.5 h-3.5 w-3.5" />}
@@ -229,6 +281,10 @@ function ManualAITerminal() {
             <p>{result ? "Analiz hazırlanıyor. Önceki sonuç aşağıda gösteriliyor." : "Veri ve model yanıtı bekleniyor…"}</p>
             <Button type="button" variant="outline" size="sm" onClick={cancelAnalysis}>Beklemeyi iptal et</Button>
           </div>}
+          {loadingArchive !== null && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border border-border bg-surface px-3 py-2 text-xs">
+            <p>Arşiv kaydı açılıyor…</p>
+            <Button type="button" variant="outline" size="sm" onClick={cancelAnalysis}>Beklemeyi iptal et</Button>
+          </div>}
           {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
           {error ? (
             <section role="alert" className="border border-[rgba(239,68,68,0.35)] bg-surface px-3 py-3 text-xs text-loss">
@@ -236,7 +292,7 @@ function ManualAITerminal() {
             </section>
           ) : null}
 
-          {!result && !error && !isLoading ? (
+          {!result && !error && !isLoading && loadingArchive === null ? (
             <section className="border border-dashed border-border bg-surface px-4 py-12">
               <div className="label-uppercase">Hazır</div>
               <div className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
@@ -246,72 +302,76 @@ function ManualAITerminal() {
             </section>
           ) : null}
 
-          {result && structured ? (
+          {result ? (
             <>
               <section className="grid gap-3 xl:grid-cols-[minmax(0,1.45fr)_320px]">
                 <div className="border border-border bg-surface p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
                     <div>
-                      <div className="label-uppercase">AI çıktısı</div>
+                      <h2 ref={resultHeading} tabIndex={-1} className="label-uppercase scroll-mt-24">{archive ? "Arşiv kaydı" : "AI çıktısı"}</h2>
                       <div className="mt-1 flex items-center gap-2">
-                        <span className={cn("signal-badge", toneClass(toneFromLabel(structured.sentiment_label)))}>
-                          {structured.sentiment_label}
-                        </span>
-                        <span className="mono-numbers text-sm text-foreground">
-                          Güven {structured.confidence_score}
-                        </span>
-                        <span className="mono-numbers text-sm text-muted-foreground">
-                          Risk {structured.risk_level}
-                        </span>
+                        {sentiment && <span className={cn("signal-badge", toneClass(toneFromLabel(sentiment)))}>{sentiment}</span>}
+                        {confidence != null && <span className="mono-numbers text-sm text-foreground">Güven {confidence}</span>}
+                        {risk && <span className="mono-numbers text-sm text-muted-foreground">Risk {risk}</span>}
                       </div>
                     </div>
                     <div className="text-right text-[10px] text-muted-foreground">
-                      <div>{result.symbol} / {result.market_type}</div>
-                      <div>{result.strategy} · {timeframeLabel(result.timeframe)}</div>
-                      <div>Analiz zamanı {new Date(result.updated_at).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}</div>
+                      <div>{result.report.symbol} / {result.report.market_type}</div>
+                      {reportStrategy && reportTimeframe && <div>{reportStrategy} · {timeframeLabel(reportTimeframe)}</div>}
+                      {reportTime && Number.isFinite(Date.parse(reportTime)) && <div>Analiz zamanı {new Date(reportTime).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}</div>}
+                      {savedContext && <Button type="button" size="sm" variant="outline" className="mt-2 min-h-10"
+                        disabled={isLoading || loadingArchive !== null} onClick={() => runAnalysis(savedContext)}>Yeniden yorumla</Button>}
                     </div>
                   </div>
 
-                  <div className="mt-4 max-w-4xl text-sm leading-7 text-foreground">
-                    {structured.explanation}
+                  <div className="mt-4 max-w-4xl whitespace-pre-wrap break-words text-sm leading-7 text-foreground">
+                    {structured?.explanation ?? archive?.analysis_text}
                   </div>
 
-                  <div className="mt-4 grid gap-2">
+                  {structured && structured.summary.length > 0 && <ul className="mt-4 grid gap-2">
                     {structured.summary.map((item, index) => (
-                      <div
+                      <li
                         key={`${item}:${index}`}
-                        className="border border-[rgba(255,255,255,0.04)] bg-base px-3 py-2 text-xs text-foreground"
+                        className="whitespace-pre-wrap break-words border border-[rgba(255,255,255,0.04)] bg-base px-3 py-2 text-xs text-foreground"
                       >
                         {item}
-                      </div>
+                      </li>
                     ))}
-                  </div>
+                  </ul>}
                 </div>
 
-                <div className="space-y-3">
+                {(structured || archive?.provider || archive?.model) && <div className="min-w-0 space-y-3">
                   <section className="border border-border bg-surface p-3">
                     <div className="label-uppercase">Model izi</div>
                     <div className="mt-3 grid gap-2">
-                      <MetricRow label="Provider" value={structured.provider || "--"} />
-                      <MetricRow label="Model" value={structured.model || "--"} />
-                      <MetricRow label="Prompt" value={structured.prompt_version || "--"} />
-                      <MetricRow label="Teknik bias" value={`${structured.technical_view.bias} / ${structured.technical_view.strength}`} />
-                      <MetricRow label="Haber bias" value={`${structured.news_view.bias} / ${structured.news_view.strength}`} />
-                      <MetricRow label="Başlık" value={`${structured.news_view.headline_count}`} />
+                      <MetricRow label="Sağlayıcı" value={structured?.provider || archive?.provider || "—"} />
+                      <MetricRow label="Model" value={structured?.model || archive?.model || "—"} />
+                      <MetricRow label="Prompt" value={structured?.prompt_version || archive?.prompt_version || "—"} />
+                      {structured && <>
+                        <MetricRow label="Teknik görüş" value={`${structured.technical_view.bias} / ${structured.technical_view.strength}`} />
+                        <MetricRow label="Haber görüşü" value={`${structured.news_view.bias} / ${structured.news_view.strength}`} />
+                        <MetricRow label="Başlık" value={`${structured.news_view.headline_count}`} />
+                      </>}
                     </div>
                   </section>
 
-                  <section className="border border-border bg-surface p-3">
+                  {structured && <section className="border border-border bg-surface p-3">
                     <div className="label-uppercase">Seviye matrisi</div>
                     <div className="mt-3 grid gap-2 lg:grid-cols-2 xl:grid-cols-1">
                       <LevelCluster title="Destek" values={structured.key_levels.support} tone="profit" />
                       <LevelCluster title="Direnç" values={structured.key_levels.resistance} tone="loss" />
                     </div>
-                  </section>
-                </div>
+                  </section>}
+                  {!!structured?.technical_view.conflicts.length && <section className="border border-border bg-surface p-3">
+                    <div className="label-uppercase">Teknik ayrışmalar</div>
+                    <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                      {structured.technical_view.conflicts.map((item, index) => <li key={index} className="whitespace-pre-wrap break-words">{item}</li>)}
+                    </ul>
+                  </section>}
+                </div>}
               </section>
 
-              <section className="border border-border bg-surface">
+              {inspectionRows.length > 0 && <section className="border border-border bg-surface">
                 <div className="border-b border-border px-3 py-2">
                   <span className="label-uppercase">Periyot matrisi</span>
                 </div>
@@ -320,7 +380,7 @@ function ManualAITerminal() {
                     <TimeframeMatrixCard key={timeframeRow.code} timeframe={timeframeRow} />
                   ))}
                 </div>
-              </section>
+              </section>}
             </>
           ) : null}
         </div>
@@ -343,13 +403,16 @@ function ManualAITerminal() {
                   <button
                     key={analysis.id}
                     type="button"
-                    onClick={() => loadAnalysisContext(analysis)}
-                    className="block w-full border-b border-[rgba(255,255,255,0.04)] px-3 py-2 text-left last:border-b-0 hover:bg-raised"
+                    onClick={() => openArchive(analysis.id)}
+                    disabled={isLoading}
+                    aria-pressed={archive?.id === analysis.id}
+                    aria-busy={loadingArchive === analysis.id}
+                    className="block w-full border-b border-[rgba(255,255,255,0.04)] px-3 py-2 text-left last:border-b-0 hover:bg-raised aria-pressed:bg-raised"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="truncate text-xs font-semibold text-foreground">
-                          {analysis.scenarioName || analysis.symbol}
+                          {analysis.symbol}{analysis.scenarioName ? ` · ${analysis.scenarioName}` : ""}
                         </div>
                         <div className="mt-1 text-[10px] text-muted-foreground">
                           {analysis.model || "--"}
@@ -370,7 +433,7 @@ function ManualAITerminal() {
           </section>
         </aside>
       </section>
-      <details className="border border-border bg-surface p-3"><summary className="cursor-pointer text-sm font-medium text-foreground">Göstergeleri AI olmadan incele</summary><div className="mt-3"><StrategyInspectorPanel selectedSymbol={symbol} selectedMarketType={marketType === "AUTO" ? null : marketType} /></div></details>
+      <details className="border border-border bg-surface p-3"><summary className="cursor-pointer text-sm font-medium text-foreground">Göstergeleri AI olmadan incele</summary><div className="mt-3"><StrategyInspectorPanel key={`${symbol}:${marketType}:${strategy}`} selectedSymbol={symbol} selectedMarketType={marketType === "AUTO" ? null : marketType} selectedStrategy={strategy} /></div></details>
     </div>
   )
 }
@@ -398,7 +461,7 @@ function MetricRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-3 border border-[rgba(255,255,255,0.04)] bg-base px-2 py-2 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <span className="mono-numbers text-right text-foreground">{value}</span>
+      <span className="mono-numbers min-w-0 break-all text-right text-foreground">{value}</span>
     </div>
   )
 }
@@ -492,10 +555,6 @@ function toneClass(tone: "profit" | "loss" | "neutral") {
   if (tone === "profit") return "signal-buy"
   if (tone === "loss") return "signal-sell"
   return "bg-[rgba(245,158,11,0.12)] text-[var(--neutral)]"
-}
-
-function resolveAnalysisStrategy(value: string) {
-  return value.toUpperCase().includes("HUNTER") ? "HUNTER" : "COMBO"
 }
 
 function formatTimeframePrice(value: number | string | null): string {

@@ -25,8 +25,12 @@ export function paintPriceBars(
     }
     if (sameSelection && !previous.length && !next.length) return
     const visible = sameSelection && previous.length ? scale.getVisibleRange() : null
+    const prepend = visible && next.length > previous.length
+        ? next.findIndex(bar => bar.time === previous[0].time) : 0
+    const logical = prepend > 0 ? scale.getVisibleLogicalRange() : null
     series.setData(next)
     if (!next.length) return
-    if (visible) scale.setVisibleRange(visible)
+    if (logical) scale.setVisibleLogicalRange({ from: logical.from + prepend, to: logical.to + prepend })
+    else if (visible) scale.setVisibleRange(visible)
     else scale.fitContent()
 }

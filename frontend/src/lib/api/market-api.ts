@@ -12,9 +12,10 @@ export async function fetchCandles(
     marketType: string = 'BIST',
     timeframe: string = '1d',
     limit: number = 500,
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; before?: number } = {}
 ): Promise<CandlesResponse> {
     const params = new URLSearchParams({ market_type: marketType, timeframe, limit: String(limit) });
+    if (options.before !== undefined) params.set("before", String(options.before));
     return fetchApi<CandlesResponse>(
         `${API_BASE_URL}/candles/${encodeURIComponent(symbol)}?${params}`,
         options

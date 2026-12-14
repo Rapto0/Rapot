@@ -24,7 +24,7 @@ class AlarmSymbol(BaseModel):
         self.symbol = self.symbol.strip().upper()
         if self.market_type == "BIST" and self.symbol.endswith(".IS"):
             self.symbol = self.symbol[:-3]
-        pattern = r"[A-Z0-9]{1,20}" if self.market_type == "BIST" else r"[A-Z0-9]{2,20}USDT"
+        pattern = r"[A-Z0-9]{1,20}" if self.market_type == "BIST" else r"[A-Z0-9]{1,20}USDT"
         if not re.fullmatch(pattern, self.symbol):
             raise ValueError("Geçersiz sembol; yalnız harf ve rakam kullanın.")
         return self

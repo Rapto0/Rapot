@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -19,8 +21,10 @@ class BistDataUnavailable(RuntimeError):
 
 
 class NativeMarketProvider:
-    def __init__(self, *, client_factory: Callable | None = None):
+    def __init__(self, *, client_factory: Callable | None = None, gateway=None, loop=None):
         self._client_factory = client_factory
+        self._gateway = gateway
+        self._loop = loop
         self._clients: dict[threading.Thread, Any] = {}
         self._clients_lock = threading.Lock()
         self._share_universe = share_universe()
@@ -103,6 +107,21 @@ class NativeMarketProvider:
     def history(self, symbol: str, market_type: str, timeframe: str) -> pd.DataFrame:
         if market_type == "BIST":
             raise BistDataUnavailable("BIST mumları için veri kaynağı yapılandırılmadı.")
+        if self._gateway is not None:
+            future = asyncio.run_coroutine_threadsafe(
+                self._gateway.candles(symbol, timeframe, 500), self._loop
+            )
+            try:
+                rows = future.result(timeout=45)
+            finally:
+                future.cancel()
+            frame = pd.DataFrame(
+                rows, columns=["time", "open", "high", "low", "close", "volume"]
+            ).set_index("time")
+            frame.index = pd.to_datetime(frame.index, utc=True)
+            frame.rename(columns=str.title, inplace=True)
+            frame.attrs.update(source="binance", timeframe=timeframe)
+            return frame
         interval = {"1wk": "1w", "1mo": "1M"}.get(timeframe, timeframe)
         raw = self._public_request("get_klines", symbol=symbol, interval=interval, limit=500)
         frame = pd.DataFrame(
@@ -116,6 +135,14 @@ class NativeMarketProvider:
         return frame
 
     def crypto_quotes(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+        if self._gateway is not None:
+            return {
+                symbol: {
+                    "price": quote["latest_price"],
+                    "source_timestamp": datetime.fromisoformat(quote["observed_at"]).timestamp(),
+                }
+                for symbol, quote in self._gateway.metrics(symbols).items()
+            }
         # One bounded batch; closeTime is a provider timestamp, not polling time.
         raw = self._public_request("get_ticker", symbols=symbols)
         return {

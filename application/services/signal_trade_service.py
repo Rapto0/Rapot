@@ -3,9 +3,16 @@ from __future__ import annotations
 from typing import Any
 
 from infrastructure.repositories.signal_trade_repository import (
+    get_open_trade_exposure as repo_get_open_trade_exposure,
+)
+from infrastructure.repositories.signal_trade_repository import (
     get_trade_stats_aggregate as repo_get_trade_stats_aggregate,
 )
 from infrastructure.repositories.signal_trade_repository import list_trades as repo_list_trades
+
+
+def get_open_trade_exposure() -> list[dict[str, Any]]:
+    return repo_get_open_trade_exposure()
 
 
 def list_trades(*, symbol: str | None, status: str | None, limit: int) -> list[dict[str, Any]]:
@@ -27,7 +34,7 @@ def list_trades(*, symbol: str | None, status: str | None, limit: int) -> list[d
     ]
 
 
-def get_trade_stats_summary() -> dict[str, int | float]:
+def get_trade_stats_summary() -> dict[str, Any]:
     stats = repo_get_trade_stats_aggregate()
     closed_trades = int(stats["closed_trades"])
     winning_trades = int(stats["winning_trades"])
@@ -38,5 +45,6 @@ def get_trade_stats_summary() -> dict[str, int | float]:
         "open_trades": int(stats["open_trades"]),
         "closed_trades": closed_trades,
         "total_pnl": float(stats["total_pnl"]),
+        "realized_pnl_by_currency": {"TRY": stats["realized_try"], "USDT": stats["realized_usdt"]},
         "win_rate": round(float(win_rate), 2),
     }

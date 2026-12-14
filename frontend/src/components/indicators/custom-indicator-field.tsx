@@ -49,7 +49,7 @@ export function CustomIndicatorField({ value, onChange, label }: { value: FieldR
                 <p>Bildirim sıklığını alarmın tekrar ayarı belirler. Eksik veri alarm üretmez.</p>
             </div>
             <p className="text-xs text-muted-foreground">{customPolicyLabel(spec.base_policy)}</p>
-            <CustomIndicatorInputs spec={spec} value={value.inputs ?? {}} onChange={inputs => onChange({ ...value, inputs })} prefix={label} />
+            <CustomIndicatorInputs spec={spec} value={value.inputs ?? {}} onChange={inputs => onChange({ ...value, inputs })} prefix={label} layered />
         </>}
     </div>
 }

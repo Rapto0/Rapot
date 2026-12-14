@@ -18,8 +18,11 @@ def list_ai_analyses(
     symbol: str | None,
     market_type: str | None,
     limit: int,
+    manual_only: bool = False,
 ) -> list[Any]:
-    return repo_list_ai_analyses(symbol=symbol, market_type=market_type, limit=limit)
+    return repo_list_ai_analyses(
+        symbol=symbol, market_type=market_type, limit=limit, manual_only=manual_only
+    )
 
 
 def get_ai_analysis_by_id(analysis_id: int) -> Any | None:

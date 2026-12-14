@@ -146,6 +146,9 @@ def _protect_sqlite() -> None:
         )
         if not is_memory and not path.is_relative_to(TEST_ROOT) and not is_coverage:
             pytest.fail("SQLite access outside the test sandbox is blocked.", pytrace=False)
+        # The sandbox closes tracked connections on the main thread after each test.
+        if len(args) < 4:
+            kwargs.setdefault("check_same_thread", False)
         connection = original_connect(database, *args, **kwargs)
         _connections.append(connection)
         return connection

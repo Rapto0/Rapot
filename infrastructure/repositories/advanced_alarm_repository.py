@@ -148,6 +148,7 @@ def _event(row):
         "category",
         "symbol",
         "market_type",
+        "timeframe",
         "value",
         "bar_time",
         "observed_at",
@@ -432,7 +433,10 @@ def apply_batch(changes):
     """One transaction; reject stale revisions before state or event changes."""
     if not changes:
         return set()
+    from application.services.alarm_notifications import publish
+
     accepted = set()
+    notices = []
     with get_session_factory()() as session:
         _write(session)
         rule_ids = {item["key"][0] for item in changes}
@@ -489,28 +493,48 @@ def apply_batch(changes):
                         status, error = "failed", "Bildirim kuyruğu dolu; bu olay teslim edilmedi."
                     if status == "pending":
                         pending += 1
-                    session.add(
-                        Event(
-                            owner=rule.owner,
-                            rule_id=rule.id,
-                            revision=rule.revision,
-                            rule_name=rule.name,
-                            category=rule.category,
-                            symbol=key[2],
-                            market_type=key[3],
-                            observation_id=event["observation_id"],
-                            value=event.get("value"),
-                            values_json=json.dumps(event.get("values", {}), allow_nan=False),
-                            bar_time=event.get("bar_time"),
-                            observed_at=event.get("observed_at"),
-                            created_at=utc_now_naive(),
-                            delivery_status=status,
-                            delivery_error=error,
-                        )
+                    record = Event(
+                        owner=rule.owner,
+                        rule_id=rule.id,
+                        revision=rule.revision,
+                        rule_name=rule.name,
+                        category=rule.category,
+                        symbol=key[2],
+                        market_type=key[3],
+                        timeframe=rule.timeframe,
+                        observation_id=event["observation_id"],
+                        value=event.get("value"),
+                        values_json=json.dumps(event.get("values", {}), allow_nan=False),
+                        bar_time=event.get("bar_time"),
+                        observed_at=event.get("observed_at"),
+                        created_at=utc_now_naive(),
+                        delivery_status=status,
+                        delivery_error=error,
                     )
+                    session.add(record)
+                    notices.append(record)
                     rule.last_triggered_at = state.last_triggered_at
             accepted.add(key)
+        if notices:
+            session.flush()
+        messages = [
+            (
+                r.owner,
+                {
+                    "id": r.id,
+                    "engine": "advanced",
+                    "rule_id": r.rule_id,
+                    "symbol": r.symbol,
+                    "market": r.market_type,
+                    "timeframe": r.timeframe,
+                    "rule_name": r.rule_name,
+                },
+            )
+            for r in notices
+        ]
         session.commit()
+    for owner, message in messages:
+        publish(owner, message)
     return accepted
 
 

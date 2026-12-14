@@ -1,0 +1,315 @@
+"""Read-only Binance Spot market access shared by the terminal API."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+from collections import defaultdict
+from datetime import UTC, datetime
+from time import monotonic
+
+import httpx
+
+from websocket_manager import normalize_stream_symbol, ws_manager
+
+
+class BinanceUnavailable(Exception):
+    """The upstream cannot currently service a market-data request."""
+
+
+class BinanceSymbolUnavailable(ValueError):
+    """Binance did not recognize the requested Spot symbol."""
+
+
+class BinanceMarketGateway:
+    def __init__(self, stream=ws_manager):
+        self.stream = stream
+        self._client: httpx.AsyncClient | None = None
+        self._tokens = 4.0
+        self._updated = monotonic()
+        self._blocked_until = 0.0
+        self._failures = 0
+        self._catalog = None
+        self._catalog_until = 0.0
+        self._catalog_lock = None
+
+    async def close(self):
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+        self._catalog_lock = None
+
+    async def symbol_catalog(self):
+        if self._catalog is not None and monotonic() < self._catalog_until:
+            return self._catalog
+        if self._catalog_lock is None:
+            self._catalog_lock = asyncio.Lock()
+        async with self._catalog_lock:
+            if self._catalog is not None and monotonic() < self._catalog_until:
+                return self._catalog
+            payload = await self._request(
+                "/api/v3/exchangeInfo",
+                {"permissions": "SPOT", "showPermissionSets": "false", "symbolStatus": "TRADING"},
+            )
+            metadata = {}
+            for row in payload["symbols"]:
+                if (
+                    row.get("quoteAsset") != "USDT"
+                    or row.get("status") != "TRADING"
+                    or not row.get("isSpotTradingAllowed")
+                ):
+                    continue
+                tick = next(
+                    (
+                        f.get("tickSize")
+                        for f in row["filters"]
+                        if f.get("filterType") == "PRICE_FILTER"
+                    ),
+                    None,
+                )
+                metadata[row["symbol"]] = {
+                    "baseAsset": row["baseAsset"],
+                    "quoteAsset": row["quoteAsset"],
+                    "tickSize": tick,
+                }
+            self._catalog = {
+                "count": len(metadata),
+                "symbols": sorted(metadata),
+                "metadata": metadata,
+            }
+            self._catalog_until = monotonic() + 3600
+            return self._catalog
+
+    async def _request(self, path, params):
+        # One event loop owns admission. No await between refill and debit.
+        while True:
+            now = monotonic()
+            if now < self._blocked_until:
+                raise BinanceUnavailable("Binance erişimi geçici olarak beklemede.")
+            self._tokens = min(4.0, self._tokens + (now - self._updated) * 4)
+            self._updated = now
+            if self._tokens >= 1:
+                self._tokens -= 1
+                break
+            await asyncio.sleep((1 - self._tokens) / 4)
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url="https://data-api.binance.vision",
+                timeout=8,
+                limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
+            )
+        try:
+            response = await self._client.get(path, params=params)
+            if response.status_code in (418, 429):
+                retry = response.headers.get("Retry-After", "")
+                delay = (
+                    int(retry) if retry.isascii() and retry.isdigit() and len(retry) < 10 else 60
+                )
+                self._blocked_until = max(self._blocked_until, monotonic() + max(1, delay))
+                raise BinanceUnavailable("Binance istek kotası doldu.")
+            if response.status_code == 400:
+                error = response.json()
+                if isinstance(error, dict) and error.get("code") == -1121:
+                    raise BinanceSymbolUnavailable("Binance sembolü bulunamadı.")
+            response.raise_for_status()
+            payload = response.json()
+        except BinanceSymbolUnavailable:
+            raise
+        except (httpx.HTTPError, ValueError) as exc:
+            self._failures += 1
+            if self._failures >= 3:
+                self._blocked_until = max(self._blocked_until, monotonic() + 30)
+            raise BinanceUnavailable("Binance piyasa verisi alınamadı.") from exc
+        self._failures = 0
+        return payload
+
+    def metrics(self, symbols):
+        output = {}
+        now = datetime.now(UTC)
+        for symbol in symbols:
+            row = self.stream.get_ticker(symbol)
+            if not row:
+                continue
+            age = (now - datetime.fromisoformat(row["timestamp"])).total_seconds()
+            if not 0 <= age <= 90:
+                continue
+            output[symbol] = {
+                "latest_price": row["price"],
+                "change_pct": row["priceChangePercent"],
+                "perf_7d": None,
+                "perf_30d": None,
+                "source": "binance_24h",
+                "observed_at": row["timestamp"],
+                "entitlement": "LIVE",
+            }
+        return output
+
+    async def native_klines(self, symbol, interval, count, end=None):
+        symbol = normalize_stream_symbol(symbol)
+        params = {"symbol": symbol, "interval": interval, "limit": count}
+        if end is not None:
+            params["endTime"] = end
+        page = await self._request("/api/v3/klines", params)
+        if not isinstance(page, list) or len(page) > count:
+            raise BinanceUnavailable("Binance mum sayfası geçersiz.")
+        if any(
+            not isinstance(row, list) or len(row) < 6 or type(row[0]) is not int or row[0] < 0
+            for row in page
+        ):
+            raise BinanceUnavailable("Binance mum biçimi geçersiz.")
+        if page and end is not None and page[-1][0] > end:
+            raise BinanceUnavailable("Binance mum sayfası geçersiz.")
+        return page
+
+    async def candles(self, symbol, timeframe, limit, before=None):
+        interval, factor = candle_interval(timeframe)
+        # The left edge may start in the middle of a derived interval.
+        pages = await self._history_pages(symbol, interval, limit * factor + factor - 1, before)
+        return self._aggregate(pages, interval, factor, limit, before)
+
+    async def candles_many(self, symbol, requests):
+        """Fetch each base interval once for the requested history in a seed batch."""
+        groups = defaultdict(list)
+        for timeframe, limit in requests.items():
+            interval, factor = candle_interval(timeframe)
+            groups[interval].append((timeframe, factor, limit))
+
+        async def fetch_group(interval, group):
+            count = max(limit * factor + factor - 1 for _, factor, limit in group)
+            try:
+                pages = await self._history_pages(symbol, interval, count, None)
+                return {
+                    timeframe: self._aggregate(pages, interval, factor, limit, None)
+                    for timeframe, factor, limit in group
+                }
+            except (BinanceUnavailable, BinanceSymbolUnavailable):
+                return {}
+
+        parts = await asyncio.gather(
+            *(fetch_group(interval, group) for interval, group in groups.items())
+        )
+        return {timeframe: bars for part in parts for timeframe, bars in part.items()}
+
+    async def _history_pages(self, symbol, interval, remaining, before):
+        end = before - 1 if before is not None else None
+        pages = []
+        while remaining:
+            count = min(1000, remaining)
+            page = await self.native_klines(symbol, interval, count, end)
+            if not page:
+                break
+            pages.append(page)
+            remaining -= len(page)
+            end = page[0][0] - 1
+            if len(page) < count:
+                break
+        return pages
+
+    @staticmethod
+    def _aggregate(pages, interval, factor, limit, before):
+        remaining = limit * factor + factor - 1
+        selected_pages = []
+        for page in pages:
+            if remaining <= 0:
+                break
+            selected_pages.append(page if len(page) <= remaining else page[-remaining:])
+            remaining -= len(page)
+        bars = []
+        last_open = -1
+        for page in reversed(selected_pages):
+            for row in page:
+                stamp = row[0]
+                if stamp <= last_open:
+                    raise BinanceUnavailable("Binance mum sırası geçersiz.")
+                last_open = stamp
+                start = group_start(stamp, interval, factor)
+                if before is not None and start >= before:
+                    continue
+                try:
+                    o, h, low, c, v = map(float, row[1:6])
+                except (ValueError, OverflowError, TypeError):
+                    raise BinanceUnavailable("Binance mum değeri geçersiz.") from None
+                if (
+                    not all(map(math.isfinite, (o, h, low, c, v)))
+                    or v < 0
+                    or not 0 < low <= min(o, c) <= max(o, c) <= h
+                ):
+                    raise BinanceUnavailable("Binance mum değeri geçersiz.")
+                if not bars or start != bars[-1][0]:
+                    # Skip a partial first group (listing or page boundary).
+                    if start != stamp:
+                        continue
+                    bars.append([start, o, h, low, c, v])
+                else:
+                    bar = bars[-1]
+                    bar[2] = max(bar[2], h)
+                    bar[3] = min(bar[3], low)
+                    bar[4] = c
+                    bar[5] += v
+        fmt = "%Y-%m-%d %H:%M" if interval.endswith(("h", "m")) else "%Y-%m-%d"
+        return [
+            {
+                "time": datetime.fromtimestamp(t / 1000, UTC).strftime(fmt),
+                "open": o,
+                "high": h,
+                "low": low,
+                "close": c,
+                "volume": v,
+            }
+            for t, o, h, low, c, v in bars[-limit:]
+        ]
+
+
+def candle_interval(timeframe):
+    native = {
+        "1m",
+        "3m",
+        "5m",
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "4h",
+        "6h",
+        "8h",
+        "12h",
+        "1d",
+        "3d",
+        "1w",
+        "1M",
+    }
+    if timeframe in native:
+        return timeframe, 1
+    derived = {
+        "18h": ("6h", 3),
+        "2d": ("1d", 2),
+        "4d": ("1d", 4),
+        "5d": ("1d", 5),
+        "6d": ("1d", 6),
+        "7d": ("1d", 7),
+        "1wk": ("1w", 1),
+        "2wk": ("1w", 2),
+        "3wk": ("1w", 3),
+        "1mo": ("1M", 1),
+        "2mo": ("1M", 2),
+        "3mo": ("1M", 3),
+    }
+    if timeframe not in derived:
+        raise ValueError("Desteklenmeyen Binance periyodu.")
+    return derived[timeframe]
+
+
+def group_start(stamp, interval, factor):
+    if factor == 1:
+        return stamp
+    if interval == "1M":
+        date = datetime.fromtimestamp(stamp / 1000, UTC)
+        index = (date.year - 1970) * 12 + date.month - 1
+        year, month = divmod(index - index % factor, 12)
+        return int(datetime(1970 + year, month + 1, 1, tzinfo=UTC).timestamp() * 1000)
+    unit = {"6h": 21_600_000, "1d": 86_400_000, "1w": 604_800_000}[interval]
+    anchor = 4 * 86_400_000 if interval == "1w" else 0
+    return stamp - (stamp - anchor) % (unit * factor)
+
+
+market_gateway = BinanceMarketGateway()

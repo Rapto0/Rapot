@@ -146,6 +146,9 @@ test('history groups edits, preserves lock/style/hide states, bounds memory and 
 
 function descendants(element) {
   if (!React.isValidElement(element)) return [];
+  if (typeof element.type === 'function' && element.type.name === 'ChartLeftDrawingRail') {
+    return [element, ...descendants(element.type(element.props))];
+  }
   return [element, ...React.Children.toArray(element.props.children).flatMap(descendants)];
 }
 const componentSource = read('../src/components/charts/chart-drawing-tools.tsx');
@@ -178,7 +181,8 @@ function harness(initialStorage = new Map(), hiddenTimeScale = false) {
     '@/lib/utils': { cn: (...v) => v.filter(Boolean).join(' ') },
     'lucide-react': new Proxy({}, { get: () => () => null }),
   };
-  const Component = load(componentSource, imports, globals).ChartDrawingTools;
+  const rail = load(read('../src/components/charts/chart-left-drawing-rail.tsx'), imports, globals);
+  const Component = load(componentSource, { ...imports, './chart-left-drawing-rail': rail }, globals).ChartDrawingTools;
   const timeScale = { width: () => hiddenTimeScale ? 0 : 400, height: () => hiddenTimeScale ? 0 : 20, coordinateToLogical: x => x / 10, logicalToCoordinate: l => l * 10,
     subscribeVisibleLogicalRangeChange(fn) { listeners.add(fn); }, unsubscribeVisibleLogicalRangeChange(fn) { listeners.delete(fn); } };
   const dom = { focus() {}, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }), clientHeight: 320, addEventListener() {}, removeEventListener() {} };
@@ -214,7 +218,10 @@ function harness(initialStorage = new Map(), hiddenTimeScale = false) {
 test('actual chart UI creates a two-point drawing, persists anchors, edits by dragging and undoes one transaction', () => {
   const h = harness();
   assert.equal(h.writes.length, 0, 'Hydration must not rewrite storage');
-  h.tool('trend'); h.point(10, 80); h.point(50, 60);
+  h.tool('trend');
+  assert.equal(h.find(node => node.props['aria-label'] === 'Çizim araçları ve nesneler'), undefined,
+    'Selecting a tool clears the chart surface for drawing on narrow screens');
+  h.point(10, 80); h.point(50, 60);
   assert.equal(h.saved().length, 1);
   assert.deepEqual(h.saved()[0].points, [{ time: 1060, price: 20 }, { time: 1300, price: 40 }]);
   const hit = h.find(node => node.type === 'g' && node.props.role === 'button');
@@ -228,6 +235,22 @@ test('actual chart UI creates a two-point drawing, persists anchors, edits by dr
   h.button('Çizimi yinele').props.onClick(); h.render();
   assert.equal(h.saved()[0].points[0].time, 1120);
   h.unmount(); assert.equal(h.listeners, 0); assert.equal(h.modes.at(-1), false);
+});
+
+test('left drawing rail filters tool names and exposes an accessible empty result', () => {
+  const h = harness();
+  const search = () => h.find(node => node.type === 'input' && node.props.placeholder?.startsWith('Araç ara'));
+  const catalog = () => descendants(h.tree).filter(node => node.type === 'button' &&
+    lib.DRAWING_TOOLS.some(tool => tool.hint === node.props.title));
+  assert.equal(catalog().length, 26);
+  search().props.onChange({ target: { value: '  Fibonacci ' } });
+  h.render();
+  assert.equal(catalog().length, 4);
+  search().props.onChange({ target: { value: 'xyz' } });
+  h.render();
+  assert.equal(catalog().length, 0);
+  assert.equal(h.find(node => node.props.role === 'status').props.children, 'Eşleşen çizim aracı yok.');
+  h.unmount();
 });
 test('actual UI supports three-anchor drawings, lock prevents drag/delete, and delete can be undone', () => {
   const h = harness(); h.tool('long'); h.point(10, 70); h.point(50, 50);
@@ -243,7 +266,9 @@ test('actual UI supports three-anchor drawings, lock prevents drag/delete, and d
 });
 test('actual UI cancels partial tools, captures freehand strokes, edits text and restores local drawings on remount', () => {
   const h = harness(); h.tool('triangle'); h.point(10, 80);
-  h.tree.props.onKeyDown({ key: 'Escape' }); h.render(); assert.equal(h.saved().length, 0);
+  let prevented = false;
+  h.tree.props.onKeyDown({ key: 'Escape', preventDefault() { prevented = true; } });
+  h.render(); assert.equal(h.saved().length, 0); assert.equal(prevented, true);
   h.tool('freehand'); h.point(10, 80);
   h.svg().props.onPointerMove(h.event(20, 70)); h.render(); h.svg().props.onPointerMove(h.event(30, 60)); h.render();
   h.svg().props.onPointerUp(); h.render(); assert.equal(h.saved()[0].points.length, 3);

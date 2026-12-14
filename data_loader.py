@@ -5,12 +5,11 @@ from datetime import datetime
 from io import StringIO
 
 import pandas as pd
-from isyatirimhisse import fetch_stock_data
 
 from application.services.bist_share_universe import share_universe
 from config import rate_limits, signal_guard_settings
 from infrastructure.time import utc_now_naive
-from isyatirim_ssl import ensure_isyatirim_ca_bundle
+from isyatirim_ssl import fetch_stock_data
 from logger import get_logger
 from settings import settings
 
@@ -574,8 +573,6 @@ def get_bist_data(
     """Read the legacy historical sources when a caller explicitly selects them."""
     if not historical:
         return None
-
-    ensure_isyatirim_ca_bundle()
 
     global _bist_force_yfinance_fallback
 

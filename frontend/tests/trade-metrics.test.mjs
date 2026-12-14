@@ -30,6 +30,7 @@ function loadSource(path, imports = {}) {
 
 const normalizers = loadSource('../src/lib/api/normalizers.ts');
 const metrics = loadSource('../src/lib/metric-display.ts');
+const valuation = loadSource('../src/lib/trade-valuation.ts');
 const trade = {
   id: 1, symbol: 'THYAO', market_type: 'BIST', direction: 'BUY',
   price: 100, quantity: 1, pnl: 50, status: 'CLOSED', created_at: '2026-09-10T10:00:00Z',
@@ -69,7 +70,16 @@ const sharedImports = {
   '@/components/ui/badge': { Badge: container },
 };
 
-function renderTrades(rawTrades, rawStats = undefined, session = adminSession) {
+const emptyFeed = { status: 'connected', prices: {}, receivedAtBySymbol: {}, sourceTimeBySymbol: {}, liveBySymbol: {} };
+function liveFeed(prices, now = Date.now()) {
+  const symbols = Object.keys(prices);
+  return { status: 'connected', prices: Object.fromEntries(symbols.map(s => [s, { price: prices[s] }])),
+    receivedAtBySymbol: Object.fromEntries(symbols.map(s => [s, now])),
+    sourceTimeBySymbol: Object.fromEntries(symbols.map(s => [s, now])),
+    liveBySymbol: Object.fromEntries(symbols.map(s => [s, true])), };
+}
+
+function renderTrades(rawTrades, rawStats = undefined, session = adminSession, { feed = emptyFeed, exposure, onWatch } = {}) {
   const page = loadSource('../src/app/trades/page.tsx', {
     ...sharedImports,
     'next/link': { __esModule: true, default: ({ children, ...props }) => React.createElement('a', props, children) },
@@ -78,15 +88,20 @@ function renderTrades(rawTrades, rawStats = undefined, session = adminSession) {
     '@/components/ui/kpi-ribbon': { KpiRibbon: ({ items }) => React.createElement('aside', null,
       items.map(item => React.createElement('span', { key: item.label, 'data-tone': item.tone }, `${item.label}: ${item.value}`))) },
     '@/components/ui/filter-chips': { FilterChips: () => null },
+    '@/components/trades/trade-analytics': { TradeAnalytics: () => null },
     '@/components/ui/table': Object.fromEntries([
       ['Table', 'table'], ['TableBody', 'tbody'], ['TableCell', 'td'], ['TableHead', 'th'],
       ['TableHeader', 'thead'], ['TableRow', 'tr'],
     ]),
     '@/lib/hooks/use-session': { useSession: () => session },
+    '@/lib/hooks/use-binance-ticker': { useBinanceTickerFeed: (symbols, options) => { onWatch?.(symbols, options); return feed; } },
+    '@/lib/trade-valuation': valuation,
     '@/lib/api/core': { ApiError: class ApiError extends Error {} },
     '@/lib/hooks/use-trades': {
       TRADE_HISTORY_LIMIT: 100,
       useTrades: () => ({ data: rawTrades.map(normalizers.transformTrade), isLoading: false, isError: false }),
+      useOpenTradeExposure: () => ({ data: exposure, isError: false }),
+      useTradeAnalytics: () => ({ data: undefined, isError: false }),
       useTradeStats: () => ({ data: rawStats === undefined ? undefined : tradeStats(rawStats, session).data }),
     },
     '@/components/shared/error-boundary': { EmptyState: () => null },
@@ -190,7 +205,7 @@ test('actual trades page renders quantity-adjusted PnL, loss and measured zero',
     const result = cells(renderTrades([{ ...trade, quantity, pnl }], stats));
     assert.equal(result[4], '—', 'Current price is not copied from entry');
     assert.ok(result[6].endsWith(percentage), result[6]);
-    assert.equal(result[7], 'Kapalı');
+    assert.equal(result[8], 'Kapalı');
   }
 });
 
@@ -200,11 +215,12 @@ test('actual trades page renders unknown current/PnL/date and separates cancelle
     const result = cells(html);
     assert.equal(result[4], '—');
     assert.equal(result[6], '——');
-    assert.equal(result[7], label);
-    assert.equal(result[8], '—');
-    assert.ok(html.includes('Gerçekleşmiş PnL: —'));
+    assert.equal(result[7], '—');
+    assert.equal(result[8], label);
+    assert.equal(result[9], '—');
+    assert.ok(html.includes('Gerçekleşmiş PnL'));
     assert.ok(html.includes('Kapalı: —'));
-    assert.ok(html.includes('döviz dönüşümü içermez'));
+    assert.ok(html.includes('işlem para biriminde'));
   }
   const zeroQuantity = cells(renderTrades([{ ...trade, quantity: 0 }]));
   assert.ok(zeroQuantity[6].endsWith('—'));
@@ -220,6 +236,8 @@ test('trades page and hooks enforce admin session boundaries and use Turkish KPI
     });
     hooks.useTrades();
     hooks.useTradeStats();
+    hooks.useOpenTradeExposure();
+    hooks.useTradeAnalytics();
     assert.ok(queries.every(query => query.enabled === false));
     const html = renderTrades([trade], stats, guest);
     assert.ok(html.includes('/login?next=%2Ftrades'));
@@ -228,4 +246,65 @@ test('trades page and hooks enforce admin session boundaries and use Turkish KPI
   const adminHtml = renderTrades([trade], stats, adminSession);
   assert.ok(adminHtml.includes('Kazanma Oranı'));
   assert.ok(!adminHtml.includes('Win Rate'));
+});
+
+test('fresh quotes price each side, with zero and missing notional kept distinct', () => {
+  const open = { ...trade, symbol: 'btcusdt', market_type: 'Kripto', status: 'OPEN', quantity: 2 };
+  for (const [direction, price, amount, percent] of [['BUY', 120, 40, 20], ['SELL', 120, -40, -20], ['SELL', 100, 0, 0]]) {
+    const record = normalizers.transformTrade({ ...open, direction });
+    const result = valuation.valueOpenTrade(record, { price, live: true });
+    assert.equal(record.pricingSymbol, 'BTCUSDT');
+    assert.equal(result.amount, amount);
+    assert.equal(result.percent, percent);
+  }
+  const record = normalizers.transformTrade({ ...open, quantity: 0 });
+  assert.equal(valuation.valueOpenTrade(record, { price: 120, live: true }), null);
+  assert.equal(valuation.readTradeQuote(liveFeed({ BTCUSDT: 120 }, 1_000_000), 'BTCUSDT', 1_060_000).live, false);
+  assert.equal(valuation.readTradeQuote({ ...liveFeed({ BTCUSDT: 120 }), status: 'reconnecting' }, 'BTCUSDT', Date.now()).live, false);
+  assert.equal(normalizers.transformTrade({ ...open, symbol: 'ETHBTC' }).currency, null);
+  assert.equal(normalizers.transformTrade({ ...open, market_type: 'unknown' }).currency, null);
+});
+
+test('history renders live row values and currency subtotals using positions outside the table', () => {
+  const record = { ...trade, symbol: 'BTCUSDT', market_type: 'Kripto', status: 'OPEN', quantity: 2 };
+  const rawStats = { ...stats, realized_pnl_by_currency: { TRY: 25, USDT: -7 } };
+  const exposure = [
+    { symbol: 'BTCUSDT', currency: 'USDT', positions: 2, priceable: 2, net_quantity: 3, net_cost: 300 },
+    { symbol: 'ETHTRY', currency: 'TRY', positions: 1, priceable: 1, net_quantity: -2, net_cost: -250 },
+    { symbol: null, currency: 'TRY', positions: 1, priceable: 0, net_quantity: null, net_cost: null },
+  ];
+  const feed = liveFeed({ BTCUSDT: 120, ETHTRY: 100 });
+  const html = renderTrades([record], rawStats, adminSession, { exposure, feed, onWatch: symbols => {
+    assert.deepEqual([...symbols], ['BTCUSDT', 'ETHTRY']);
+  } });
+  assert.match(cells(html)[4], /120,0000 USDTBinance/);
+  assert.equal(cells(html)[7], '+40,00 USDT+20,00%');
+  for (const text of ['+25,00 TRY', '-7,00 USDT', '+60,00 USDT', '+50,00 TRY', '1 / 2 açık pozisyon değerlendirildi']) {
+    assert.ok(html.includes(text), text);
+  }
+  const staleHtml = renderTrades([record], rawStats, adminSession, { exposure, feed: { ...feed, status: 'offline' } });
+  assert.match(cells(staleHtml)[4], /Son kayıt/);
+  assert.equal(cells(staleHtml)[7], '—');
+  assert.ok(!staleHtml.includes('+60,00 USDT'));
+  assert.ok(!staleHtml.includes('+50,00 TRY'));
+});
+
+test('analytics renders separate curves, drawdowns and missing-date coverage', () => {
+  const { TradeAnalytics } = loadSource('../src/components/trades/trade-analytics.tsx', {
+    ...sharedImports,
+    'next/dynamic': { __esModule: true, default: () => ({ currency }) => React.createElement('div', { 'data-curve': currency }) },
+    '@/components/ui/button': { Button: container },
+  });
+  const report = (symbol, pnl, drawdown, closed, measured, dated) => ({
+    closed_trades: closed, measured_trades: measured, dated_trades: dated,
+    chart_pnl: pnl, max_drawdown: drawdown, drawdown_at: null,
+    curve: [{ time: 1760000000000, pnl }], symbols: [{ symbol, pnl, trades: measured }],
+  });
+  const data = { currencies: { TRY: report('THYAO', 65, 10, 2, 2, 2), USDT: report('BTCUSDT', -4, 15, 5, 4, 3) }, unclassified_trades: 1 };
+  const html = renderToStaticMarkup(React.createElement(TradeAnalytics, { data, isError: false }));
+  for (const value of ['data-curve="TRY"', '+65,00 TRY', '10,00 TRY', 'THYAO',
+    'data-curve="USDT"', '-4,00 USDT', '15,00 USDT', 'BTCUSDT',
+    '3 / 5 kapanışı', '1 kaydın PnL’si eksik', 'Kapanış zamanı eksik 1 kayıt', '1 kapanışın para birimi']) {
+    assert.ok(html.includes(value), value);
+  }
 });

@@ -1,10 +1,11 @@
 "use client"
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react"
-import { Check, ChevronDown, Copy, Eye, EyeOff, Hand, Layers, Lock, Magnet, MousePointer2, Pencil, Redo2, Trash2, Undo2, Unlock, X } from "lucide-react"
+import { Copy, Eye, EyeOff, Hand, Layers, Lock, Magnet, MousePointer2, Pencil, Redo2, Trash2, Undo2, Unlock, X } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { ChartLeftDrawingRail } from "./chart-left-drawing-rail"
 import {
-    DRAWING_TOOLS, DEFAULT_DRAWING_STYLE, MAX_DRAWINGS, MAX_POINTS, changeDrawings, drawingGeometry,
+    DEFAULT_DRAWING_STYLE, MAX_DRAWINGS, MAX_POINTS, changeDrawings, drawingGeometry,
     drawingStorageKey, logicalToTime, parseDrawings, redoDrawing, serializeDrawings, snapAnchor,
     timeToLogical, toolDefinition, undoDrawing, validAnchor,
     type Anchor, type Drawing, type DrawingCandle, type DrawingHistory, type DrawingStyle,
@@ -268,7 +269,6 @@ export function ChartDrawingTools(props: Props) {
     // Repeat the last point only while previewing an unfinished three-point drawing.
     while (definition && previewPoints.length && previewPoints.length < definition.points) previewPoints.push(previewPoints.at(-1)!)
     const preview: Drawing | null = definition && previewPoints.length > 1 ? { id: "draft", tool: definition.id, points: previewPoints, style, text: "Not", locked: false, hidden: false } : null
-    const groups = [...new Set(DRAWING_TOOLS.map((tool) => tool.group))]
     const changeStyle = (patch: Partial<DrawingStyle>) => {
         setStyle((previous) => ({ ...previous, ...patch }))
         if (selected && !selected.locked) updateSelected({ style: { ...selected.style, ...patch } })
@@ -276,7 +276,10 @@ export function ChartDrawingTools(props: Props) {
     const currentStyle = selected?.style ?? style
     const removeSelected = () => { if (selected && !selected.locked) { commit(historyRef.current.present.filter((d) => d.id !== selected.id)); setSelectedId(null) } }
     return <div ref={sectionRef} className="pointer-events-none absolute inset-0 z-[22]" onKeyDown={(event) => {
-        if (event.key === "Escape") { cancel(); props.onOpenChange(false); setSelectedId(null); return }
+        if (event.key === "Escape" && (props.open || drawingMode || selected)) {
+            event.preventDefault()
+            cancel(); props.onOpenChange(false); setSelectedId(null); return
+        }
         if ((event.target as HTMLElement).closest?.("input,textarea,select")) return
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); travel(event.shiftKey ? "redo" : "undo") }
         else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") { event.preventDefault(); travel("redo") }
@@ -320,12 +323,15 @@ export function ChartDrawingTools(props: Props) {
             <button className={button} onClick={() => { cancel(); setSelectedId(null) }} aria-label="Çizim seçimini kapat"><X size={14} /></button>
         </div>}
 
-        {props.open && <section aria-label="Çizim araçları ve nesneler" className="pointer-events-auto absolute right-2 top-2 flex max-h-[calc(100%-1rem)] w-[min(360px,calc(100%-1rem))] flex-col overflow-hidden rounded-xl border border-border bg-card/98 shadow-2xl backdrop-blur">
-            <header className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
-                <div><h3 className="text-sm font-semibold text-foreground">Çizim stüdyosu <span className="ml-1 text-xs font-normal text-muted-foreground">26 araç</span></h3><p className="text-[10px] text-muted-foreground">{props.symbol} · {props.timeframe} · {history.present.length}/80 çizim</p></div>
-                <button className={button} onClick={() => props.onOpenChange(false)} aria-label="Çizim araçlarını kapat"><X size={16} /></button>
-            </header>
-            <div className="flex shrink-0 flex-wrap gap-0.5 border-b border-border p-1.5" role="toolbar" aria-label="Çizim işlemleri">
+        {props.open && <ChartLeftDrawingRail
+            symbol={props.symbol}
+            timeframe={props.timeframe}
+            drawingCount={history.present.length}
+            activeTool={definition?.id ?? null}
+            search={showObjects ? null : { id: `${clipId}-search`, query, onChange: setQuery }}
+            onSelectTool={(tool) => { setTool(tool); props.onOpenChange(false) }}
+            onClose={() => props.onOpenChange(false)}
+            actions={<div className="flex shrink-0 flex-wrap gap-0.5 border-b border-border p-1.5" role="toolbar" aria-label="Çizim işlemleri">
                 <button className={cn(button, mode === "select" && "bg-primary/15 text-primary")} onClick={() => setTool("select")} title="Seç ve düzenle" aria-label="Seç ve düzenle"><MousePointer2 size={16} /></button>
                 <button className={cn(button, mode === "pan" && "bg-primary/15 text-primary")} onClick={() => setTool("pan")} title="Grafiği kaydır" aria-label="Grafiği kaydır"><Hand size={16} /></button>
                 <button className={button} disabled={!history.past.length} onClick={() => travel("undo")} title="Geri al (Ctrl Z)" aria-label="Çizimi geri al"><Undo2 size={16} /></button>
@@ -333,8 +339,8 @@ export function ChartDrawingTools(props: Props) {
                 <button className={cn(button, snap && "bg-primary/15 text-primary")} aria-pressed={snap} onClick={() => setSnap(!snap)} title="Mumun en yakın OHLC fiyatına yapış" aria-label="Mum fiyatına mıknatıs"><Magnet size={16} /></button>
                 <button className={button} aria-pressed={hideAll} onClick={() => setHideAll(!hideAll)} title="Tüm çizimleri gizle/göster" aria-label="Tüm çizimleri gizle veya göster">{hideAll ? <EyeOff size={16} /> : <Eye size={16} />}</button>
                 <button className={cn(button, showObjects && "bg-primary/15 text-primary")} aria-pressed={showObjects} onClick={() => setShowObjects(!showObjects)} title="Nesne listesi" aria-label="Çizim nesneleri"><Layers size={16} /></button>
-            </div>
-            <div className="min-h-0 overflow-y-auto overscroll-contain p-3">
+            </div>}
+        >
                 {selected && <div className="mb-3 rounded-lg border border-primary/30 bg-primary/5 p-2">
                     <div className="mb-2 flex items-center gap-1 text-xs text-foreground"><strong className="mr-auto">{toolDefinition(selected.tool).name}</strong>
                         <button className={button} aria-label={selected.locked ? "Çizim kilidini aç" : "Çizimi kilitle"} onClick={() => commit(historyRef.current.present.map((d) => d.id === selected.id ? { ...d, locked: !d.locked } : d))}>{selected.locked ? <Lock size={14} /> : <Unlock size={14} />}</button>
@@ -354,7 +360,7 @@ export function ChartDrawingTools(props: Props) {
                     <label className="text-[10px] text-muted-foreground">Dolgu<select className={cn(input, "mt-1 block")} value={currentStyle.fill} onChange={(e) => changeStyle({ fill: Number(e.target.value) })}>{[0, .12, .25, .5].map((v) => <option key={v} value={v}>%{v * 100}</option>)}</select></label>
                     <label className="flex h-8 items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" checked={currentStyle.dashed} onChange={(e) => changeStyle({ dashed: e.target.checked })} />Kesikli</label>
                 </fieldset>
-                {showObjects ? <div className="space-y-1">
+                {showObjects && <div className="space-y-1">
                     <p className="mb-2 text-xs text-muted-foreground">{history.present.length ? "Bir çizimi seçin; görünürlüğünü ve kilidini buradan yönetin." : "Henüz çizim yok. Araç listesinden başlayın."}</p>
                     {history.present.map((drawing, index) => <div key={drawing.id} className={cn("flex items-center rounded-md border border-border/50", selectedId === drawing.id && "border-primary/60 bg-primary/10")}>
                         <button className="min-w-0 flex-1 truncate px-2 py-2 text-left text-xs text-foreground" onClick={() => { cancel(); setSelectedId(drawing.id) }}><span style={{ color: drawing.style.color }}>●</span> {index + 1}. {toolDefinition(drawing.tool).name}{drawing.text && ` · ${drawing.text}`}</button>
@@ -365,17 +371,8 @@ export function ChartDrawingTools(props: Props) {
                         if (!clearConfirm) { setClearConfirm(true); return }
                         commit(historyRef.current.present.filter((d) => d.locked)); setSelectedId(null); setClearConfirm(false)
                     }}><Trash2 size={13} />{clearConfirm ? "Onayla: kilitsiz çizimleri sil" : "Kilitsiz çizimleri temizle"}</button>}
-                </div> : <>
-                    <label className="sr-only" htmlFor={`${clipId}-search`}>Çizim aracı ara</label>
-                    <input id={`${clipId}-search`} className={cn(input, "mb-3 w-full")} placeholder="Araç ara: Fibonacci, kanal…" value={query} onChange={(e) => setQuery(e.target.value)} />
-                    {groups.map((group) => {
-                        const tools = DRAWING_TOOLS.filter((tool) => tool.group === group && tool.name.toLocaleLowerCase("tr").includes(query.toLocaleLowerCase("tr")))
-                        return tools.length ? <div key={group} className="mb-3"><h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{group}</h4><div className="grid grid-cols-2 gap-1">{tools.map((tool) => <button key={tool.id} className="flex min-h-9 items-center gap-1.5 rounded-md border border-border/50 px-2 py-1.5 text-left text-xs text-foreground hover:border-primary/50 hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary" title={tool.hint} onClick={() => setTool(tool.id)}><span className="min-w-0 flex-1">{tool.name}</span>{mode === tool.id ? <Check size={12} /> : <ChevronDown className="-rotate-90 opacity-40" size={12} />}</button>)}</div></div> : null
-                    })}
-                </>}
-                <p className="mt-3 text-[10px] leading-relaxed text-muted-foreground">Çizimler bu tarayıcıda, sembol ve periyoda göre saklanır. Ctrl Z: geri al · Ctrl Shift Z: yinele · Delete: sil · Escape: iptal. Mıknatıs, mevcut mumun en yakın açılış/yüksek/düşük/kapanışına yapışır. Gelecek zaman uzantısı görsel tahmindir; seans takvimi değildir. Pozisyon araçları emir veya alarm çalıştırmaz.</p>
-            </div>
-        </section>}
+                </div>}
+        </ChartLeftDrawingRail>}
         {notice && <div role="status" className="pointer-events-auto absolute bottom-2 left-2 right-2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-card p-2 text-xs text-amber-300"><p className="flex-1">{notice}</p><button className={button} onClick={() => setNotice(null)} aria-label="Çizim bildirimini kapat"><X size={14} /></button></div>}
     </div>
 }

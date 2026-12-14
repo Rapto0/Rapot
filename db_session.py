@@ -201,6 +201,8 @@ def init_db() -> None:
             "status": "VARCHAR(12) DEFAULT 'unknown'",
         },
     )
+    if "advanced_alarm_events" in Base.metadata.tables:
+        ensure_sqlite_columns(engine, "advanced_alarm_events", {"timeframe": "VARCHAR(10)"})
     logger.info("Veritabanı tabloları oluşturuldu/kontrol edildi")
 
 

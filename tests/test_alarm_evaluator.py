@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from application.services import server_alarm_evaluator as alarms
+from infrastructure.binance_market_gateway import market_gateway
 from signals import calculate_combo_signal, calculate_hunter_signal
 
 NOW = datetime(2026, 10, 2, 12, 30, tzinfo=UTC)
@@ -213,9 +214,9 @@ def test_bist_missing_session_candle_rejected(missing_hour):
         evaluate(frame, market_type="BIST", now=datetime(2026, 10, 3, 11, tzinfo=UTC))
 
 
-def test_bist_missing_latest_weekday_has_explicit_calendar_uncertainty():
+def test_bist_missing_latest_session_is_reported():
     frame = bist_hours("2026-10-02 17:30")
-    with pytest.raises(alarms.AlarmEvaluationError, match="Tatil/yarım gün"):
+    with pytest.raises(alarms.AlarmEvaluationError, match="Beklenen BIST seansına"):
         evaluate(frame, market_type="BIST", now=datetime(2026, 10, 5, 9, tzinfo=UTC))
 
 
@@ -394,3 +395,38 @@ def test_unconfigured_bist_provider_does_not_use_delayed_history(monkeypatch):
             symbol="THYAO", market_type="BIST", timeframe="1h"
         )
     factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_legacy_api_alarm_uses_the_shared_gateway_and_checks_close_times(monkeypatch):
+    data = crypto_candles()
+    rows = [
+        [int(ts.timestamp() * 1000), *row, int(ts.timestamp() * 1000) + 3599999, 0, 0, 0, 0, 0]
+        for ts, row in data.iterrows()
+    ]
+    loop = asyncio.get_running_loop()
+
+    async def page(symbol, interval, limit):
+        assert asyncio.get_running_loop() is loop
+        assert (symbol, interval, limit) == ("BTCUSDT", "1h", 301)
+        return rows
+
+    monkeypatch.setattr(market_gateway, "native_klines", page)
+    arguments = {
+        "symbol": "BTCUSDT",
+        "market_type": "Kripto",
+        "timeframe": "1h",
+        "indicator": "rsi",
+        "side": "dip",
+        "threshold": 30,
+        "now": NOW,
+    }
+    evaluator = alarms.ServerAlarmEvaluator(cache_seconds=0)
+    try:
+        result = await evaluator.evaluate(**arguments)
+        assert result["bar_time"] == "2026-10-02T11:00:00Z"
+        rows[0][6] -= 1
+        with pytest.raises(alarms.AlarmEvaluationError, match="periyodu"):
+            await evaluator.evaluate(**arguments)
+    finally:
+        evaluator.close()

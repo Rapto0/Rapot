@@ -65,6 +65,16 @@ Rules:
   values now return `422` in both the webhook and admin replay routes, before processing.
   No schema migration is needed; existing valid normalized payloads remain compatible.
 
+An authorized relay can submit a signed request to the same endpoint when
+`MW_WEBHOOK_SIGNING_SECRET` is configured. Use a separate secret with at
+least 32 characters. Send the Unix second in `X-Webhook-Timestamp` and
+`sha256=` followed by the lowercase HMAC-SHA256 hex digest in
+`X-Webhook-Signature`. The relay signs the ASCII timestamp, a period and
+the original body bytes in that order. The receiver accepts a 120-second
+clock window and uses existing event deduplication. TradingView documents
+client certificate authentication for a relay receiving its HTTPS requests.
+[TradingView webhook authentication](https://www.tradingview.com/support/solutions/43000680459-webhook-authentication/)
+
 ### V1 time and duplicate semantics
 
 `barTime` is a historical field name: the shipped Pine code sends `timenow`, the

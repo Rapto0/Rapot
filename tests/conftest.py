@@ -40,6 +40,7 @@ def isolated_core_databases(test_sandbox: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(database.db, "_local", threading.local())
     monkeypatch.setattr(price_cache, "CACHE_DB_PATH", cache_path)
     monkeypatch.setattr(price_cache.price_cache, "_stats", {"hits": 0, "misses": 0})
+    monkeypatch.setattr(price_cache.price_cache, "_today_stats", {"hits": 0, "misses": 0})
     api_module = sys.modules.get("api.main")
     if api_module is not None:
         monkeypatch.setattr(api_module, "_market_data_provider", None)

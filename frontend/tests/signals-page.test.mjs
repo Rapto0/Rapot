@@ -6,6 +6,45 @@ import * as icons from 'lucide-react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { load, hooks, nodes, text, primitives } from './view-harness.mjs';
 const admin = { user: { username: 'admin', is_admin: true, disabled: false }, expiresAt: 123 };
+const aiContext = load('../src/lib/ai-analysis-context.ts');
+const trackerContext = load('../src/lib/rsi-tracker.ts');
+const research = load('../src/lib/research-templates.ts', {
+  '@/lib/ai-analysis-context': aiContext, '@/lib/rsi-tracker': trackerContext,
+});
+
+test('research JSON round-trips saved parameters without transferring record identity', () => {
+  const template = { name: 'Karma portföy', operation: 'portfolio', params: { positions: [{ symbol: 'BTCUSDT', units: 0.01 }] } };
+  const saved = { id: 'server-id', updated_at: 'revision', ...template };
+  const exported = research.exportResearchTemplates([saved]);
+  assert.deepEqual(JSON.parse(exported), { version: 1, templates: [template] });
+  for (const source of [exported, '\uFEFF' + exported, JSON.stringify(saved), JSON.stringify([saved])]) {
+    assert.equal(JSON.stringify(research.parseResearchImport(source)), JSON.stringify([template]));
+  }
+  assert.throws(() => research.parseResearchImport('{"version":2,"templates":[]}'), /sürümü/);
+  assert.throws(() => research.parseResearchImport('{"name":"N","operation":"search","params":[]}'), /nesnesi/);
+  assert.throws(() => research.parseResearchImport('{"name":"N","operation":"search","params":{"values":[1e400]}}'), /sonlu/);
+});
+
+test('research carries an explicit symbol and market into each destination parser', () => {
+  const candidates = research.researchSymbols({
+    symbol: 'THYAO.IS', symbols: ['THYAO', 'BTCUSDT'], positions: [{ ticker: 'ethtry', market_type: 'Kripto' }, { symbol: 'BTCUSDT', market: 'BINANCE' }],
+  });
+  assert.deepEqual(Array.from(candidates, item => [item.symbol, item.market]), [
+    ['THYAO', 'BIST'], ['BTCUSDT', 'Kripto'], ['ETHTRY', 'Kripto'],
+  ]);
+  const chart = load('../src/lib/chart-route.ts');
+  for (const { symbol, market } of candidates) {
+    const links = research.researchSymbolLinks(symbol, market);
+    const params = route => Object.fromEntries(new URL(route, 'http://localhost').searchParams);
+    assert.equal(chart.resolveChartSelection(params(links.chart)).symbol, symbol);
+    assert.equal(chart.resolveChartSelection(params(links.chart)).market, market);
+    assert.equal(aiContext.resolveAnalysisContext(params(links.ai)).symbol, symbol);
+    assert.equal(aiContext.resolveAnalysisContext(params(links.ai)).market_type, market);
+    assert.equal(trackerContext.parseTrackerUrlState(links.tracker.split('?')[1]).search, symbol);
+    assert.equal(trackerContext.parseTrackerUrlState(links.tracker.split('?')[1]).market, market);
+  }
+  assert.equal(research.researchSymbolLinks('THYAO?market=Kripto', 'BIST'), null);
+});
 
 test('retired signal route redirects without fetching history; navigation prioritizes alarms and retains trades', () => {
   const calls = [];
@@ -61,17 +100,20 @@ test('dashboard keeps previous list rows on refresh failure but clearly marks th
   nodes(h.tree).find(node => node.type === 'button').props.onClick(); assert.deepEqual(h.calls, ['refresh']);
 });
 
-function aiHarness(respond = async () => ({ inspection: { timeframes: [] }, structured_analysis: { error_code: 'generation_error' } })) {
-  const state = hooks(), calls = [];
-  const requestRef = { current: null };
-  const component = load('../src/components/ai/ai-terminal.tsx', { ...primitives, react: { ...state.react, useRef: () => requestRef }, 'lucide-react': icons,
-    '@/lib/api/client': { fetchAIAnalysis: async (params, signal) => { calls.push(params); return respond(signal); } },
+function aiHarness(respond = async () => ({ inspection: { timeframes: [] }, structured_analysis: { error_code: 'generation_error' } }), options = {}) {
+  const state = hooks(), calls = [], reads = [];
+  const component = load('../src/components/ai/ai-terminal.tsx', { ...primitives, react: state.react, 'lucide-react': icons,
+    '@/lib/ai-analysis-context': aiContext,
+    '@/lib/api/client': {
+      fetchAIAnalysis: async (params, signal) => { calls.push(params); return respond(signal); },
+      fetchAnalysis: async (id, signal) => { reads.push({ id, signal }); return options.read(id, signal); },
+    },
     '@/lib/api/core': { ApiError: class ApiError extends Error {} },
-    '@/lib/hooks/use-analyses': { useRecentAnalyses: () => ({ data: [], refetch() {} }) },
+    '@/lib/hooks/use-analyses': { useRecentAnalyses: () => ({ data: options.recent ?? [], refetch() {} }) },
     '@/components/indicators/strategy-inspector-panel': { StrategyInspectorPanel: 'indicator-inspector' },
     '@/lib/hooks/use-private-market': { usePrivateMarket: () => ({ allowed: true, sessionKey: 'admin:123' }) },
   }, '\nexport { ManualAITerminal };');
-  return { calls, render() { state.reset(); return component.ManualAITerminal(); } };
+  return { calls, reads, render() { state.reset(); return component.ManualAITerminal({ initialContext: options.context }); } };
 }
 
 test('manual AI retains COMBO/HUNTER and timeframe inputs; only explicit analysis invokes paid work', async () => {
@@ -102,12 +144,48 @@ test('cancelling manual AI aborts the browser request and ignores its late model
 
 test('manual AI guest page does not mount private query or calculation components', () => {
   const component = load('../src/components/ai/ai-terminal.tsx', { ...primitives, react: React, 'lucide-react': icons,
+    '@/lib/ai-analysis-context': aiContext,
     '@/lib/api/core': { ApiError: class ApiError extends Error {} },
     '@/lib/api/client': {}, '@/lib/hooks/use-analyses': { useRecentAnalyses() { throw Error('private query mounted'); } },
     '@/components/indicators/strategy-inspector-panel': { StrategyInspectorPanel() { throw Error('calculator mounted'); } },
     '@/lib/hooks/use-private-market': { usePrivateMarket: () => ({ allowed: false, sessionKey: 'guest' }) },
   });
   assert.match(renderToStaticMarkup(React.createElement(component.AITerminal)), /Giriş yap/);
+});
+
+test('AI links prefill the validated selection and leave both computations idle', async () => {
+  const page = load('../src/app/ai/page.tsx', { '@/lib/ai-analysis-context': aiContext, '@/components/ai/ai-terminal': { AITerminal: 'ai-terminal' } });
+  const route = await page.default({ searchParams: Promise.resolve({ symbol: [' btcusdt ', 'ETHUSDT'], market: 'kripto', strategy: 'combo', timeframe: 'W-FRI' }) });
+  const context = route.props.initialContext;
+  assert.equal(aiContext.analysisHref(context), '/ai?symbol=BTCUSDT&market=Kripto&strategy=COMBO&timeframe=1W');
+  assert.equal(aiContext.resolveAnalysisContext({ symbol: '../BTCUSDT', timeframe: 'constructor' }).symbol, '');
+  const h = aiHarness(undefined, { context });
+  const fields = nodes(h.render());
+  assert.equal(fields.find(node => node.props['aria-label'] === 'Analiz sembolü').props.value, 'BTCUSDT');
+  assert.equal(fields.find(node => node.type === 'indicator-inspector').props.selectedStrategy, 'COMBO');
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.reads, []);
+});
+
+test('archive reads use the latest selection and replay only on an explicit request', async () => {
+  const rows = [1, 2].map(id => ({ id, symbol: `THYAO${id}`, signalId: null, scenarioName: 'MANUAL_COMBO_W-FRI', createdAt: '2026-12-13T00:00:00Z' }));
+  const record = id => ({ id, symbol: `THYAO${id}`, market_type: 'BIST', signal_id: null,
+    scenario_name: 'MANUAL_COMBO_W-FRI', analysis_text: `Kayıt ${id}\n\nİkinci satır`, confidence_score: 80,
+    created_at: '2026-12-13T00:00:00Z', structured_analysis: null, archived_timeframes: [] });
+  let completeFirst;
+  const h = aiHarness(undefined, { recent: rows, read: id => id === 1 ? new Promise(resolve => { completeFirst = resolve; }) : Promise.resolve(record(id)) });
+  const button = (tree, value) => nodes(tree).find(node => node.type === 'button' && text(node).includes(value));
+  const first = button(h.render(), 'THYAO1').props.onClick();
+  await button(h.render(), 'THYAO2').props.onClick();
+  assert.equal(h.reads[0].signal.aborted, true);
+  assert.deepEqual(h.reads.map(read => read.id), [1, 2]);
+  assert.deepEqual(h.calls, []);
+  completeFirst(record(1)); await first;
+  const shown = h.render();
+  assert.match(text(shown), /Kayıt 2\n\nİkinci satır/);
+  assert.doesNotMatch(text(shown), /Kayıt 1\n\nİkinci satır/);
+  await button(shown, 'Yeniden yorumla').props.onClick();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls)), [{ symbol: 'THYAO2', market_type: 'BIST', strategy: 'COMBO', timeframe: '1W' }]);
 });
 
 test('manual analysis history is session scoped and excludes legacy linked signal rows', async () => {
@@ -119,13 +197,14 @@ test('manual analysis history is session scoped and excludes legacy linked signa
   });
   hook.useRecentAnalyses(16); assert.equal(query.enabled, false);
   allowed = true; hook.useRecentAnalyses(16); assert.equal(query.enabled, true);
-  assert.ok(query.queryKey.includes('admin:123')); assert.deepEqual((await query.queryFn()).map(row => row.id), [1]);
+  assert.ok(query.queryKey.includes('admin:123')); assert.deepEqual((await query.queryFn({ signal: new AbortController().signal })).map(row => row.id), [1]);
 });
 
 test('standalone COMBO/HUNTER inspection remains explicit and uses its current calculation endpoint', async () => {
   const state = hooks(), calls = [];
   const inspector = load('../src/components/indicators/strategy-inspector-panel.tsx', { ...primitives,
     react: state.react, 'lucide-react': icons,
+    '@/lib/ai-analysis-context': aiContext,
     '@/lib/api/client': { fetchStrategyInspector: async params => { calls.push(params); return { timeframes: [], indicator_order: [], indicator_labels: {} }; } },
   });
   const render = () => { state.reset(); return inspector.StrategyInspectorPanel({ selectedSymbol: 'THYAO', selectedMarketType: 'BIST' }); };

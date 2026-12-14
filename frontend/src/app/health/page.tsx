@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import Link from "next/link"
-import { fetchLogs } from "@/lib/api/client"
+import { fetchLogPage } from "@/lib/api/client"
 import { useApiHealth, useAlarmRuntimeHealth } from "@/lib/hooks/use-health"
 import { useSession } from "@/lib/hooks/use-session"
 import { cn } from "@/lib/utils"
@@ -40,40 +40,43 @@ export default function HealthPage() {
   const [logLevel, setLogLevel] = useState<LogLevelFilter>("ALL")
   const [logSearch, setLogSearch] = useState("")
   const [logsPaused, setLogsPaused] = useState(false)
+  const [olderPage, setOlderPage] = useState<{ owner: string; cursor: string } | null>(null)
+  const logOwner = JSON.stringify(identity)
+  const before = olderPage?.owner === logOwner ? olderPage.cursor : undefined
 
   const {
-    data: logs,
+    data: logPage,
     isLoading: logsLoading,
     isError: logsError,
     error: logsErrorObj,
     refetch: refetchLogs,
     isFetching: logsFetching,
   } = useQuery({
-    queryKey: ["logs", ...identity],
-    queryFn: () => fetchLogs(120),
+    queryKey: ["logs", ...identity, logLevel, before],
+    queryFn: ({ signal }) => fetchLogPage({ limit: 120, level: logLevel === "ALL" ? undefined : logLevel, before, signal }),
     enabled: allowed,
-    refetchInterval: logsPaused ? false : 15_000,
+    refetchInterval: logsPaused || before ? false : 15_000,
+    refetchOnWindowFocus: !logsPaused && !before,
+    refetchOnReconnect: !logsPaused && !before,
     refetchIntervalInBackground: false,
+    retry: false,
   })
 
+  const logs = logPage?.entries
   const filteredLogs = useMemo(() => {
     const query = logSearch.trim().toLocaleLowerCase("tr-TR")
-    return (logs ?? []).filter((entry) => {
-      const level = (entry.level || "").toUpperCase()
-      if (logLevel === "ERROR" && level !== "ERROR" && level !== "CRITICAL") return false
-      if (logLevel === "WARNING" && level !== "WARNING" && level !== "WARN") return false
-      if (logLevel === "INFO" && level !== "INFO") return false
-      if (query && !`${entry.level} ${entry.message} ${entry.timestamp}`.toLocaleLowerCase("tr-TR").includes(query)) {
-        return false
-      }
-      return true
-    })
-  }, [logs, logLevel, logSearch])
+    return (logs ?? []).filter((entry) =>
+      `${entry.level} ${entry.message} ${entry.timestamp}`.toLocaleLowerCase("tr-TR").includes(query)
+    )
+  }, [logs, logSearch])
 
   if (!allowed) return <PageShell label="Sağlık" title="Sistem sağlığı" description="API ve sunucu alarm motorunun durumu.">
     <p className="text-sm text-muted-foreground">Bu ekran yönetici oturumu gerektirir.</p>
     <Link href="/login?next=%2Fhealth" className="text-sm text-primary underline">Giriş yap</Link>
   </PageShell>
+
+  const healthFetching = health.isFetching || alarms.isFetching
+  const hasLogs = Boolean(logPage)
 
   return (
     <PageShell
@@ -81,12 +84,17 @@ export default function HealthPage() {
       title="Sistem sağlığı"
       description="Ana API, veri kaynakları, sunucu alarm motoru ve kayıtlar."
       actions={
-        <span className={cn("signal-badge", health.apiState === "connected" ? "signal-buy" : health.apiState === "error" ? "signal-sell" : "signal-neutral")}>
-          API: {health.label}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={cn("signal-badge", health.tone === "profit" ? "signal-buy" : health.tone === "loss" ? "signal-sell" : "signal-neutral")}>API: {health.label}</span>
+          <Button type="button" variant="outline" className="min-h-11" disabled={healthFetching} onClick={() => {
+            void health.refetch()
+            void alarms.refetch()
+          }}>{healthFetching ? "Ölçülüyor…" : "Yeniden ölç"}</Button>
+        </div>
       }
     >
       <KpiRibbon
+        className="h-auto min-h-16 [&>div]:min-h-16 [&>div:nth-child(-n+2)]:border-b md:[&>div:nth-child(-n+2)]:border-b-0"
         items={[
           { label: "API", value: health.label, tone: health.tone },
           { label: "Veritabanı", value: health.database },
@@ -97,7 +105,7 @@ export default function HealthPage() {
       <p className="text-xs text-muted-foreground">Son başarılı API sorgusu <MeasurementTime value={health.lastMeasuredAt} /></p>
 
       <section className="space-y-3 border border-border bg-surface p-4" aria-labelledby="data-sources-heading">
-        <h2 id="data-sources-heading" className="text-sm font-semibold text-foreground">Veri kaynakları</h2>
+        <h2 id="data-sources-heading" className="scroll-mt-20 text-sm font-semibold text-foreground">Veri kaynakları</h2>
         <dl className="grid gap-3 text-xs sm:grid-cols-2">
           <div>
             <dt className="text-muted-foreground">BIST canlı veri ve özel göstergeler</dt>
@@ -119,20 +127,23 @@ export default function HealthPage() {
         <p className="text-xs text-muted-foreground">API bağlantısı ve alarm motoru ayrı kontrol edilir. Motorun çalışması, bütün fiyatların güncel veya bütün kuralların kontrol edilmiş olduğu anlamına gelmez.</p>
         <dl className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div><dt className="text-muted-foreground">Son başarılı alarm durumu sorgusu</dt><dd><MeasurementTime value={alarms.lastMeasuredAt} /></dd></div>
-          <div><dt className="text-muted-foreground">Son kontrol turu</dt><dd>{alarms.lastCycle === null ? "—" : new Date(alarms.lastCycle).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}</dd></div>
+          <div><dt className="text-muted-foreground">Son kontrol turu</dt><dd><MeasurementTime value={alarms.lastCycle} /></dd></div>
           <div><dt className="text-muted-foreground">Son kontrol turunun süresi</dt><dd>{formatDuration(alarms.lastCycleDuration, "ms")}</dd></div>
           <div><dt className="text-muted-foreground">Bekleyen bildirim</dt><dd>{alarms.pendingDeliveries ?? "—"}</dd></div>
+          <div><dt className="text-muted-foreground">Güncel / izlenen sembol</dt><dd>{alarms.freshSymbols ?? "—"} / {alarms.trackedSymbols ?? "—"}</dd></div>
+          <div><dt className="text-muted-foreground">En eski fiyat alımı</dt><dd>{formatDuration(alarms.quoteAge, "sn")}</dd></div>
+          <div><dt className="text-muted-foreground">En eski fiyatın kaynak yaşı</dt><dd>{formatDuration(alarms.sourceAge, "sn")}</dd></div>
           <div><dt className="text-muted-foreground">Telegram bağlantısı</dt><dd>{alarms.telegramConfigured === null ? "Bilinmiyor" : alarms.telegramConfigured ? "Tanımlı" : "Tanımlı değil"}</dd></div>
         </dl>
         <p className="text-xs text-muted-foreground">Telegram yalnız kendi alarmınızda bildirim seçeneğini açtığınızda kullanılır.</p>
         <Link href="/alarms" className="inline-flex min-h-11 items-center text-xs text-primary underline">Alarm merkezini aç</Link>
       </section>
 
-      <section className="grid min-h-0 flex-1 gap-3">
-        <div className="min-h-[420px] border border-border bg-surface">
+      <section className="grid min-h-0 min-w-0 flex-1 gap-3" aria-labelledby="system-log-heading">
+        <div className="min-h-[420px] min-w-0 border border-border bg-surface">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
             <div className="flex items-center gap-2">
-              <span className="label-uppercase">Loglar</span>
+              <h2 id="system-log-heading" className="text-sm font-semibold">Sistem kayıtları</h2>
               <span className="mono-numbers text-[11px] text-muted-foreground">
                 {filteredLogs.length} / {logs?.length ?? 0} satır
               </span>
@@ -144,7 +155,10 @@ export default function HealthPage() {
                     key={option.value}
                     type="button"
                     aria-pressed={logLevel === option.value}
-                    onClick={() => setLogLevel(option.value)}
+                    onClick={() => {
+                      setLogLevel(option.value)
+                      setOlderPage(null)
+                    }}
                     className={cn(
                       "min-h-9 rounded-sm border px-2.5 text-xs transition-colors",
                       logLevel === option.value ? "border-foreground/40 bg-raised text-foreground" : "border-border text-muted-foreground hover:bg-raised"
@@ -156,8 +170,8 @@ export default function HealthPage() {
               </div>
               <Input
                 type="search"
-                aria-label="Loglarda ara"
-                placeholder="Log ara…"
+                aria-label="Bu sayfadaki loglarda ara"
+                placeholder="Bu sayfada ara…"
                 value={logSearch}
                 onChange={(event) => setLogSearch(event.target.value)}
                 className="min-h-11 w-44 text-base sm:min-h-9 sm:text-xs"
@@ -168,6 +182,7 @@ export default function HealthPage() {
                 size="sm"
                 className="min-h-9 text-xs"
                 aria-pressed={logsPaused}
+                disabled={Boolean(before)}
                 onClick={() => setLogsPaused((value) => !value)}
               >
                 {logsPaused ? "Akışı sürdür" : "Duraklat"}
@@ -185,14 +200,17 @@ export default function HealthPage() {
             </div>
           </div>
 
-          <div className="max-h-[520px] overflow-auto bg-base p-2">
+          <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+            {before ? "Arşiv sayfası" : logsPaused ? "Akış duraklatıldı" : "En yeni kayıtlar · 15 sn’de bir yenilenir"} · Zamanlar sunucu kayıt saatinde
+          </p>
+          <div className="max-h-[520px] overflow-auto bg-base p-2" role="region" aria-label="Log satırları" tabIndex={0}>
             {logsLoading ? (
               <div className="px-2 py-6 text-center text-xs text-muted-foreground">Yükleniyor...</div>
             ) : null}
 
             {!logsLoading && logsError ? (
-              <div className="space-y-2 px-2 py-6 text-center">
-                <div className="text-xs text-loss">Loglar yüklenemedi.</div>
+              <div role="alert" className="space-y-2 px-2 py-3 text-center">
+                <div className="text-xs text-loss">{hasLogs ? "Loglar yenilenemedi. Son alınan kayıtlar gösteriliyor." : "Loglar yüklenemedi."}</div>
                 {logsErrorObj instanceof Error ? (
                   <div className="text-[11px] text-muted-foreground">{logsErrorObj.message}</div>
                 ) : null}
@@ -202,18 +220,29 @@ export default function HealthPage() {
               </div>
             ) : null}
 
-            {!logsLoading && !logsError && filteredLogs.length === 0 ? (
+            {!logsLoading && (!logsError || hasLogs) && filteredLogs.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-                {logs && logs.length > 0 ? "Filtreye uyan log satırı yok." : "Log bulunamadı."}
+                {logs && logs.length > 0 ? "Aramaya uyan log satırı yok." : "Bu sayfada log bulunamadı."}
               </div>
             ) : null}
 
-            {!logsLoading &&
-              !logsError &&
-              filteredLogs.map((log, index) => (
+            {!logsLoading && filteredLogs.map((log, index) => (
                 <LogLine key={`${log.timestamp}-${index}`} log={log} />
               ))}
           </div>
+          {before || logPage?.nextCursor ? (
+            <div className="flex justify-between gap-2 border-t border-border px-3 py-2">
+              <Button type="button" variant="outline" size="sm" disabled={!before} onClick={() => setOlderPage(null)}>
+                En yeni kayıtlar
+              </Button>
+              <Button type="button" variant="outline" size="sm" disabled={!logPage?.nextCursor || logsFetching || logsError}
+                onClick={() => {
+                  if (logPage?.nextCursor) setOlderPage({ owner: logOwner, cursor: logPage.nextCursor })
+                }}>
+                Daha eski kayıtlar
+              </Button>
+            </div>
+          ) : null}
         </div>
 
       </section>
@@ -237,20 +266,11 @@ function LogLine({
         ? "text-warning"
         : "text-muted-foreground"
 
-  const date = new Date((log.timestamp || "").replace(" ", "T"))
-  const timeLabel = Number.isNaN(date.getTime())
-    ? log.timestamp || "--"
-    : date.toLocaleTimeString("tr-TR", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-
   return (
-    <div className="grid grid-cols-[74px_64px_1fr] gap-2 border-b border-[rgba(255,255,255,0.04)] px-2 py-1 text-[11px] last:border-b-0">
-      <span className="mono-numbers text-muted-foreground">{timeLabel}</span>
+    <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,4rem)] gap-x-2 gap-y-0.5 border-b border-border px-2 py-1.5 text-xs last:border-b-0 sm:grid-cols-[9rem_4rem_minmax(0,1fr)]">
+      <span className="mono-numbers break-words text-muted-foreground">{log.timestamp || "—"}</span>
       <span className={cn("mono-numbers", levelClass)}>{log.level}</span>
-      <span className="text-foreground">{log.message}</span>
+      <span className="col-span-2 min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground sm:col-span-1">{log.message}</span>
     </div>
   )
 }

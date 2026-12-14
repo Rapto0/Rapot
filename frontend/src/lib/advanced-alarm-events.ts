@@ -1,6 +1,14 @@
 import { fetchAdvancedEvents, type AdvancedAlarmEvent } from "@/lib/api/advanced-alarms-api"
+import { chartLinkTimeframe } from "@/lib/chart-route"
 
 export const ALARM_EVENT_POLL_MS = 5_000
+export const advancedAlarmEventKey = (username?: string, expiresAt?: number) => ["advanced-alarm-events", username, expiresAt] as const
+
+export function alarmChartHref(symbol: string, market: string, alarmTimeframe?: string | null) {
+    if (market !== "BIST" && market !== "Kripto") return undefined
+    const timeframe = chartLinkTimeframe(alarmTimeframe, market)
+    return `/chart?${new URLSearchParams({ symbol, market, ...(timeframe ? { timeframe } : {}) })}`
+}
 
 const EVENT_LIMIT = 100
 const DELIVERY_REFRESH_MS = 30_000

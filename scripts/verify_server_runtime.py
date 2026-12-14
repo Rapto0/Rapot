@@ -68,6 +68,7 @@ SOURCE_INPUTS = frozenset(
         "scripts/runtime.py",
         "settings.py",
         "scripts/verify_server_runtime.py",
+        "frontend/src/lib/exchange-days.json",
     }
 )
 

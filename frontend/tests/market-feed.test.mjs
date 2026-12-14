@@ -230,7 +230,9 @@ test('a connected feed without valid prices stops indefinite loading after thirt
   assert.equal(stale.warning, true);
 });
 
-const sessionCalendar = load('../src/lib/bist-session.ts');
+const sessionCalendar = load('../src/lib/bist-session.ts', {
+  './exchange-days.json': {default: JSON.parse(readFileSync(new URL('../src/lib/exchange-days.json', import.meta.url), 'utf8'))},
+});
 const category = load('../src/components/dashboard/market-category.tsx', {
   'react/jsx-runtime': jsxRuntime,
   'lucide-react': { RefreshCw: () => null, AlertCircle: () => null },
@@ -247,7 +249,14 @@ test('BIST display schedule distinguishes weekends, official holidays, half days
   assert.match(label('2026-10-28T10:00:00Z'), /kapalı/);
   assert.match(label('2026-11-30T06:39:00Z'), /kapalı/);
   assert.match(label('2026-11-30T06:40:00Z'), /Planlı seans/);
-  assert.match(label('2027-01-04T08:00:00Z'), /Güncel seans takvimi bekleniyor/);
+  assert.match(label('2027-01-04T08:00:00Z'), /Planlı seans/);
+  assert.match(label('2029-04-23T08:00:00Z'), /Resmî tatil/);
+  assert.match(label('2031-01-03T08:00:00Z'), /takvimi bekleniyor/);
+  const exchange = (id, iso) => sessionCalendar.exchangeSessionLabel(id, Date.parse(iso));
+  assert.match(exchange('TSE', '2026-12-11T02:30Z'), /Öğle molası/);
+  assert.match(exchange('TSE', '2026-12-11T03:30Z'), /Planlı seans/);
+  assert.match(exchange('LSE', '2026-12-24T12:30Z'), /kapalı/);
+  assert.match(exchange('NYSE', '2026-11-27T17:59Z'), /Yarım gün/);
 });
 function strip(row, props = {}) {
   return renderToStaticMarkup(React.createElement(category.MarketStrip, {

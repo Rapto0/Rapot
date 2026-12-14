@@ -13,7 +13,7 @@ from typing import Any
 import pandas as pd
 
 from config import TIMEFRAMES
-from data_loader import get_bist_data, get_crypto_data, resample_market_data
+from data_loader import resample_market_data
 from signals import calculate_combo_signal, calculate_hunter_signal
 
 COMBO_INDICATORS: tuple[tuple[str, str], ...] = (
@@ -138,14 +138,16 @@ def normalize_market_type(market_type: str | None) -> str | None:
 
 
 def _load_market_data(symbol: str, market_type: str) -> tuple[str, str, pd.DataFrame | None]:
+    from price_cache import cached_get_bist_data, cached_get_crypto_data
+
     if market_type == "BIST":
         normalized_symbol = symbol.replace(".IS", "")
-        return normalized_symbol, "BIST", get_bist_data(normalized_symbol, historical=True)
+        return normalized_symbol, "BIST", cached_get_bist_data(normalized_symbol)
 
     normalized_symbol = symbol
     if not normalized_symbol.endswith(("USDT", "BTC", "TRY")):
         normalized_symbol = f"{normalized_symbol}USDT"
-    return normalized_symbol, "Kripto", get_crypto_data(normalized_symbol)
+    return normalized_symbol, "Kripto", cached_get_crypto_data(normalized_symbol)
 
 
 def resolve_market_data(

@@ -40,13 +40,21 @@ function mockService(name) {
         'rapot_csrf=smoke-csrf; Path=/; SameSite=Lax',
       ]);
     }
-    res.end(JSON.stringify({
+    const payload = {
       service: name,
       path: req.url,
       authorization: req.headers.authorization,
       cookie: req.headers.cookie,
       csrf: req.headers['x-csrf-token'],
-    }));
+    };
+    if (req.url === '/market/screener') {
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => res.end(JSON.stringify({ ...payload, method: req.method, body })));
+      return;
+    }
+    res.end(JSON.stringify(payload));
   });
   server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
   servers.push(server);
@@ -112,6 +120,16 @@ try {
     path: '/auth/ws-ticket',
     cookie: 'rapot_session=smoke-jwt; rapot_csrf=smoke-csrf',
     csrf: 'smoke-csrf',
+  });
+  const screenerBody = JSON.stringify({ market: 'Kripto', sort: { field: 'volume_24h' }, page: 2 });
+  const screener = await localFetch(origin + '/api/market/screener', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: 'rapot_session=smoke-jwt; rapot_csrf=smoke-csrf', 'X-CSRF-Token': 'smoke-csrf' },
+    body: screenerBody,
+  });
+  assert.deepEqual(await screener.json(), {
+    service: 'api', path: '/market/screener', method: 'POST', body: screenerBody,
+    cookie: 'rapot_session=smoke-jwt; rapot_csrf=smoke-csrf', csrf: 'smoke-csrf',
   });
   const health = await localFetch(origin + '/api/health');
   assert.deepEqual(await health.json(), { service: 'api', path: '/health' });

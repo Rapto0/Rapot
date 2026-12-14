@@ -7,6 +7,8 @@ from api.realtime import (
     broadcast_ticker,
     broadcast_trade,
 )
+from infrastructure.binance_market_gateway import market_gateway
+from infrastructure.providers.market_registry import market_providers
 
 _provider: Any = None
 _status_state: dict[str, Any] = {}
@@ -88,6 +90,8 @@ async def stop_realtime_services(*, runtime_state: dict[str, Any], logger: Any) 
             except Exception:
                 logger.exception("Error stopping Binance realtime provider.")
     finally:
+        await market_gateway.close()
+        await market_providers.close()
         _provider = None
         runtime_state["realtime_ready"] = False
     logger.info("Real-time services stopped")

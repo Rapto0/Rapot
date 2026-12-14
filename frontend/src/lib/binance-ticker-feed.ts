@@ -22,10 +22,38 @@ export interface TickerSnapshot {
     status: BinanceTickerStatus
 }
 
+export interface KlineTarget { symbol: string; interval: string }
+
+export interface BinanceKline extends KlineTarget {
+    time: number
+    open: number
+    high: number
+    low: number
+    close: number
+    volume: number
+    isClosed: boolean
+}
+
+export interface AdvancedAlarmNotice {
+    id: number
+    symbol: string
+    market: "BIST" | "Kripto"
+    rule_name: string
+    timeframe?: string
+    refresh_history: boolean
+}
+
 interface Interest {
     symbols: ReadonlySet<string>
     notify: (symbol?: string) => void
+    kline?: { target: KlineTarget; receive: (bar: BinanceKline | null) => void }
+    alarms?: { receive: (notice: AdvancedAlarmNotice) => void; ready: () => void }
 }
+
+type Pending = { id: number } & ({ kind: "ticker"; symbols: string[] } | { kind: "kline"; target: KlineTarget | null } | { kind: "alarms" })
+const NO_SYMBOLS = new Set<string>()
+const sameTarget = (left: KlineTarget | null, right: KlineTarget | null) =>
+    left?.symbol === right?.symbol && left?.interval === right?.interval
 
 const MAX_STREAMS = 1024
 const RETAIN_MS = 120_000
@@ -48,10 +76,18 @@ export function emptyTickerSnapshot(status: BinanceTickerStatus): TickerSnapshot
 }
 
 export class BinanceTickerFeed {
+    constructor(private readonly url: () => string, private readonly ticket: () => string | null | Promise<string | null>) {}
+
+    private authenticated = false
     private readonly interests = new Set<Interest>()
     private readonly quotes = new Map<string, TickerRecord>()
     private desired = new Set<string>()
     private subscribed = new Set<string>()
+    private desiredKline: KlineTarget | null = null
+    private subscribedKline: KlineTarget | null = null
+    private wantsAlarms = false
+    private hasAlarmSubscription = false
+    private klineRetryAt = 0
     private socket: WebSocket | null = null
     private status: BinanceTickerStatus = "connecting"
     private generation = 0
@@ -60,7 +96,7 @@ export class BinanceTickerFeed {
     private lastControl = -Infinity
     private controlFailures = 0
     private nextId = 0
-    private pending: { id: number; symbols: string[]; add: boolean } | null = null
+    private pending: Pending | null = null
     private readonly timers: Partial<Record<"idle" | "retry" | "open" | "control" | "ack", number>> = {}
 
     read(symbols: ReadonlySet<string>, now = Date.now()): TickerSnapshot {
@@ -72,7 +108,8 @@ export class BinanceTickerFeed {
             snapshot.receivedAtBySymbol[symbol] = quote.receivedAt
             if (quote.sourceTime !== null) snapshot.sourceTimeBySymbol[symbol] = quote.sourceTime
             snapshot.liveBySymbol[symbol] = this.status === "connected" && this.hasStream(symbol)
-                && quote.generation === this.generation
+                && quote.generation === this.generation && quote.sourceTime !== null
+                && now - quote.sourceTime >= -5000 && now - quote.sourceTime <= 90_000
         }
         return snapshot
     }
@@ -95,9 +132,23 @@ export class BinanceTickerFeed {
         }
     }
 
+    watchKline(target: KlineTarget, receive: (bar: BinanceKline | null) => void) {
+        return this.watch({ symbols: NO_SYMBOLS, kline: { target, receive }, notify: () => {
+            if (this.status !== "connected") receive(null)
+        } })
+    }
+
+    watchAlarms(receive: (notice: AdvancedAlarmNotice) => void, ready: () => void) {
+        const remove = this.watch({ symbols: NO_SYMBOLS, alarms: { receive, ready }, notify: () => {} })
+        if (this.hasAlarmSubscription) ready()
+        return remove
+    }
+
     reset() {
         this.interests.clear()
         this.desired.clear()
+        this.desiredKline = null
+        this.wantsAlarms = false
         this.quotes.clear()
         this.clear("idle")
         this.clear("retry")
@@ -112,7 +163,7 @@ export class BinanceTickerFeed {
 
     reconnect() {
         const now = Date.now()
-        if (!this.desired.size || window.navigator.onLine === false || now - this.lastManual < 1000) return
+        if (!this.hasInterest() || window.navigator.onLine === false || now - this.lastManual < 1000) return
         this.lastManual = now
         this.clear("retry")
         this.retire()
@@ -143,7 +194,11 @@ export class BinanceTickerFeed {
     }
 
     private hasStream(symbol: string) {
-        return this.subscribed.has(symbol) || (this.pending?.add === true && this.pending.symbols.includes(symbol))
+        return this.subscribed.has(symbol) || (this.pending?.kind === "ticker" && this.pending.symbols.includes(symbol))
+    }
+
+    private hasInterest() {
+        return this.desired.size > 0 || this.desiredKline !== null || this.wantsAlarms
     }
 
     private setStatus(status: BinanceTickerStatus) {
@@ -154,11 +209,18 @@ export class BinanceTickerFeed {
 
     private sync() {
         const symbols = new Set<string>()
+        let chart: KlineTarget | null = null
+        let alarms = false
         for (const interest of this.interests) {
             for (const symbol of interest.symbols) symbols.add(symbol)
+            if (interest.kline) chart = interest.kline.target
+            if (interest.alarms) alarms = true
         }
         this.desired = new Set([...symbols].slice(0, MAX_STREAMS))
-        if (!this.desired.size) {
+        if (!sameTarget(this.desiredKline, chart)) this.klineRetryAt = 0
+        this.desiredKline = chart
+        this.wantsAlarms = alarms
+        if (!this.hasInterest()) {
             this.clear("retry")
             this.clear("control")
             if (this.socket) this.after("idle", 1500, () => {
@@ -173,12 +235,16 @@ export class BinanceTickerFeed {
     }
 
     private retire() {
+        this.authenticated = false
         this.generation++
         this.clear("ack")
         this.clear("open")
         this.clear("control")
         this.pending = null
         this.subscribed.clear()
+        this.subscribedKline = null
+        this.hasAlarmSubscription = false
+        this.klineRetryAt = 0
         const socket = this.socket
         this.socket = null
         if (!socket) return
@@ -189,7 +255,7 @@ export class BinanceTickerFeed {
     }
 
     private retry() {
-        if (!this.desired.size) return
+        if (!this.hasInterest()) return
         if (window.navigator.onLine === false) { this.setStatus("offline"); return }
         this.setStatus("reconnecting")
         const controlDelay = this.controlFailures ? Math.min(2000 * 2 ** (this.controlFailures - 1), 10_000) : 0
@@ -211,18 +277,15 @@ export class BinanceTickerFeed {
     }
 
     private readonly online = () => {
-        if (this.desired.size && !this.socket && this.timers.retry === undefined) this.connect(true)
+        if (this.hasInterest() && !this.socket && this.timers.retry === undefined) this.connect(true)
     }
 
     private connect(retrying = false) {
         if (window.navigator.onLine === false) { this.setStatus("offline"); return }
         this.setStatus(retrying ? "reconnecting" : "connecting")
-        const start = [...this.desired].slice(0, 50)
-        const streams = start.map(symbol => `${symbol.toLowerCase()}@ticker`)
-        const url = streams.length === 1 ? `/ws/${streams[0]}` : `/stream?streams=${streams.join("/")}`
         let socket: WebSocket
         try {
-            socket = new WebSocket(`wss://stream.binance.com:9443${url}`)
+            socket = new WebSocket(this.url())
         } catch {
             this.retry()
             return
@@ -231,39 +294,59 @@ export class BinanceTickerFeed {
         const disconnected = () => this.disconnect(socket)
         socket.onopen = () => {
             if (this.socket !== socket) return
-            this.clear("open")
-            this.retryDelay = 1000
-            this.lastControl = -Infinity
-            this.subscribed = new Set(start)
-            this.setStatus("connected")
-            this.reconcile()
+            const authenticate = (token: string | null) => {
+                if (this.socket !== socket) return
+                if (!token) { this.retire(); this.setStatus("offline"); return }
+                try { socket.send(JSON.stringify({ type: "auth", token })) }
+                catch { disconnected() }
+            }
+            try {
+                const ticket = this.ticket()
+                if (typeof ticket === "string" || ticket === null) authenticate(ticket)
+                else void ticket.then(authenticate, disconnected)
+            } catch { disconnected() }
         }
         socket.onmessage = event => {
             if (this.socket !== socket || typeof event.data !== "string") return
             this.receive(socket, event.data)
         }
         socket.onerror = disconnected
-        socket.onclose = disconnected
+        socket.onclose = event => {
+            if (this.socket !== socket) return
+            if (event.code === 4401 || event.code === 4403) {
+                this.retire()
+                this.quotes.clear()
+                this.setStatus("offline")
+            } else disconnected()
+        }
         this.after("open", 20_000, disconnected)
     }
 
     private reconcile() {
         const socket = this.socket
-        if (!this.desired.size || !socket || socket.readyState !== WebSocket.OPEN || this.pending) return
+        if (!this.authenticated || !socket || socket.readyState !== WebSocket.OPEN || this.pending) return
         const removed = [...this.subscribed].filter(symbol => !this.desired.has(symbol))
-        const add = removed.length === 0
-        const symbols = add ? [...this.desired].filter(symbol => !this.subscribed.has(symbol)) : removed
-        if (!symbols.length) return
-        const wait = this.lastControl + CONTROL_INTERVAL_MS - Date.now()
+        const symbols = [...this.desired]
+        const now = Date.now()
+        const chartChanged = !sameTarget(this.subscribedKline, this.desiredKline)
+        const sendChart = chartChanged && now >= this.klineRetryAt
+        const sendAlarms = this.wantsAlarms && !this.hasAlarmSubscription
+        if (!sendAlarms && !sendChart && !removed.length && symbols.every(symbol => this.subscribed.has(symbol))) {
+            if (chartChanged) this.after("control", this.klineRetryAt - now, () => this.reconcile())
+            return
+        }
+        const wait = this.lastControl + CONTROL_INTERVAL_MS - now
         if (wait > 0) { this.after("control", wait, () => this.reconcile()); return }
         const id = ++this.nextId
-        this.pending = { id, symbols, add }
-        this.lastControl = Date.now()
+        const target = this.desiredKline
+        this.pending = sendAlarms ? { id, kind: "alarms" } : sendChart ? { id, kind: "kline", target } : { id, kind: "ticker", symbols }
+        this.lastControl = now
         const fail = () => this.disconnect(socket, true)
         this.after("ack", 8000, fail)
         try {
-            socket.send(JSON.stringify({ id, method: add ? "SUBSCRIBE" : "UNSUBSCRIBE",
-                params: symbols.map(symbol => `${symbol.toLowerCase()}@ticker`) }))
+            socket.send(JSON.stringify(sendAlarms ? { id, action: "subscribe_alarms" }
+                : sendChart ? { id, action: "subscribe_kline", symbol: target?.symbol ?? null, interval: target?.interval }
+                    : { id, action: "subscribe_tickers", symbols }))
         } catch {
             this.clear("ack")
             fail()
@@ -274,40 +357,98 @@ export class BinanceTickerFeed {
         let message: unknown
         try { message = JSON.parse(raw) } catch { return }
         if (!isRecord(message)) return
+        if (!this.authenticated) {
+            if (message.type !== "authenticated") return
+            this.authenticated = true
+            this.clear("open")
+            this.retryDelay = 1000
+            this.lastControl = -Infinity
+            this.setStatus("connected")
+            this.reconcile()
+            return
+        }
         const command = this.pending
         if (command && message.id === command.id) {
             this.clear("ack")
             this.pending = null
+            if (command.kind === "kline" && message.error === "kline_capacity") {
+                this.subscribedKline = null
+                if (sameTarget(command.target, this.desiredKline)) this.klineRetryAt = Date.now() + 30_000
+                this.reconcile()
+                return
+            }
             if (message.result !== null) { this.disconnect(socket, true); return }
             this.controlFailures = 0
-            for (const symbol of command.symbols) {
-                if (command.add) this.subscribed.add(symbol)
-                else {
-                    this.subscribed.delete(symbol)
-                    const quote = this.quotes.get(symbol)
-                    if (quote) quote.generation = -1
+            if (command.kind === "alarms") {
+                this.hasAlarmSubscription = true
+                for (const interest of this.interests) interest.alarms?.ready()
+            } else if (command.kind === "kline") {
+                this.subscribedKline = command.target
+            } else {
+                const next = new Set(command.symbols)
+                for (const symbol of this.subscribed) {
+                    const record = this.quotes.get(symbol)
+                    if (record && !next.has(symbol)) record.generation = -1
                 }
+                this.subscribed = next
             }
             this.reconcile()
             return
         }
-        const ticker = "data" in message ? message.data : message
-        if (!isRecord(ticker)) return
-        if (ticker.e === "serverShutdown") { this.disconnect(socket); return }
-        if (typeof ticker.s !== "string") return
-        const symbol = ticker.s.toUpperCase()
+        if (message.type === "ticker_delta" && Array.isArray(message.data)) {
+            for (const row of message.data) this.receiveQuote(row)
+        } else if (message.type === "kline") {
+            this.receiveKline(message.data)
+        } else if (message.type === "alarm_triggered" && (this.hasAlarmSubscription || this.pending?.kind === "alarms")) {
+            this.receiveAlarm(message.data)
+        }
+    }
+
+    private receiveAlarm(value: unknown) {
+        if (!isRecord(value) || value.engine !== "advanced") return
+        const { id, symbol, market, rule_name, timeframe } = value
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 ||
+            typeof symbol !== "string" || !/^[A-Z0-9]{1,32}$/.test(symbol) ||
+            (market !== "BIST" && market !== "Kripto") || typeof rule_name !== "string" || !rule_name.trim()) return
+        const notice: AdvancedAlarmNotice = { id, symbol, market, rule_name: rule_name.slice(0, 80), refresh_history: value.refresh_history === true,
+            ...(typeof timeframe === "string" && timeframe.length <= 10 ? { timeframe } : {}) }
+        for (const interest of this.interests) interest.alarms?.receive(notice)
+    }
+
+    private receiveKline(value: unknown) {
+        if (!isRecord(value) || typeof value.symbol !== "string" || typeof value.interval !== "string") return
+        const target = { symbol: value.symbol, interval: value.interval }
+        const pending = this.pending?.kind === "kline" ? this.pending.target : null
+        if (!sameTarget(target, this.desiredKline) || (!sameTarget(target, this.subscribedKline) && !sameTarget(target, pending))) return
+
+        const { time, open, high, low, close, volume, isClosed } = value
+        if (typeof time !== "number" || !Number.isSafeInteger(time) || time <= 0 || time > Date.now() + 5000 ||
+            typeof open !== "number" || typeof high !== "number" || typeof low !== "number" ||
+            typeof close !== "number" || typeof volume !== "number" || typeof isClosed !== "boolean" ||
+            ![open, high, low, close, volume].every(Number.isFinite) || volume < 0 || low <= 0 ||
+            low > Math.min(open, close) || high < Math.max(open, close)) return
+
+        const bar = { ...target, time, open, high, low, close, volume, isClosed }
+        for (const interest of this.interests) {
+            if (interest.kline && sameTarget(interest.kline.target, target)) interest.kline.receive(bar)
+        }
+    }
+
+    private receiveQuote(ticker: unknown) {
+        if (!isRecord(ticker) || typeof ticker.symbol !== "string") return
+        const symbol = ticker.symbol.toUpperCase()
         if (!this.desired.has(symbol) || !this.hasStream(symbol)) return
-        const price = numericField(ticker.c)
+        const price = numericField(ticker.price)
         if (price === null || price <= 0) return
-        const sourceTime = typeof ticker.E === "number" && Number.isSafeInteger(ticker.E)
-            && ticker.E > 0 && ticker.E < 8.64e15 ? ticker.E : null
+        const parsed = typeof ticker.timestamp === "string" ? Date.parse(ticker.timestamp) : NaN
+        const sourceTime = Number.isFinite(parsed) ? parsed : null
         const previous = this.quotes.get(symbol)
         if (sourceTime !== null && previous?.latestSourceTime != null && sourceTime < previous.latestSourceTime) return
         this.quotes.delete(symbol)
         this.quotes.set(symbol, {
-            price: { price, change: numericField(ticker.P), priceChange: numericField(ticker.p) },
+            price: { price, change: numericField(ticker.priceChangePercent), priceChange: numericField(ticker.priceChange) },
             receivedAt: Date.now(), sourceTime,
-            latestSourceTime: sourceTime ?? previous?.latestSourceTime ?? null, generation: this.generation,
+            latestSourceTime: sourceTime ?? previous?.latestSourceTime ?? null, generation: sourceTime !== null && Math.abs(Date.now() - sourceTime) <= 90_000 ? this.generation : -1,
         })
         if (this.quotes.size > MAX_STREAMS) this.quotes.delete(this.quotes.keys().next().value!)
         this.notify(symbol)

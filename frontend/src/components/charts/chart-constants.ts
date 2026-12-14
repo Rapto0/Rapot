@@ -235,25 +235,7 @@ export const QUICK_TIMEFRAMES = [
     { label: "1A", value: "1mo" },
 ]
 
-export const BIST_ALLOWED_TIMEFRAMES = new Set([
-    "15m",
-    "30m",
-    "1h",
-    "2h",
-    "4h",
-    "1d",
-    "2d",
-    "3d",
-    "4d",
-    "5d",
-    "6d",
-    "1wk",
-    "2wk",
-    "3wk",
-    "1mo",
-    "2mo",
-    "3mo",
-])
+export { BIST_ALLOWED_TIMEFRAMES } from "@/lib/chart-route"
 
 export const CRYPTO_WATCHLIST = [
     "BTCUSDT", "ETHUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT",
@@ -331,10 +313,10 @@ export const getTimeframeStepSeconds = (timeframe: string): number => {
     return mapping[timeframe] ?? 24 * 60 * 60
 }
 
-export const findNearestSeriesPointByTime = (
-    points: Array<{ timeKey: number; rawTime: string | number; value: number }>,
+export const findNearestSeriesPointByTime = <T extends { timeKey: number }>(
+    points: readonly T[],
     targetTime: number
-): { timeKey: number; rawTime: string | number; value: number } | null => {
+): T | null => {
     if (points.length === 0) return null
 
     let left = 0

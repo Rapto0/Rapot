@@ -127,6 +127,8 @@ class AdvancedMarketData:
         self._storage_error = False
         self._cache_bytes = 0
         self._state, self._message = "warming", "Sunucu piyasa verisi hazırlanıyor."
+        self._native_indicator_provider = None
+        self._owns_market_provider = provider is None
         self._custom = None
         self._update_listener = None
         self._rule_definitions = ()
@@ -145,7 +147,9 @@ class AdvancedMarketData:
             if self._custom is None:
                 from application.services.custom_indicator_data import CustomIndicatorData
 
-                self._custom = CustomIndicatorData(clock=self._clock)
+                self._custom = CustomIndicatorData(
+                    clock=self._clock, provider=self._native_indicator_provider
+                )
                 self._custom.live.set_listener(self._update_listener)
                 if self._running:
                     self._custom.start()
@@ -202,7 +206,7 @@ class AdvancedMarketData:
                         and re.fullmatch(
                             r"[A-Z0-9]{1,20}"
                             if item.get("market_type") == "BIST"
-                            else r"[A-Z0-9]{2,20}USDT",
+                            else r"[A-Z0-9]{1,20}USDT",
                             item.get("symbol", ""),
                         )
                     }
@@ -399,12 +403,27 @@ class AdvancedMarketData:
         with self._lock:
             if self._running:
                 return
-            if self._provider is None:
+            if self._owns_market_provider:
                 try:
-                    self._provider = NativeMarketProvider()
+                    from infrastructure.binance_market_gateway import market_gateway
+
+                    self._provider = NativeMarketProvider(
+                        gateway=market_gateway, loop=asyncio.get_running_loop()
+                    )
                 except Exception:
                     self._state, self._message = "error", "Piyasa veri servisi başlatılamadı."
                     raise RuntimeError(self._message) from None
+            if self._owns_market_provider:
+                from infrastructure.providers.binance_native_indicators import (
+                    BinanceNativeIndicatorProvider,
+                )
+
+                self._native_indicator_provider = BinanceNativeIndicatorProvider(
+                    market_gateway, asyncio.get_running_loop()
+                )
+                if self._custom is not None:
+                    self._custom._provider = self._native_indicator_provider
+                    self._custom._live_signature = None
             self._rebuild_requests()
             self._running = True
             self._stop.clear()
@@ -914,6 +933,34 @@ class AdvancedMarketData:
         with self._lock:
             return self._snapshot(rule, market, name, timeframe, current_time)
 
+    def screener_inputs(self, market, members, timeframes):
+        """Copy published observations without creating a chart or alarm demand."""
+        with self._lock:
+            if self._stop.is_set():
+                return {}, {}, None
+            if market == "BIST" and (
+                self._bist_unavailable()
+                or self._state == "auth_required"
+                or self._connection is not None
+                and not self._connection.connected
+            ):
+                return {}, {}, None
+            return (
+                {
+                    (symbol, period): pair[0]
+                    for (kind, symbol, period), pair in self._series.items()
+                    if kind == market and symbol in members and period in timeframes
+                },
+                {
+                    symbol: pair[0]
+                    for (kind, symbol), pair in self._quotes.items()
+                    if kind == market and symbol in members
+                }
+                if market == "BIST"
+                else {},
+                self._custom,
+            )
+
     def _snapshot(self, rule: dict, market: str, name: str, timeframe: str, now: float) -> dict:
         if not self.enabled or self._stop.is_set():
             return self._unknown(market, name, "provider")
@@ -1189,7 +1236,7 @@ class AdvancedMarketData:
     def history(self, symbol: str, market_type="BIST", timeframe="1m", limit=1000) -> dict:
         if (
             not re.fullmatch(
-                r"[A-Z0-9]{1,20}" if market_type == "BIST" else r"[A-Z0-9]{2,20}USDT", symbol
+                r"[A-Z0-9]{1,20}" if market_type == "BIST" else r"[A-Z0-9]{1,20}USDT", symbol
             )
             or market_type not in {"BIST", "Kripto"}
             or timeframe not in TIMEFRAMES
@@ -1491,6 +1538,11 @@ class AdvancedMarketData:
 
 _instance: AdvancedMarketData | None = None
 _instance_lock = threading.Lock()
+
+
+def read_screener_inputs(market, members, timeframes):
+    hub = _instance
+    return hub.screener_inputs(market, members, timeframes) if hub else ({}, {}, None)
 
 
 def get_advanced_market_data() -> AdvancedMarketData:
