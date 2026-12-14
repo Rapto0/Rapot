@@ -198,6 +198,17 @@ def test_expired_ws_ticket_is_rejected_at_handshake(api_auth_users, monkeypatch)
         assert closed.value.code == 4401
 
 
+def _observe_socket_teardown(app):
+    disconnected = Event()
+
+    async def observe_disconnect(scope, receive, send):
+        await app(scope, receive, send)
+        if scope["type"] == "websocket":
+            disconnected.set()
+
+    return observe_disconnect, disconnected
+
+
 def test_subscribed_socket_receives_selected_data_and_committed_owner_alarm(
     api_auth_users, monkeypatch
 ):
@@ -224,12 +235,7 @@ def test_subscribed_socket_receives_selected_data_and_committed_owner_alarm(
     app = FastAPI()
     app.add_middleware(access.PrivateDataAccessMiddleware)
     app.include_router(realtime.router)
-    disconnected = Event()
-
-    async def observe_disconnect(scope, receive, send):
-        await app(scope, receive, send)
-        if scope["type"] == "websocket":
-            disconnected.set()
+    observe_disconnect, disconnected = _observe_socket_teardown(app)
 
     with (
         TestClient(observe_disconnect) as client,
@@ -297,7 +303,11 @@ def test_kline_capacity_preserves_ticker_connection(api_auth_users, monkeypatch)
     app = FastAPI()
     app.add_middleware(access.PrivateDataAccessMiddleware)
     app.include_router(realtime.router)
-    with TestClient(app) as client, client.websocket_connect("/realtime/ws/ticker") as socket:
+    observe_disconnect, disconnected = _observe_socket_teardown(app)
+    with (
+        TestClient(observe_disconnect) as client,
+        client.websocket_connect("/realtime/ws/ticker") as socket,
+    ):
         socket.send_json({"type": "auth", "token": ticket})
         assert socket.receive_json()["type"] == "authenticated"
         assert socket.receive_json()["type"] == "init"
@@ -307,3 +317,5 @@ def test_kline_capacity_preserves_ticker_connection(api_auth_users, monkeypatch)
         assert socket.receive_json() == {"id": 1, "error": "kline_capacity"}
         socket.send_json({"id": 2, "action": "subscribe_tickers", "symbols": ["BTCUSDT"]})
         assert socket.receive_json() == {"id": 2, "result": None}
+        socket.close()
+        assert disconnected.wait(3), "WebSocket teardown did not finish"
