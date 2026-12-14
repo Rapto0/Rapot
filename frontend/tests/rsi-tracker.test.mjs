@@ -183,6 +183,9 @@ test('scanner bounds preparation checks and the refresh button immediately reque
   assert.equal(model.trackerPollInterval(data, 1_000, 221_000), 20_000);
   assert.equal(model.trackerPollInterval(data, 1_000, 221_001), 120_000);
   assert.equal(model.trackerPollInterval({ rows: {} }, 1_000, 1_000), 120_000);
+  const full = { rows: { A: { cells: { '1D': { status: 'capacity' } } } } };
+  assert.equal(model.trackerPollInterval(full, 1_000, 1_100), 20_000);
+  assert.equal(model.trackerPollInterval(full, 1_000, 221_001), 120_000);
   assert.equal(app.intervals.at(-1), 120_000);
   assert.equal(app.streams.at(-1).flushIntervalMs, 1000);
   button(tree, 'Yenile').props.onClick();

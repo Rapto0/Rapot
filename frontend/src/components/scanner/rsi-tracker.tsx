@@ -23,11 +23,52 @@ const control = "inline-flex min-h-10 items-center justify-center rounded-sm bor
 const refreshPolicy = { refetchInterval: TRACKER_REFRESH_MS, staleTime: TRACKER_REFRESH_MS, retry: false }
 const clock = new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", timeStyle: "medium" })
 const timingMilestones = ["first-response", "first-rows", "first-price", "first-numeric-rsi", "first-live-rsi", "first-usable-table"] as const
+const viewStorageKey = "rapot.rsi.view"
 let browserViewId = ""
+let browserViewClaim: Promise<string> | undefined
 
-function trackerViewId() {
-    if (typeof window === "undefined") return ""
-    return browserViewId ||= window.crypto.randomUUID()
+function claimTrackerView(locks: LockManager, candidate: string): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+        void locks.request(`rapot-rsi:${candidate}`, { ifAvailable: true }, lock => {
+            if (!lock) {
+                resolve(claimTrackerView(locks, window.crypto.randomUUID()))
+                return
+            }
+            try { window.sessionStorage.setItem(viewStorageKey, candidate) } catch { /* A document still has its own view. */ }
+            resolve(candidate)
+            // Keep the claim for this document, including a history-cache restore.
+            return new Promise<void>(release => {
+                function unload(event: PageTransitionEvent) {
+                    if (event.persisted) return
+                    window.removeEventListener("pagehide", unload)
+                    release()
+                }
+                window.addEventListener("pagehide", unload)
+            })
+        }).catch(reject)
+    })
+}
+
+function useTrackerViewId() {
+    const [view, setView] = useState("")
+    useEffect(() => {
+        const locks = window.navigator?.locks
+        browserViewId ||= window.crypto.randomUUID()
+        if (!locks) {
+            setView(browserViewId)
+            return
+        }
+        if (!browserViewClaim) {
+            let saved: string | null = null
+            try { saved = window.sessionStorage.getItem(viewStorageKey) } catch { /* Storage may be disabled. */ }
+            const candidate = saved && /^[a-z0-9-]{16,48}$/.test(saved) ? saved : browserViewId
+            browserViewClaim = claimTrackerView(locks, candidate).catch(() => browserViewId)
+        }
+        let active = true
+        void browserViewClaim.then(id => { if (active) setView(id) })
+        return () => { active = false }
+    }, [])
+    return view
 }
 
 function useTrackerTiming(scope: string, response: boolean, hasRows: boolean,
@@ -100,7 +141,7 @@ export function RsiTracker() {
     const [sort, setSort] = useState<RsiSort | null>(null)
     const [delayedBistPrices, setDelayedBistPrices] = useState(false)
     const [preferencesLoaded, setPreferencesLoaded] = useState(false)
-    const [view] = useState(trackerViewId)
+    const view = useTrackerViewId()
     const [preparation] = useState(() => ({ scope: "", startedAt: 0 }))
     const symbolQuery = search.trim().toUpperCase()
     const symbols = useQuery({

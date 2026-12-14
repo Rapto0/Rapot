@@ -374,6 +374,10 @@ class AdvancedMarketData:
             return check()
         return self._provider is None
 
+    def bist_source_paused(self) -> bool:
+        with self._lock:
+            return self.enabled and not self._stop.is_set() and self._bist_unavailable()
+
     def _forget_series(self, key: Key) -> None:
         self._series.pop(key, None)
         self._calculation_inputs.pop(key, None)

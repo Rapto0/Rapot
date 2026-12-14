@@ -28,6 +28,7 @@ MAX_CHANGES_PER_TICK = 250
 EVALUATION_SECONDS = settings.advanced_alarm_eval_budget_seconds
 STATE_CACHE_LIMIT = settings.advanced_alarm_state_cache
 STATE_LOAD_BATCH = 128
+PAUSED_BIST_RECHECK_SECONDS = 30
 _delivery_retry_until = 0.0
 
 
@@ -55,6 +56,10 @@ class AdvancedAlarmEngine:
         self._custom_cursor = (0, 0)
         self._custom_remaining = 0
         self._custom_maintenance_at = -math.inf
+        self._only_bist_rules = False
+        self._paused_bist_signature = None
+        self._paused_bist_remaining = None
+        self._paused_bist_check_at = -math.inf
         self._pending_live_states: OrderedDict = OrderedDict()
         self._last_live_flush = -math.inf
         self._delivery_listener = None
@@ -151,6 +156,12 @@ class AdvancedAlarmEngine:
         )
         if signature == self._live_index_signature:
             return
+        unique_memberships = {id(members): members for members in memberships}
+        self._only_bist_rules = bool(unique_memberships) and all(
+            member["market_type"] == "BIST"
+            for members in unique_memberships.values()
+            for member in members
+        )
         groups, custom_ids, plan_keys, interned = {}, set(), {}, {}
         for position, (rule, members) in enumerate(zip(self._rules, memberships, strict=True)):
             if not live_rules[position]:
@@ -494,6 +505,28 @@ class AdvancedAlarmEngine:
 
         return interleaved(), ordinary_total + custom_limit
 
+    def _evaluation_jobs(self, now):
+        pause = getattr(self.hub, "bist_source_paused", None)
+        if not (self._only_bist_rules and pause and pause()):
+            self._paused_bist_signature = None
+            jobs, total = self._maintenance_jobs()
+            return jobs, total, False
+
+        # A new pause or membership still needs a normal, cursor-bounded sweep
+        # to invalidate previously ready states before deferring repeated checks.
+        if self._paused_bist_signature != self._live_index_signature:
+            self._paused_bist_signature = self._live_index_signature
+            self._paused_bist_remaining = None
+            self._paused_bist_check_at = now
+        if now < self._paused_bist_check_at:
+            return iter(()), 0, True
+
+        jobs, total = self._jobs()
+        if self._paused_bist_remaining is None:
+            self._paused_bist_remaining = total
+        remaining = min(total, self._paused_bist_remaining)
+        return islice(jobs, remaining), remaining, True
+
     @staticmethod
     def _evaluate(rule, snapshot, previous, now):
         """Baseline after creation/gaps; no invented crossing across a discontinuity."""
@@ -580,7 +613,7 @@ class AdvancedAlarmEngine:
                 self.hub.configure(eligible)
             self._rules = eligible
             self._index_live_rules()
-            jobs, total = self._maintenance_jobs()
+            jobs, total, bist_paused = self._evaluation_jobs(started)
             changes, ephemeral = [], []
             health = {}
             checked = ready_count = 0
@@ -683,6 +716,11 @@ class AdvancedAlarmEngine:
                     self._states.move_to_end(key)
             while len(self._states) > STATE_CACHE_LIMIT:
                 self._states.popitem(last=False)
+            if bist_paused and self._paused_bist_remaining is not None:
+                self._paused_bist_remaining -= checked
+                if not self._paused_bist_remaining:
+                    self._paused_bist_remaining = None
+                    self._paused_bist_check_at = started + PAUSED_BIST_RECHECK_SECONDS
             self._runtime["evaluation"] = {
                 "total": total,
                 "checked": checked,
@@ -695,6 +733,7 @@ class AdvancedAlarmEngine:
                 "budget_seconds": EVALUATION_SECONDS,
                 "max_comparisons": MAX_EVALUATIONS_PER_TICK,
                 "state_cache_limit": STATE_CACHE_LIMIT,
+                "bist_provider_paused": bist_paused,
             }
         except repository.CapacityPressure:
             self._cursor = original_cursor

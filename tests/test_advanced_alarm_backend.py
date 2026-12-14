@@ -823,6 +823,74 @@ def test_unchanged_rule_refresh_does_not_reconfigure_provider_jobs(engine):
     assert hub.configurations == 2
 
 
+def test_bist_provider_pause_finishes_bounded_sweep_before_deferring(engine, monkeypatch):
+    value, hub = engine
+    clock = [10.0]
+    value._clock = lambda: clock[0]
+    paused = [False]
+    monkeypatch.setattr(hub, "bist_source_paused", lambda: paused[0], raising=False)
+    monkeypatch.setattr(service, "MAX_EVALUATIONS_PER_TICK", 1)
+    symbols = [{"symbol": name, "market_type": "BIST"} for name in ("THYAO", "EREGL")]
+    rule = repo.save_rule("admin", payload(symbols=symbols))
+    value.tick()
+    value.tick()
+
+    paused[0] = True
+    hub.current = snapshot(ready=False, reason="Veri kaynağı yapılandırılmadı.")
+    value.tick()
+    assert value.status("admin")["evaluation"]["backlog"] == 1
+    value.tick()
+    assert value.status("admin")["evaluation"]["checked"] == 1
+    assert len(repo.load_states([(rule["id"], 1, row["symbol"], "BIST") for row in symbols])) == 2
+    assert all(not state["ready"] for state in value._states.values())
+
+    clock[0] += 1
+    value.tick()
+    paused_status = value.status("admin")["evaluation"]
+    assert paused_status["checked"] == 0 and paused_status["bist_provider_paused"]
+    assert hub.calls == 4
+
+    clock[0] += service.PAUSED_BIST_RECHECK_SECONDS
+    value.tick()
+    assert hub.calls == 5
+    value.tick()
+    paused[0] = False
+    hub.current = snapshot(observation_id="resumed", matched=True)
+    value.tick()
+    value.tick()
+    assert hub.calls == 8
+    assert repo.events("admin")["events"] == []
+
+
+def test_new_mixed_watchlist_membership_resumes_normal_evaluation(engine, monkeypatch):
+    value, hub = engine
+    monkeypatch.setattr(hub, "bist_source_paused", lambda: True, raising=False)
+    hub.current = snapshot(ready=False, reason="Veri kaynağı yapılandırılmadı.")
+    members = payload()["symbols"]
+    watchlist = repo.save_watchlist("admin", {"name": "Liste", "symbols": members})
+    repo.save_rule(
+        "admin",
+        payload(category="watchlist", scope="watchlist", watchlist_id=watchlist["id"], symbols=[]),
+    )
+    value.tick()
+    value.tick()
+    assert hub.calls == 1
+
+    repo.save_watchlist(
+        "admin",
+        {
+            "name": "Liste",
+            "revision": 1,
+            "symbols": [*members, {"symbol": "BTCUSDT", "market_type": "Kripto"}],
+        },
+        watchlist["id"],
+    )
+    value.tick()
+    value.tick()
+    assert hub.calls == 5
+    assert not value.status("admin")["evaluation"]["bist_provider_paused"]
+
+
 def test_state_restore_is_bounded_by_actual_tick_work_for_three_thousand_rules(engine, monkeypatch):
     value, _ = engine
     for category in ("price", "technical", "watchlist"):

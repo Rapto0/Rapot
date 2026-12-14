@@ -160,12 +160,14 @@ export function rsiDisplayStatus(cell: RsiCell | undefined, expired: boolean): s
 }
 
 export function trackerPollInterval(snapshot: RsiSnapshot | undefined, startedAt: number, now: number) {
-    const rows = Object.values(snapshot?.rows ?? {})
-    if (startedAt <= 0 || !rows.some(row =>
-        Object.values(row.cells).some(cell => cell.status === "waiting"))) return TRACKER_REFRESH_MS
-
+    if (startedAt <= 0) return TRACKER_REFRESH_MS
+    const cells = Object.values(snapshot?.rows ?? {}).flatMap(row => Object.values(row.cells))
     const elapsed = now - startedAt
-    if (elapsed < TRACKER_FIRST_VALUE_POLL_MS && !rows.some(row => Object.values(row.cells).some(cell => rsiDisplayValue(cell) !== null))) {
+    if (!cells.some(cell => cell.status === "waiting")) {
+        return cells.some(cell => cell.status === "capacity") && elapsed + TRACKER_PARTIAL_POLL_MS <= TRACKER_PARTIAL_WINDOW_MS
+            ? TRACKER_PARTIAL_POLL_MS : TRACKER_REFRESH_MS
+    }
+    if (elapsed < TRACKER_FIRST_VALUE_POLL_MS && !cells.some(cell => rsiDisplayValue(cell) !== null)) {
         return Math.max(1000, TRACKER_FIRST_VALUE_POLL_MS - elapsed)
     }
     if (elapsed + TRACKER_PREPARATION_POLL_MS <= TRACKER_PREPARATION_WINDOW_MS) return TRACKER_PREPARATION_POLL_MS
