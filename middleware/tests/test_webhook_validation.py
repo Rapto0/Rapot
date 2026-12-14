@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import hmac
+import json
 from datetime import datetime, timedelta
+from time import time
+
+import pytest
+from pydantic import SecretStr
 
 from middleware.infra.settings import settings
 from middleware.infra.time import UTC
@@ -69,6 +75,22 @@ def test_webhook_allows_query_token(sample_buy_payload):
             "/webhooks/tradingview?token=test-token", json=sample_buy_payload
         )
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("case", ["valid", "altered", "expired", "missing_timestamp"])
+def test_signed_relay_verifies_timestamp_and_raw_webhook_body(client, sample_buy_payload, case):
+    key = b"local-acceptance-signing-test-fixture"
+    settings.webhook_signing_secret = SecretStr(key.decode("ascii"))
+    stamp = str(int(time()) - (121 if case == "expired" else 0))
+    body = json.dumps(sample_buy_payload).encode("utf-8")
+    signature = hmac.digest(key, stamp.encode("ascii") + b"." + body, "sha256").hex()
+    headers = {"X-Webhook-Signature": "sha256=" + signature, "Content-Type": "application/json"}
+    if case != "missing_timestamp":
+        headers["X-Webhook-Timestamp"] = stamp
+    if case == "altered":
+        body += b" "
+    response = client.post("/webhooks/tradingview", content=body, headers=headers)
+    assert response.status_code == (200 if case == "valid" else 401)
 
 
 def test_webhook_auth_can_be_disabled_for_controlled_local_runs(sample_buy_payload):

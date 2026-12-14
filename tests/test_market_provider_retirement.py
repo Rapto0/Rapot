@@ -40,7 +40,7 @@ def test_unconfigured_market_keeps_binance_and_never_uses_bist_fallback(
     client = authenticated_api_client
     assert client.get("/candles/THYAO").status_code == 503
     assert client.get("/market/indices", params={"symbol": "XU100.IS"}).json() == []
-    assert client.get("/calendar").status_code == 503
+    assert client.get("/calendar").json()["source"] == "official_schedule"
     assert client.get("/market/metrics", params={"key": "BIST:THYAO"}).json() == {}
     response = client.get(
         "/market/metrics", params=[("key", "BIST:THYAO"), ("key", "Kripto:BTCUSDT")]
@@ -81,4 +81,4 @@ def test_tracker_has_no_live_value_and_archived_research_stays_private(
     )
     assert client.get("/research/saved").json() == [stored]
     assert regular_api_client.get("/research/saved").status_code == 403
-    assert client.post("/research/saved", json=stored).status_code == 405
+    assert client.post("/research/saved", json=stored).status_code == 422

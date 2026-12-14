@@ -10,6 +10,8 @@ from typing import Any
 from fastapi import HTTPException
 
 from api.providers.market_data_provider import MarketDataProvider
+from infrastructure.binance_market_gateway import BinanceUnavailable
+from infrastructure.providers.market_registry import market_providers
 
 _MARKET_OVERVIEW_SYMBOLS = {"bist": "XU100.IS", "crypto": "BTC-USD"}
 _MARKET_INDEX_DISPLAY_NAMES = {
@@ -285,7 +287,7 @@ async def build_market_metrics_payload(
     missing_crypto = [item for item, _ in groups["Kripto"] if item not in metrics]
     if missing_crypto:
         symbols = [item.split(":", 1)[1] for item in missing_crypto]
-        binance_metrics = await asyncio.to_thread(provider.fetch_binance_24h_metrics, symbols)
+        binance_metrics = provider.fetch_binance_24h_metrics(symbols)
         for key_name in missing_crypto:
             symbol = provider.normalize_binance_symbol(key_name.split(":", 1)[1])
             payload = binance_metrics.get(symbol)
@@ -303,6 +305,7 @@ async def build_candles_payload(
     limit: int,
     provider: MarketDataProvider,
     logger: Any,
+    before: int | None = None,
 ) -> dict[str, Any]:
     symbol = symbol.upper()
     limit = min(limit, 2000)
@@ -321,34 +324,70 @@ async def build_candles_payload(
     }
     timeframe = timeframe_aliases.get(raw_timeframe.upper(), raw_timeframe.lower())
 
-    binance_interval_map = {
-        "15m": "15m",
-        "30m": "30m",
-        "1h": "1h",
-        "2h": "2h",
-        "4h": "4h",
-        "8h": "8h",
-        "12h": "12h",
-        "18h": "12h",
-        "1d": "1d",
-        "2d": "1d",
-        "3d": "3d",
-        "1wk": "1w",
-        "2wk": "1w",
-        "3wk": "1w",
-        "1mo": "1M",
-        "2mo": "1M",
-        "3mo": "1M",
-    }
+    if market_type.upper() in {"KRIPTO", "CRYPTO"}:
+        if raw_timeframe in {"1M", "2M", "3M"}:
+            timeframe = raw_timeframe[0] + "mo"
+        timeframe = {"1w": "1wk", "2w": "2wk", "3w": "3wk"}.get(timeframe, timeframe)
+        try:
+            candles = await market_providers.crypto_history.candles(
+                symbol, timeframe, limit, before
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except BinanceUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "market_type": market_type,
+            "source": "binance",
+            "entitlement": "LIVE",
+            "count": len(candles),
+            "candles": candles,
+        }
+    if market_type != "BIST" or before is not None:
+        raise HTTPException(422, "Bu piyasa veya geçmiş sayfalama seçimi desteklenmiyor.")
 
+    if timeframe not in {
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "4h",
+        "8h",
+        "12h",
+        "1d",
+        "2d",
+        "3d",
+        "4d",
+        "5d",
+        "6d",
+        "1wk",
+        "2wk",
+        "3wk",
+        "1mo",
+        "2mo",
+        "3mo",
+    }:
+        raise HTTPException(422, "BIST geçmiş kaynağı bu periyodu desteklemiyor.")
+    return await asyncio.to_thread(
+        _build_legacy_bist_candles,
+        symbol=symbol,
+        timeframe=timeframe,
+        limit=limit,
+        provider=provider,
+        logger=logger,
+    )
+
+
+def _build_legacy_bist_candles(*, symbol, timeframe, limit, provider, logger):
+    market_type = "BIST"
     is_intraday = timeframe in ["15m", "30m", "1h", "2h", "4h", "8h", "12h"]
-    binance_interval = binance_interval_map.get(timeframe, "1d")
-
     df = None
     source = "cache"
 
     try:
-        if market_type == "BIST" and is_intraday:
+        if is_intraday:
             try:
                 import pytz
 
@@ -360,8 +399,7 @@ async def build_candles_payload(
                     yf_interval = "1h"
                     period = "730d"
 
-                df = await asyncio.to_thread(
-                    provider.fetch_history_with_fallback,
+                df = provider.fetch_history_with_fallback(
                     yf_symbol,
                     period=period,
                     fallback_period=None,
@@ -428,109 +466,24 @@ async def build_candles_payload(
                 logger.exception("yfinance intraday error for %s.", symbol)
                 df = None
 
-        elif market_type in ["Kripto", "CRYPTO"] and is_intraday:
-            try:
-                import pandas as pd
-
-                klines = await asyncio.to_thread(
-                    provider.fetch_binance_klines, symbol, binance_interval, limit
-                )
-                if klines:
-                    df = pd.DataFrame(
-                        klines,
-                        columns=[
-                            "timestamp",
-                            "Open",
-                            "High",
-                            "Low",
-                            "Close",
-                            "Volume",
-                            "close_time",
-                            "quote_volume",
-                            "trades",
-                            "taker_buy_base",
-                            "taker_buy_quote",
-                            "ignore",
-                        ],
-                    )
-                    df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
-                    df.set_index("timestamp", inplace=True)
-                    df = df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
-                    source = "binance"
-            except Exception:
-                logger.exception("Binance intraday error for %s.", symbol)
-                df = None
+        if is_intraday and (df is None or df.empty):
+            raise HTTPException(503, "İstenen seansta gün içi BIST mumu alınamadı.")
 
         if df is None or df.empty:
             try:
-                from price_cache import price_cache
+                from price_cache import BIST_HISTORY_START, cached_get_bist_data
 
-                df = price_cache.get(symbol, market_type)
+                df = cached_get_bist_data(symbol, BIST_HISTORY_START)
                 if df is not None and not df.empty:
-                    if market_type == "BIST":
-                        from data_loader import is_suspicious_bist_ohlcv
-
-                        if is_suspicious_bist_ohlcv(df):
-                            price_cache.invalidate(symbol, "BIST")
-                            logger.warning("Invalidated suspicious BIST cache: %s", symbol)
-                            df = None
-                        else:
-                            source = "cache"
-                    else:
-                        source = "cache"
+                    source = str(df.attrs.get("source_hint", "cache"))
             except Exception:
-                logger.exception("Cache error for %s.", symbol)
+                logger.exception("BIST history error for %s.", symbol)
                 df = None
 
-            if df is None or df.empty:
-                if market_type == "BIST":
-                    try:
-                        from data_loader import get_bist_data
-
-                        # This endpoint and its cache are public; account-entitled
-                        df = get_bist_data(symbol, start_date="01-01-2010", historical=True)
-                        source = str(getattr(df, "attrs", {}).get("source_hint", "isyatirim"))
-
-                        if df is not None and not df.empty:
-                            with suppress(Exception):
-                                from data_loader import is_suspicious_bist_ohlcv
-                                from price_cache import price_cache as pc
-
-                                if is_suspicious_bist_ohlcv(df):
-                                    pc.invalidate(symbol, market_type)
-                                    logger.warning(
-                                        "Skipped suspicious BIST cache write: %s", symbol
-                                    )
-                                else:
-                                    pc.set(symbol, market_type, df)
-                    except Exception:
-                        logger.exception("BIST data error for %s.", symbol)
-                        df = None
-                elif market_type in ["Kripto", "CRYPTO"]:
-                    try:
-                        from data_loader import get_crypto_data
-
-                        df = get_crypto_data(symbol, start_str="10 years ago")
-                        source = "binance"
-
-                        if df is not None and not df.empty:
-                            with suppress(Exception):
-                                from price_cache import price_cache as pc
-
-                                pc.set(symbol, "Kripto", df)
-                    except Exception:
-                        logger.exception("Crypto data error for %s.", symbol)
-                        df = None
-
         if df is None or df.empty:
-            yf_symbol = symbol
-            if market_type == "BIST" and not symbol.endswith(".IS"):
-                yf_symbol = symbol + ".IS"
-            elif symbol.endswith("USDT"):
-                yf_symbol = symbol.replace("USDT", "-USD")
+            yf_symbol = symbol if symbol.endswith(".IS") else symbol + ".IS"
 
-            df = await asyncio.to_thread(
-                provider.fetch_history_with_fallback,
+            df = provider.fetch_history_with_fallback(
                 yf_symbol,
                 period="max",
                 fallback_period=None,
@@ -538,7 +491,7 @@ async def build_candles_payload(
             )
             source = "yfinance"
 
-            if df.empty:
+            if df is None or df.empty:
                 raise HTTPException(status_code=404, detail=f"{symbol} için veri bulunamadı")
 
         if not is_intraday and df is not None and not df.empty:
@@ -556,31 +509,17 @@ async def build_candles_payload(
         import pytz
 
         turkey_tz = pytz.timezone("Europe/Istanbul")
-        utc_tz = pytz.UTC
         candles = []
         if df is not None and not df.empty:
             df_tail = df.tail(limit)
             for index, row in df_tail.iterrows():
                 ts = index
                 if is_intraday:
-                    if market_type == "BIST":
-                        if hasattr(ts, "tzinfo") and ts.tzinfo is not None:
-                            ts = ts.astimezone(turkey_tz)
-                        elif hasattr(ts, "tz_localize"):
-                            with suppress(Exception):
-                                ts = ts.tz_localize("UTC").tz_convert(turkey_tz)
-                    else:
-                        if hasattr(ts, "tzinfo") and ts.tzinfo is not None:
-                            if hasattr(ts, "tz_convert"):
-                                ts = ts.tz_convert(utc_tz)
-                            else:
-                                ts = ts.astimezone(utc_tz)
-                            if hasattr(ts, "tz_localize"):
-                                with suppress(Exception):
-                                    ts = ts.tz_localize(None)
-                        elif hasattr(ts, "tz_localize"):
-                            with suppress(Exception):
-                                ts = ts.tz_localize("UTC").tz_localize(None)
+                    if hasattr(ts, "tzinfo") and ts.tzinfo is not None:
+                        ts = ts.astimezone(turkey_tz)
+                    elif hasattr(ts, "tz_localize"):
+                        with suppress(Exception):
+                            ts = ts.tz_localize("UTC").tz_convert(turkey_tz)
                     time_val = ts.strftime("%Y-%m-%d %H:%M")
                 else:
                     time_val = ts.strftime("%Y-%m-%d")
@@ -601,6 +540,7 @@ async def build_candles_payload(
             "market_type": market_type,
             "timeframe": timeframe,
             "source": source,
+            "entitlement": "UNCONFIGURED" if is_intraday else "EOD",
             "count": len(candles),
             "candles": candles,
         }

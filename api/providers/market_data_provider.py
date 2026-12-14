@@ -21,8 +21,6 @@ class MarketDataProvider(Protocol):
 
     def fetch_yfinance_download(self, tickers: str | list[str]) -> Any: ...
 
-    def fetch_binance_klines(self, symbol: str, interval: str, limit: int) -> Any: ...
-
     def fetch_binance_24h_metrics(
         self, symbols: list[str]
     ) -> dict[str, dict[str, float | None | str]]: ...
@@ -38,7 +36,6 @@ class CallableMarketDataProvider(MarketDataProvider):
 
     history_fetcher: Any
     yfinance_download_fetcher: Any
-    binance_klines_fetcher: Any
     binance_24h_metrics_fetcher: Any
     binance_symbol_normalizer: Any
 
@@ -63,9 +60,6 @@ class CallableMarketDataProvider(MarketDataProvider):
 
     def fetch_yfinance_download(self, tickers: str | list[str]) -> Any:
         return self.yfinance_download_fetcher(tickers)
-
-    def fetch_binance_klines(self, symbol: str, interval: str, limit: int) -> Any:
-        return self.binance_klines_fetcher(symbol, interval, limit)
 
     def fetch_binance_24h_metrics(
         self, symbols: list[str]

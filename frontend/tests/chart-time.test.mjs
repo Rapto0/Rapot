@@ -4,13 +4,15 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as runtime from 'react/jsx-runtime';
+import { hooks, nodes } from './view-harness.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const transpile = source => ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-function load(source, imports = {}) {
-  const context = vm.createContext({ exports: {}, require(name) { assert.ok(Object.hasOwn(imports, name)); return imports[name]; } });
+function load(source, imports = {}, globals = {}) {
+  const context = vm.createContext({ exports: {}, ...globals, require(name) { assert.ok(Object.hasOwn(imports, name), name); return imports[name]; } });
   vm.runInContext(transpile(source), context);
   return context.exports;
 }
@@ -22,7 +24,7 @@ const constantsSource = read('../src/components/charts/chart-constants.ts');
 const constantsAst = ts.createSourceFile('chart-constants.ts', constantsSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const paneSource = read('../src/components/charts/indicator-pane.tsx');
 const paneAst = ts.createSourceFile('indicator-pane.tsx', paneSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const parserNames = new Set(['DATE_ONLY_RE', 'INTRADAY_RE', 'parseChartTimeToUnix', 'formatTime']);
+const parserNames = new Set(['DATE_ONLY_RE', 'INTRADAY_RE', 'parseChartTimeToUnix', 'formatTime', 'deduplicateByTime', 'findNearestSeriesPointByTime']);
 const parserSource = constantsAst.statements.filter(node => ts.isVariableStatement(node)
   && node.declarationList.declarations.some(declaration => parserNames.has(declaration.name.getText(constantsAst))))
   .map(node => node.getText(constantsAst)).join('\n');
@@ -139,12 +141,12 @@ function mainChartLifecycleHarness() {
   const effects = findNodes(chartAst, node => ts.isCallExpression(node) && node.expression.getText(chartAst) === 'useEffect');
   const visibility = effects.find(node => node.arguments[0].getText(chartAst).includes('showMainTimeScaleRef.current = showMainTimeScale'));
   const creation = effects.find(node => node.arguments[0].getText(chartAst).includes('const candlestickSeries = chart.addSeries'));
-  const resize = effects.find(node => node.arguments[0].getText(chartAst).includes('isFullscreenRef.current = isFullscreen'));
-  assert.ok(visibility && creation && resize);
+  assert.ok(visibility && creation);
   const charts = [];
   const previousDependencies = [];
   const cleanups = [];
-  const resizeListeners = new Set();
+  const resizeObservers = new Set();
+  const container = { clientWidth: 900, clientHeight: 500, addEventListener() {}, removeEventListener() {} };
   const pending = [];
   let effectIndex = 0;
   let fits = 0;
@@ -152,12 +154,16 @@ function mainChartLifecycleHarness() {
   const seriesInstance = { current: null };
   const context = vm.createContext({
     exports: {}, chartInstance, seriesInstance, showMainTimeScaleRef: { current: true },
-    chartContainerRef: { current: { clientWidth: 900 } }, markersInstance: { current: null },
-    timeFormattersRef: { current: istanbul }, isFullscreenRef: { current: false }, chartColors: {},
+    chartContainerRef: { current: container }, markersInstance: { current: null },
+    timeFormattersRef: { current: istanbul }, chartColors: {},
+    cursor: { subscribe() { return () => {}; } },
     plottedPriceRef: { current: null },
     setChartReady() {}, syncIndicatorPanesToMainRange() {}, requestOverlayProjectionRefresh() {},
-    window: { innerHeight: 900, addEventListener(_name, handler) { resizeListeners.add(handler); },
-      removeEventListener(_name, handler) { resizeListeners.delete(handler); } },
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe(target) { assert.equal(target, container); resizeObservers.add(this.callback); }
+      disconnect() { resizeObservers.delete(this.callback); }
+    },
     useEffect(callback, dependencies) {
       const index = effectIndex++;
       const previous = previousDependencies[index];
@@ -179,6 +185,7 @@ function mainChartLifecycleHarness() {
                 this.options[key] = value && typeof value === 'object' ? { ...this.options[key], ...value } : value;
               }
             },
+            resize(width, height) { this.applyOptions({ width, height }); },
             remove() { this.removed = true; }, subscribeCrosshairMove() {},
             timeScale() {
               return { subscribeVisibleLogicalRangeChange() {}, unsubscribeVisibleLogicalRangeChange() {},
@@ -192,20 +199,23 @@ function mainChartLifecycleHarness() {
     },
   });
   // Execute the real component effects with React-style dependency scheduling.
-  vm.runInContext(transpile(`exports.render = (showMainTimeScale, isFullscreen) => {
+  vm.runInContext(transpile(`exports.render = (showMainTimeScale) => {
     ${visibility.getText(chartAst)};
-    ${resize.getText(chartAst)};
     ${creation.getText(chartAst)};
   };`), context);
   return {
     charts, chartInstance, seriesInstance, get fits() { return fits; },
-    render(visible, fullscreen = false) {
+    render(visible) {
       effectIndex = 0;
-      context.exports.render(visible, fullscreen);
+      context.exports.render(visible);
       while (pending.length) pending.shift()();
     },
     unmount() { cleanups.forEach(cleanup => cleanup?.()); },
-    listenerCount: () => resizeListeners.size,
+    resize(width, height) {
+      Object.assign(container, { clientWidth: width, clientHeight: height });
+      resizeObservers.forEach(callback => callback());
+    },
+    observerCount: () => resizeObservers.size,
     flush: () => new Promise(resolve => setImmediate(resolve)),
   };
 }
@@ -244,17 +254,316 @@ test('a pane opened while the chart module loads uses the latest axis visibility
   assert.equal(harness.chartInstance.current.options.rightPriceScale.scaleMargins.bottom, 0.2);
 });
 
-test('fullscreen resizes the existing price series and unmount releases its listener', async () => {
+test('changes in the canvas size reuse the existing chart and release its resize observer on unmount', async () => {
   const harness = mainChartLifecycleHarness();
   harness.render(true);
   await harness.flush();
   const chart = harness.chartInstance.current;
-  harness.render(true, true);
+  harness.resize(670, 500);
+  assert.equal(chart.options.width, 670, 'Opening the drawer needs no viewport resize event');
+  harness.resize(900, 780);
   assert.equal(harness.chartInstance.current, chart);
   assert.equal(chart.options.height, 780);
   assert.equal(harness.fits, 0);
-  assert.equal(harness.listenerCount(), 1);
+  harness.resize(0, 0);
+  assert.equal(chart.options.height, 780, 'A temporarily hidden canvas retains its size');
+  assert.equal(harness.observerCount(), 1);
   harness.unmount();
   assert.equal(chart.removed, true);
-  assert.equal(harness.listenerCount(), 0);
+  assert.equal(harness.observerCount(), 0);
+});
+
+function indicatorPaneHarness() {
+  const slots = [], pending = [], effects = [], charts = [], registrations = [], observers = [];
+  let cursor = 0;
+  const sameDeps = (before, after) => before?.length === after.length && after.every((value, i) => Object.is(before[i], value));
+  const react = {
+    useRef(initial) { const i = cursor++; return slots[i] ??= { current: initial }; },
+    useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], value => { slots[i] = value; }]; },
+    useMemo(create, deps) { const i = cursor++; if (!sameDeps(slots[i]?.deps, deps)) slots[i] = { deps, value: create() }; return slots[i].value; },
+    useEffect(setup, deps) {
+      const i = cursor++;
+      if (!sameDeps(effects[i]?.deps, deps)) pending.push(() => {
+        effects[i]?.cleanup?.();
+        effects[i] = { deps, cleanup: setup() };
+      });
+    },
+  };
+  const toolkit = {
+    ColorType: { Solid: 'solid' }, CrosshairMode: { Normal: 0 }, LineSeries: 'line', HistogramSeries: 'histogram',
+    createChart() {
+      const chart = {
+        series: [], removed: 0, range: null, options: [], crosshair: null,
+        addSeries(kind) {
+          const series = {
+            kind, sets: 0, updates: [],
+            setData(points) { this.sets++; points.forEach(mutateDate); },
+            update(point) { this.updates.push(point.value); mutateDate(point); },
+          };
+          chart.series.push(series);
+          return series;
+        },
+        removeSeries(series) { chart.series.splice(chart.series.indexOf(series), 1); },
+        remove() { chart.removed++; },
+        applyOptions(options) { chart.options.push(options); },
+        resize() {},
+        timeScale: () => ({ getVisibleLogicalRange: () => chart.range, setVisibleLogicalRange: range => { chart.range = range; } }),
+        setCrosshairPosition(value, time) { chart.crosshair = { value, time }; },
+        clearCrosshairPosition() { chart.crosshair = null; },
+      };
+      charts.push(chart);
+      return chart;
+    },
+  };
+  function mutateDate(point) {
+    if (typeof point.time === 'string') point.time = { year: 2026, month: 10, day: 2 };
+  }
+  const models = load(read('../src/components/charts/indicator-pane-data.ts'), { './chart-constants': parser });
+  const pane = load(paneSource, {
+    react,
+    'react/jsx-runtime': runtime,
+    'lucide-react': { X: () => null },
+    '@/components/ui/icon-button': { IconButton: 'button' },
+    '@/lib/chart-time': helper,
+    './chart-constants': { ...parser, chartColors: { indicators: {} } },
+    './indicator-pane-data': models,
+    'lightweight-charts': toolkit,
+  }, {
+    window: { requestAnimationFrame: callback => { callback(); return 1; }, cancelAnimationFrame() {} },
+    ResizeObserver: class {
+      constructor() { observers.push(this); }
+      observe() { this.active = true; }
+      disconnect() { this.active = false; }
+    },
+  });
+  const mainRange = { from: 1, to: 15 };
+  const container = { clientWidth: 800, clientHeight: 120 };
+  const props = {
+    indicator: { id: 'rsi', meta: { shortName: 'RSI' } }, dataScope: 'BIST:THYAO:1d',
+    mainChartRef: { current: { timeScale: () => ({ getVisibleLogicalRange: () => mainRange }) } },
+    timeZone: helper.chartTimeZone('BIST'), showTimeScale: true, candles: [], precomputedSeries: null,
+    hoveredUnixTime: null, onChartReady: (id, chart) => registrations.push([id, chart]), onRemove() {},
+  };
+  return {
+    charts, registrations, observers, mainRange,
+    render(changes = {}) {
+      Object.assign(props, changes);
+      cursor = 0;
+      const node = pane.IndicatorPane(props);
+      node.props.children.at(-1).props.ref.current = container;
+      while (pending.length) pending.shift()();
+    },
+    unmount() { effects.forEach(effect => effect.cleanup?.()); },
+    flush: () => new Promise(resolve => setImmediate(resolve)),
+  };
+}
+
+test('indicator pane updates the last bar and appends, preserving canvas, range and calendar dates', async () => {
+  const harness = indicatorPaneHarness();
+  const candles = ['2026-10-01', '2026-10-02'].map(time => ({ time }));
+  const data = values => ({ kind: 'line', line: values.map(([time, value]) => ({ time, value })) });
+  const first = data([['2026-10-01', 40], ['2026-10-02', 45]]);
+  harness.render({ candles, precomputedSeries: first });
+  await harness.flush();
+  harness.render();
+  const [chart] = harness.charts;
+  const [series] = chart.series;
+  assert.equal(series.sets, 1);
+  harness.render({ precomputedSeries: data([['2026-10-01', 40], ['2026-10-02', 48]]),
+    hoveredUnixTime: parser.parseChartTimeToUnix('2026-10-02') });
+  harness.render({ candles: [...candles, { time: '2026-10-03' }], showTimeScale: false,
+    precomputedSeries: data([['2026-10-01', 40], ['2026-10-02', 48], ['2026-10-03', 51]]) });
+  assert.equal(series.sets, 1);
+  assert.deepEqual(series.updates, [48, 51]);
+  assert.deepEqual(chart.crosshair, { value: 48, time: '2026-10-02' });
+  assert.equal(chart.range, harness.mainRange);
+  assert.equal(chart.options.at(-1).timeScale.visible, false);
+  harness.render({ precomputedSeries: data([['2026-10-01', 39], ['2026-10-02', 48], ['2026-10-03', 51]]) });
+  assert.equal(series.sets, 2);
+  harness.render({ dataScope: 'BIST:GARAN:1d', precomputedSeries: null });
+  assert.equal(series.sets, 3);
+  assert.equal(chart.crosshair, null);
+  assert.equal(harness.charts.length, 1);
+  assert.equal(harness.registrations.length, 1);
+  harness.unmount();
+  assert.equal(chart.removed, 1);
+  assert.equal(harness.observers[0].active, false);
+  assert.deepEqual(harness.registrations.at(-1), ['rsi', null]);
+});
+
+test('removing the pane before its import resolves does not create a late canvas', async () => {
+  const harness = indicatorPaneHarness();
+  harness.render();
+  harness.unmount();
+  await harness.flush();
+  assert.equal(harness.charts.length, 0);
+  assert.equal(harness.registrations.length, 0);
+});
+
+test('MACD keeps all three series and updates the histogram when its color changes', async () => {
+  const harness = indicatorPaneHarness();
+  const time = '2026-10-02';
+  const macdResult = color => ({ kind: 'macd', macd: [{ time, value: 2 }], signal: [{ time, value: 1 }],
+    histogram: [{ time, value: 1, color }] });
+  harness.render({ indicator: { id: 'macd', meta: { shortName: 'MACD' } }, candles: [{ time }], precomputedSeries: macdResult('red') });
+  await harness.flush();
+  harness.render();
+  const chart = harness.charts[0];
+  const original = [...chart.series];
+  harness.render({ precomputedSeries: macdResult('green') });
+  assert.deepEqual(chart.series, original);
+  assert.deepEqual(chart.series.map(series => series.kind), ['line', 'line', 'histogram']);
+  assert.deepEqual(chart.series.map(series => series.sets), [1, 1, 1]);
+  assert.deepEqual(chart.series.map(series => series.updates), [[], [], [1]]);
+  harness.unmount();
+});
+
+test('chart canvas stage keeps its host ref and separates refresh errors from missing candles', () => {
+  const { ChartCanvasStage } = load(read('../src/components/charts/chart-canvas-stage.tsx'), {
+    'react/jsx-runtime': runtime, 'lucide-react': {}, '@/components/ui/icon-button': { IconButton: 'button' },
+    '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
+    './chart-data-error': { ChartDataError: 'chart-error' },
+    './chart-candle-countdown': { ChartCandleCountdown: 'candle-countdown' },
+  });
+  const containerRef = { current: null };
+  const drawingTools = runtime.jsx('drawing-tools', {});
+  const props = { containerRef, overlays: [], hasIndicatorPanes: true, loading: false, fetching: false,
+    error: 'Veri bekleniyor', drawingTools };
+  for (const [hasCandles, mode] of [[true, 'refresh'], [false, 'fatal']]) {
+    const tree = nodes(ChartCanvasStage({ ...props, hasCandles }));
+    assert.ok(tree.some(item => item.props.ref === containerRef));
+    assert.ok(tree.includes(drawingTools));
+    assert.equal(tree.find(item => item.type === 'chart-error').props.mode, mode);
+  }
+});
+
+const candleData = load(read('../src/lib/chart-candle-data.ts'));
+const firstDay = Date.parse('2026-12-10T00:00:00Z');
+const day = 86_400_000;
+const candle = (time, close = 100) => ({ time, open: 100, high: Math.max(102, close), low: 98, close, volume: 10 });
+const feedBar = (time, close, volume = 20, isClosed = false) => ({
+  ...candle(time, close), symbol: 'BTCUSDT', interval: '1d', volume, isClosed,
+});
+
+test('chart merges only matching or contiguous Binance bars, keeping historical candles and calendar dates', () => {
+  const history = [candle('2026-12-10'), candle('2026-12-11')];
+  assert.equal(candleData.binanceChartInterval('1wk'), '1w');
+  assert.equal(candleData.binanceChartInterval('1mo'), '1M');
+  assert.equal(candleData.binanceChartInterval('2wk'), null);
+  assert.equal(candleData.nextKlineOpen(Date.parse('2028-02-01T00:00:00Z'), '1M'), Date.parse('2028-03-01T00:00:00Z'));
+  const late = feedBar(firstDay + 3 * day, 120);
+  const revised = feedBar(firstDay + day, 107, 20, true);
+  const next = feedBar(firstDay + 2 * day, 110);
+  assert.equal(candleData.mergeChartKlines(history, [late]).length, 2);
+  assert.equal(candleData.mergeChartKlines(history, [feedBar(firstDay + day, 90, 9)])[1].close, 100);
+  const displayed = candleData.mergeChartKlines(history, [revised, next, late]);
+  assert.deepEqual(Array.from(displayed, row => [row.time, row.close]), [
+    ['2026-12-10', 100], ['2026-12-11', 107], ['2026-12-12', 110], ['2026-12-13', 120],
+  ]);
+  const received = candleData.recordChartKline([], revised);
+  assert.equal(candleData.recordChartKline(received, feedBar(firstDay + day, 112, 22)), received);
+  assert.equal(candleData.recordChartKline(received, feedBar(firstDay, 112, 22)), received);
+});
+
+test('price chart updates the last candle in place and preserves fractional viewport after a prepend', () => {
+  const { paintPriceBars } = load(read('../src/lib/chart-price-series.ts'));
+  const calls = [];
+  const series = { update(row) { calls.push(['update', row.time]); }, setData(rows) { calls.push(['set', rows.length]); } };
+  const scale = { getVisibleRange: () => ({ from: firstDay / 1000, to: firstDay / 1000 + 86_400 }),
+    getVisibleLogicalRange: () => ({ from: -4.5, to: 12.5 }),
+    setVisibleLogicalRange: range => calls.push(['range', range.from, range.to]),
+    fitContent: () => assert.fail('Price update should keep the viewport'),
+  };
+  const current = [candle(1), candle(2)];
+  const next = [current[0], candle(2, 116), candle(3, 120)];
+  paintPriceBars(series, scale, current, next, true);
+  assert.deepEqual(calls.splice(0), [['update', 2], ['update', 3]]);
+  paintPriceBars(series, scale, next, [candle(-1), candle(0), ...next], true);
+  assert.deepEqual(calls, [['set', 5], ['range', -2.5, 14.5]]);
+});
+
+test('history requests one exclusive cursor at a time and keeps it retryable after an error', async () => {
+  const state = hooks();
+  const requests = [];
+  const { useChartBackfill: renderBackfill } = load(read('../src/lib/hooks/use-chart-backfill.ts'), {
+    react: state.react, '@/lib/chart-candle-data': candleData, '@/lib/api/market-api': {
+      fetchCandles: (_symbol, _market, _timeframe, _limit, options) => new Promise((resolve, reject) => requests.push({ options, resolve, reject })),
+    },
+  }, { AbortController });
+  const latest = [candle('2026-12-10'), candle('2026-12-11')];
+  const render = () => { state.reset(); return renderBackfill('BTCUSDT', 'Kripto', '1d', 'test', latest); };
+  let screen = render();
+  const failed = screen.loadOlder();
+  await screen.loadOlder();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].options.before, firstDay);
+  requests[0].reject(new Error('fixture failed'));
+  await failed;
+  screen = render();
+  assert.equal(screen.status, 'error');
+  assert.equal(screen.candles.length, 2);
+  await screen.loadOlder();
+  const retry = screen.loadOlder(true);
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ candles: [candle('2026-12-09'), candle('2026-12-10', 105)] });
+  await retry;
+  screen = render();
+  assert.equal(screen.status, 'ready');
+  assert.deepEqual(Array.from(screen.candles, row => [row.time, row.close]), [
+    ['2026-12-09', 100], ['2026-12-10', 100], ['2026-12-11', 100],
+  ]);
+  const done = screen.loadOlder();
+  assert.equal(requests[2].options.before, firstDay - day);
+  requests[2].resolve({ candles: [] });
+  await done;
+  assert.equal(render().status, 'end');
+});
+
+test('a changed chart scope aborts its older page and ignores a late response', async () => {
+  const state = hooks();
+  let changed;
+  let cleanup;
+  const requests = [];
+  const { useChartBackfill: renderBackfill } = load(read('../src/lib/hooks/use-chart-backfill.ts'), {
+    react: { ...state.react, useEffect(effect, [scope]) {
+      if (changed !== scope) {
+        cleanup?.();
+        cleanup = effect();
+        changed = scope;
+      }
+    } },
+    '@/lib/chart-candle-data': candleData,
+    '@/lib/api/market-api': { fetchCandles: (symbol, _market, _timeframe, _limit, { signal }) =>
+      new Promise(resolve => requests.push({ symbol, resolve, signal })) },
+  }, { AbortController });
+  const render = (symbol) => {
+    state.reset();
+    return renderBackfill(symbol, 'Kripto', '1d', symbol, [candle('2026-12-11')]);
+  };
+  const old = render('BTCUSDT').loadOlder();
+  const fresh = render('ETHUSDT').loadOlder();
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(requests[1].signal.aborted, false);
+  requests[1].resolve({ candles: [candle('2026-12-10', 106)] });
+  await fresh;
+  requests[0].resolve({ candles: [candle('2026-12-09', 116)] });
+  await old;
+  assert.deepEqual(Array.from(render('ETHUSDT').candles, row => row.close), [106, 100]);
+  cleanup();
+});
+
+test('indicator settings use the draft and clamp values before passing changes to the chart', () => {
+  const { IndicatorSettingsDialog } = load(read('../src/components/charts/indicator-settings-dialog.tsx'), {
+    'react/jsx-runtime': runtime, 'lucide-react': { X: 'close' }, '@/components/ui/icon-button': { IconButton: 'button' },
+  });
+  const changes = [];
+  const tree = nodes(IndicatorSettingsDialog({
+    indicator: { meta: { name: 'RSI', defaultParams: { period: 14 }, paramSchema: [{ key: 'period', label: 'Periyot', min: 2, max: 50 }] }, params: { period: 20 } },
+    params: { period: 21 }, onChange: (...args) => changes.push(args),
+  }));
+  const input = tree.find(item => item.type === 'input' && item.props.type === 'number');
+  assert.equal(input.props.value, 21);
+  assert.equal(input.props['aria-label'], 'Periyot');
+  input.props.onChange({ target: { value: '75' } });
+  assert.deepEqual(changes, [['period', 50]]);
 });

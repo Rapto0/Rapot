@@ -7,8 +7,9 @@ Kullanım:
 """
 
 import asyncio
-import math
-from datetime import datetime, timedelta
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 
 import yfinance as yf  # noqa: E402
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response  # noqa: E402
@@ -17,6 +18,7 @@ from pydantic import BaseModel, ConfigDict  # noqa: E402
 from slowapi import _rate_limit_exceeded_handler  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
 
+from ai_schema import AIAnalysisPayload, AIResponseSchemaError, parse_ai_payload
 from api.auth import get_current_admin_user, get_current_user
 from api.contracts.health_contract import build_health_payload  # noqa: E402
 from api.private_data_access import PrivateDataAccessMiddleware
@@ -29,6 +31,7 @@ from api.routes.calendar_routes import router as calendar_router  # noqa: E402
 from api.routes.research_routes import router as research_router
 from api.routes.retired_history_routes import router as retired_history_router
 from api.routes.rsi_tracker_routes import router as rsi_tracker_router
+from api.routes.screener_routes import router as screener_router
 from api.routes.symbols_routes import router as symbols_router  # noqa: E402
 from api.routes.system_routes import router as system_router  # noqa: E402
 from api.runtime.advanced_alarms import start_advanced_alarms, stop_advanced_alarms
@@ -40,6 +43,10 @@ from api.runtime.realtime_bootstrap import (  # noqa: E402
 )
 from api.runtime.server_alarms import start_server_alarms, stop_server_alarms
 from api.runtime.tracker_history import tracker_history_runtime
+from domain.market_providers import ProviderCapabilities
+from infrastructure.binance_market_gateway import market_gateway
+from infrastructure.providers.bist_daily import MarketSourceError
+from infrastructure.providers.market_registry import market_providers
 from logger import get_logger  # noqa: E402
 from settings import settings  # noqa: E402
 from strategy_inspector import (  # noqa: E402
@@ -122,11 +129,13 @@ app.add_middleware(
     allow_credentials=CORS_ALLOW_CREDENTIALS,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Next-Log-Cursor"],
 )
 
 # Include Real-time WebSocket Router
 app.include_router(realtime_router)
 app.include_router(rsi_tracker_router)
+app.include_router(screener_router)
 app.include_router(research_router)
 app.include_router(auth_router)
 app.include_router(advanced_alarm_router)
@@ -242,7 +251,44 @@ class StatsResponse(BaseModel):
     open_trades: int
     closed_trades: int
     total_pnl: float
+    realized_pnl_by_currency: dict[Literal["TRY", "USDT"], float | None]
     win_rate: float
+
+
+class OpenTradeExposureResponse(BaseModel):
+    currency: Literal["TRY", "USDT"] | None
+    symbol: str | None
+    positions: int
+    priceable: int
+    net_quantity: float | None
+    net_cost: float | None
+
+
+class TradePnlPoint(BaseModel):
+    time: float
+    pnl: float | None
+
+
+class TradeSymbolPnl(BaseModel):
+    symbol: str
+    pnl: float | None
+    trades: int
+
+
+class TradeCurrencyAnalytics(BaseModel):
+    closed_trades: int
+    measured_trades: int
+    dated_trades: int
+    chart_pnl: float | None
+    max_drawdown: float | None
+    drawdown_at: float | None
+    curve: list[TradePnlPoint]
+    symbols: list[TradeSymbolPnl]
+
+
+class TradeAnalyticsResponse(BaseModel):
+    currencies: dict[Literal["TRY", "USDT"], TradeCurrencyAnalytics]
+    unclassified_trades: int
 
 
 class AIAnalysisResponse(BaseModel):
@@ -274,6 +320,11 @@ class AIAnalysisResponse(BaseModel):
     created_at: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AIAnalysisDetailResponse(AIAnalysisResponse):
+    structured_analysis: AIAnalysisPayload | None = None
+    archived_timeframes: list[StrategyInspectorTimeframeResponse]
 
 
 class MarketHistoryPointResponse(BaseModel):
@@ -355,6 +406,7 @@ class CandlesResponse(BaseModel):
     market_type: str
     timeframe: str
     source: str
+    entitlement: Literal["LIVE", "DELAYED_15M", "EOD", "UNCONFIGURED"]
     count: int
     candles: list[CandlePointResponse]
 
@@ -431,7 +483,42 @@ def _build_ai_analysis_response(analysis) -> AIAnalysisResponse:
         else derived_metadata.get("headline_count"),
         latency_ms=analysis.latency_ms,
         error_code=analysis.error_code or derived_metadata.get("error_code"),
-        created_at=analysis.created_at.isoformat() if analysis.created_at else None,
+        created_at=analysis.created_at.replace(tzinfo=analysis.created_at.tzinfo or UTC).isoformat()
+        if analysis.created_at
+        else None,
+    )
+
+
+def _build_archived_ai_analysis(analysis) -> AIAnalysisDetailResponse:
+    def read_object(value: str | None) -> dict:
+        try:
+            parsed = json.loads(value) if value else None
+        except (TypeError, ValueError, RecursionError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    fields = read_object(analysis.analysis_text)
+    structured = None
+    score = fields.get("confidence_score")
+    score_is_valid = type(score) is int and 0 <= score <= 100
+    if score_is_valid and {"explanation", "summary", "key_levels"} <= fields.keys():
+        # Keep text available even when a legacy record does not match today's schema.
+        with suppress(AIResponseSchemaError):
+            structured = parse_ai_payload(fields)
+
+    snapshot = read_object(analysis.technical_data).get("matched_timeframes")
+    timeframes: list[StrategyInspectorTimeframeResponse] = []
+    for row in snapshot[:5] if isinstance(snapshot, list) else []:
+        try:
+            json.dumps(row, allow_nan=False)
+            timeframes.append(StrategyInspectorTimeframeResponse.model_validate(row))
+        except (ValueError, RecursionError):
+            continue
+
+    return AIAnalysisDetailResponse(
+        **_build_ai_analysis_response(analysis).model_dump(),
+        structured_analysis=structured,
+        archived_timeframes=timeframes,
     )
 
 
@@ -467,14 +554,6 @@ def _fetch_yfinance_download(tickers: str | list[str]):
         group_by="ticker",
         threads=True,
     )
-
-
-def _fetch_binance_klines(symbol: str, interval: str, limit: int):
-    """Blocking Binance client call extracted for thread offload."""
-    from binance.client import Client
-
-    client = Client()
-    return client.get_klines(symbol=symbol, interval=interval, limit=limit)
 
 
 # ==================== PUBLIC ENDPOINTS ====================
@@ -554,7 +633,9 @@ async def get_strategy_inspector(
     Site gösterge denetim paneli bu endpoint'i kullanir.
     """
     try:
-        report = inspect_strategy(symbol=symbol, strategy=strategy, market_type=market_type)
+        report = await asyncio.to_thread(
+            inspect_strategy, symbol=symbol, strategy=strategy, market_type=market_type
+        )
     except StrategyInspectorError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:  # pragma: no cover - defensive API path
@@ -610,6 +691,24 @@ async def get_trades(
     return [TradeResponse(**row) for row in trade_rows]
 
 
+@app.get("/trades/open-exposure", response_model=list[OpenTradeExposureResponse], tags=["Trades"])
+@limiter.limit("60/minute")
+async def get_open_trade_exposure(request: Request):
+    """Open quantities and entry costs grouped by pricing symbol and currency."""
+    from application.services.signal_trade_service import get_open_trade_exposure as exposure
+
+    return await asyncio.to_thread(exposure)
+
+
+@app.get("/trades/analytics", response_model=TradeAnalyticsResponse, tags=["Trades"])
+@limiter.limit("60/minute")
+async def get_trade_analytics(request: Request):
+    """Realized trade analytics over the full closed history, grouped by quote currency."""
+    from application.services.trade_analytics import get_trade_analytics as analytics
+
+    return await asyncio.to_thread(analytics)
+
+
 @app.get("/stats", response_model=StatsResponse, tags=["Statistics"])
 @limiter.limit("60/minute")
 async def get_stats(request: Request):
@@ -652,6 +751,7 @@ async def get_analyses(
     symbol: str | None = Query(None, description="Sembol filtresi"),
     market_type: str | None = Query(None, description="Piyasa türü (BIST/Kripto)"),
     limit: int = Query(50, ge=1, le=200, description="Maksimum kayıt sayısı"),
+    manual_only: bool = Query(False, description="Yalnız sinyale bağlı olmayan analizler"),
 ):
     """
     AI Analiz listesini döndürür.
@@ -660,19 +760,25 @@ async def get_analyses(
     """
     from application.services.analysis_service import list_ai_analyses
 
-    analyses = list_ai_analyses(symbol=symbol, market_type=market_type, limit=limit)
+    analyses = await asyncio.to_thread(
+        list_ai_analyses,
+        symbol=symbol,
+        market_type=market_type,
+        limit=limit,
+        manual_only=manual_only,
+    )
     return [_build_ai_analysis_response(a) for a in analyses]
 
 
-@app.get("/analyses/{analysis_id}", response_model=AIAnalysisResponse, tags=["AI Analysis"])
+@app.get("/analyses/{analysis_id}", response_model=AIAnalysisDetailResponse, tags=["AI Analysis"])
 async def get_analysis(analysis_id: int):
     """Belirli bir AI analizini döndürür."""
     from application.services.analysis_service import get_ai_analysis_by_id
 
-    analysis = get_ai_analysis_by_id(analysis_id)
+    analysis = await asyncio.to_thread(get_ai_analysis_by_id, analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Analiz bulunamadı")
-    return _build_ai_analysis_response(analysis)
+    return _build_archived_ai_analysis(analysis)
 
 
 @app.get("/market/overview", response_model=MarketOverviewResponse, tags=["Market Data"])
@@ -681,14 +787,16 @@ async def get_market_overview(
     request: Request, source: str = Query("default", pattern="^(default|legacy)$")
 ):
     if source == "default":
-        quotes = await asyncio.to_thread(_fetch_binance_24h_metrics, ["BTCUSDT"])
+        quotes = _fetch_binance_24h_metrics(["BTCUSDT"])
         quote = quotes.get("BTCUSDT", {})
         return {
             "bist": {"currentValue": None, "change": None, "history": [], "status": "unavailable"},
             "crypto": {
                 "currentValue": quote.get("latest_price"),
                 "change": quote.get("change_pct"),
-                "history": [],
+                "history": market_gateway.stream.btc_history(),
+                "observed_at": quote.get("observed_at"),
+                "status": "live" if quote else "unavailable",
             },
         }
 
@@ -849,14 +957,6 @@ def _calculate_market_metric_payload(close_series):
     }
 
 
-def _to_float_or_none(value) -> float | None:
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return None
-    return numeric if math.isfinite(numeric) else None
-
-
 def _normalize_binance_symbol(symbol: str) -> str:
     normalized = symbol.strip().upper()
     if normalized.endswith("-USD"):
@@ -865,38 +965,9 @@ def _normalize_binance_symbol(symbol: str) -> str:
 
 
 def _fetch_binance_24h_metrics(symbols: list[str]) -> dict[str, dict[str, float | None | str]]:
-    """
-    Binance 24h ticker endpoint'inden toplu fiyat/degisim alir.
-    perf_7d ve perf_30d bu kaynakta olmadigi icin None birakilir.
-    """
-    if not symbols:
-        return {}
-    try:
-        from binance.client import Client
-
-        client = Client()
-        rows = client.get_ticker()
-    except Exception:
-        logger.exception("Binance 24h ticker error.")
-        return {}
-
-    wanted = {_normalize_binance_symbol(symbol) for symbol in symbols}
-    out: dict[str, dict[str, float | None | str]] = {}
-    for row in rows or []:
-        symbol = str(row.get("symbol", "")).upper()
-        if symbol not in wanted:
-            continue
-        latest_price = _to_float_or_none(row.get("lastPrice"))
-        if latest_price is None:
-            continue
-        out[symbol] = {
-            "latest_price": latest_price,
-            "change_pct": _to_float_or_none(row.get("priceChangePercent")),
-            "perf_7d": None,
-            "perf_30d": None,
-            "source": "binance_24h",
-        }
-    return out
+    return market_providers.crypto_quotes.metrics(
+        [_normalize_binance_symbol(symbol) for symbol in symbols]
+    )
 
 
 def _get_market_data_provider():
@@ -907,7 +978,6 @@ def _get_market_data_provider():
         _market_data_provider = CallableMarketDataProvider(
             history_fetcher=_fetch_history_with_fallback,
             yfinance_download_fetcher=_fetch_yfinance_download,
-            binance_klines_fetcher=_fetch_binance_klines,
             binance_24h_metrics_fetcher=_fetch_binance_24h_metrics,
             binance_symbol_normalizer=_normalize_binance_symbol,
         )
@@ -940,7 +1010,7 @@ async def get_market_metrics(
         symbols = [value.removeprefix("Kripto:") for value in key if value.startswith("Kripto:")]
         if not symbols:
             return {}
-        metrics = await asyncio.to_thread(_fetch_binance_24h_metrics, symbols)
+        metrics = _fetch_binance_24h_metrics(symbols)
         return {f"Kripto:{symbol}": row for symbol, row in metrics.items()}
 
     from application.services.market_data_service import build_market_metrics_payload
@@ -1066,7 +1136,7 @@ def get_market_analysis(
             signal_type=signal_type,
             technical_data=technical_data,
             market_type=report["market_type"],
-            save_to_db=False,
+            save_to_db=True,
         )
 
         try:
@@ -1096,7 +1166,7 @@ def get_market_analysis(
             inspection=_build_strategy_inspector_response(
                 {**report, "timeframes": selected_timeframes}
             ),
-            updated_at=datetime.now().isoformat(),
+            updated_at=datetime.now(UTC).isoformat(),
         )
 
     except StrategyInspectorError as exc:
@@ -1104,6 +1174,11 @@ def get_market_analysis(
     except Exception as e:
         logger.error("Market analysis failed (%s)", type(e).__name__)
         raise HTTPException(status_code=500, detail="AI analizi tamamlanamadi.") from e
+
+
+@app.get("/market/capabilities", tags=["Market Data"])
+async def market_capabilities() -> dict[str, ProviderCapabilities]:
+    return market_providers.capabilities()
 
 
 @app.get("/candles/{symbol}", response_model=CandlesResponse, tags=["Market Data"])
@@ -1117,10 +1192,38 @@ async def get_candles(
         "1d",
         description="Timeframe (15m, 30m, 1h, 2h, 4h, 8h, 12h, 1d, 2d, 3d, 4d, 5d, 6d, 1wk, 2wk, 3wk, 1mo, 2mo, 3mo)",
     ),
-    limit: int = Query(500, description="Number of candles (max 2000)"),
+    limit: int = Query(500, ge=1, le=2000),
+    before: Annotated[
+        int | None,
+        Query(
+            gt=0, le=253402300799999, description="Exclusive UTC opening timestamp in milliseconds"
+        ),
+    ] = None,
 ):
     if market_type == "BIST" and source == "default":
-        raise HTTPException(503, "BIST mumları için veri kaynağı yapılandırılmadı.")
+        adapter = market_providers.bist_history
+        if adapter is None:
+            raise HTTPException(503, "BIST mumları için veri kaynağı yapılandırılmadı.")
+        from application.services.bist_share_universe import share_universe
+
+        symbol = symbol.upper()
+        if symbol not in share_universe().symbols:
+            raise HTTPException(422, "Sembol BIST pay listesinde bulunamadı.")
+        try:
+            rows = await adapter.candles(symbol, timeframe, limit, before)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        except MarketSourceError as error:
+            raise HTTPException(503, str(error)) from error
+        return {
+            "source": adapter.source,
+            "entitlement": "EOD",
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "market_type": market_type,
+            "count": len(rows),
+            "candles": rows,
+        }
 
     from application.services.market_data_service import build_candles_payload
 
@@ -1130,6 +1233,7 @@ async def get_candles(
         timeframe=timeframe,
         limit=limit,
         provider=_get_market_data_provider(),
+        before=before,
         logger=logger,
     )
 

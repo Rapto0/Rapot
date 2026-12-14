@@ -48,7 +48,8 @@ jobs:
           files = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
           wanted = [name for name in files if name.endswith(".py") and not name.startswith(".")]
           wanted += ["Dockerfile", ".python-version", "requirements.txt",
-                     "requirements-security.txt", "requirements-dev.lock"]
+                     "requirements-security.txt", "requirements-dev.lock",
+                     "frontend/src/lib/exchange-days.json"]
           result = {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in wanted}
           target = pathlib.Path(os.environ["RUNNER_TEMP"]) / "server-runtime-proof/source-sha256.json"
           target.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")
@@ -179,7 +180,8 @@ jobs:
           files = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
           wanted = [name for name in files if name.endswith(".py") and not name.startswith(".")]
           wanted += ["Dockerfile", "Dockerfile.api-delta", ".python-version", "requirements.txt",
-                     "requirements-security.txt", "requirements-dev.lock"]
+                     "requirements-security.txt", "requirements-dev.lock",
+                     "frontend/src/lib/exchange-days.json"]
           result = {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in wanted}
           target = pathlib.Path(os.environ["RUNNER_TEMP"]) / "api-delta-proof/source-sha256.json"
           target.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")

@@ -15,7 +15,8 @@ function tracker({ allowed = true, responses = {}, bistQuote = {}, rsiRows = {},
     } },
     '@tanstack/react-query': { useQuery: options => {
       queries.push(options);
-      if (options.queryKey[0] === 'rsi-tracker-values') return { data: { rows: rsiRows }, dataUpdatedAt: 0, refetch: () => requests.push('refresh-rsi'), ...rsiQuery };
+      if (options.queryKey[0] === 'rsi-tracker-values') return { data: { rows: rsiRows }, dataUpdatedAt: 0,
+        isFetchedAfterMount: true, refetch: () => requests.push('refresh-rsi'), ...rsiQuery };
       if (options.queryKey[0] === 'rsi-tracker-watchlists') return { data: { watchlists: lists }, refetch: () => requests.push('refresh-watchlists') };
       return { data: { symbols: options.queryKey[2] === 'BIST' ? symbols : ['BTCUSDT', 'ETHUSDT'] },
         refetch: () => requests.push('refresh-symbols'), ...responses[options.queryKey[2]] };
@@ -74,6 +75,30 @@ test('chart links carry explicit market and price formatting never invents zero 
   assert.equal(model.trackerChartHref('BTCUSDT', 'Kripto'), '/chart?symbol=BTCUSDT&market=Kripto');
   for (const value of [null, undefined, NaN, Infinity]) assert.equal(model.trackerNumber(value), '—');
   assert.equal(model.trackerNumber(0), '0');
+});
+
+test('first usable table requires price and numeric RSI on the same displayed row', () => {
+  const snapshot = { observed_at: 100, rows: {
+    A: { source_time: 99, cells: { '1D': { status: 'waiting', value: null } } },
+    B: { source_time: 99, cells: { '1D': { status: 'ready', value: 55 } } },
+  } };
+  const quote = symbol => symbol === 'A' ? 10 : null;
+  const milestones = (symbols, fresh) => ({ ...model.trackerOpeningMilestones(symbols, snapshot, ['1D'], fresh, 100, quote) });
+  assert.deepEqual(milestones(['A', 'B'], true), { price: true, numeric: true, live: true, usable: false });
+  assert.deepEqual(milestones(['A'], true), { price: true, numeric: false, live: false, usable: false });
+  snapshot.rows.B.last_price = { value: 12 };
+  assert.deepEqual(milestones(['B'], false), { price: true, numeric: true, live: false, usable: true });
+});
+
+test('a cached RSI stays visible as last received until the active page gets a fresh response', () => {
+  const app = tracker({ rsiQuery: { isFetchedAfterMount: false, dataUpdatedAt: Date.now(),
+    data: { observed_at: 100, rows: { PAY00: { source_time: 99, cells: { '1D': { status: 'ready', value: 55 } } } } } } });
+  const cells = nodes(app.render()).filter(node => node.type === 'td');
+  assert.ok(cells.some(node => node.props.title?.startsWith('Son alınan RSI') && text(node).includes('55')));
+  assert.ok(cells.every(node => !node.props.title?.startsWith('Güncel fiyatla hesaplandı')));
+  const query = app.queries.findLast(item => item.queryKey[0] === 'rsi-tracker-values');
+  assert.equal(query.gcTime, model.TRACKER_REFRESH_MS);
+  assert.equal(query.staleTime, 0);
 });
 
 test('active market automatically subscribes only its fixed page of 25 symbols', async () => {
@@ -145,13 +170,21 @@ test('scanner bounds preparation checks and the refresh button immediately reque
   assert.equal(values.refetchIntervalInBackground, false);
   await values.queryFn({ signal: new AbortController().signal });
   app.requests.length = 0;
-  assert.equal(values.refetchInterval({ state: { status: 'success', data } }), 10_000);
+  const firstCheck = values.refetchInterval({ state: { status: 'success', data } });
+  assert.ok(firstCheck >= 1_000 && firstCheck <= 5_000);
   assert.equal(values.refetchInterval({ state: { status: 'error', data } }), 120_000);
+  assert.equal(model.trackerPollInterval(data, 1_000, 1_600), 4_400);
+  assert.equal(model.trackerPollInterval(data, 1_000, 6_000), 10_000);
+  assert.equal(model.trackerPollInterval({ rows: { A: { cells: {
+    '15m': { status: 'waiting', value: null }, '1D': { status: 'candle', value: 55 },
+  } } } }, 1_000, 1_600), 10_000);
   assert.equal(model.trackerPollInterval(data, 1_000, 51_000), 10_000);
-  assert.equal(model.trackerPollInterval(data, 1_000, 51_001), 120_000);
+  assert.equal(model.trackerPollInterval(data, 1_000, 51_001), 20_000);
+  assert.equal(model.trackerPollInterval(data, 1_000, 221_000), 20_000);
+  assert.equal(model.trackerPollInterval(data, 1_000, 221_001), 120_000);
   assert.equal(model.trackerPollInterval({ rows: {} }, 1_000, 1_000), 120_000);
   assert.equal(app.intervals.at(-1), 120_000);
-  assert.equal(app.streams.at(-1).flushIntervalMs, 120_000);
+  assert.equal(app.streams.at(-1).flushIntervalMs, 1000);
   button(tree, 'Yenile').props.onClick();
   assert.deepEqual(app.requests.splice(0), ['refresh-symbols', 'refresh-watchlists', 'refresh-rsi', 'refresh-quotes']);
   button(tree, 'Kripto').props.onClick(); tree = app.render();

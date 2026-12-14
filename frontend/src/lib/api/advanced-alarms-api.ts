@@ -52,6 +52,7 @@ export interface AdvancedAlarmEvent {
     category: AlarmCategory
     symbol: string
     market_type: string
+    timeframe?: string | null
     value: number | null
     values: Record<string, number>
     bar_time: string | null
@@ -78,7 +79,17 @@ export interface AdvancedAlarmList {
     usage: Record<AlarmCategory, number>
     runtime: AdvancedAlarmStatus
 }
+export interface AdvancedAlarmSimulation {
+    state: "waiting" | "ready"
+    reason: string | null
+    bars: number
+    evaluated: number
+    triggers: string[]
+}
+export type AlarmSimulationRequest = AlarmSymbol & Pick<AdvancedAlarmWrite, "condition" | "timeframe" | "mode" | "cooldown_seconds">
 const root = `${API_BASE_URL}/advanced-alarms`
+export const simulateAdvancedAlarm = (payload: AlarmSimulationRequest, signal?: AbortSignal): Promise<AdvancedAlarmSimulation> =>
+    fetchApi(`${root}/simulate`, { method: "POST", body: JSON.stringify(payload), signal })
 export const fetchAdvancedAlarms = (signal?: AbortSignal): Promise<AdvancedAlarmList> => fetchApi(root, { signal })
 export const fetchAdvancedAlarmStatus = (signal?: AbortSignal): Promise<AdvancedAlarmStatus> => fetchApi(`${root}/status`, { signal })
 export const fetchAdvancedEvents = (afterId?: number, signal?: AbortSignal): Promise<{ events: AdvancedAlarmEvent[]; next_after_id: number; has_more: boolean }> =>

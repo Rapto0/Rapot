@@ -1,8 +1,9 @@
 import asyncio
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from api.rate_limit import limiter
+from infrastructure.binance_market_gateway import BinanceUnavailable, market_gateway
 
 router = APIRouter(tags=["Symbols"])
 
@@ -19,7 +20,7 @@ async def get_bist_symbols(request: Request):
 @router.get("/symbols/crypto")
 @limiter.limit("60/minute")
 async def get_crypto_symbols(request: Request):
-    from data_loader import get_all_binance_symbols
-
-    symbols = get_all_binance_symbols()
-    return {"count": len(symbols), "symbols": symbols}
+    try:
+        return await market_gateway.symbol_catalog()
+    except BinanceUnavailable as error:
+        raise HTTPException(503, str(error)) from error

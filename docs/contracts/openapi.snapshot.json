@@ -1,6 +1,412 @@
 {
   "components": {
     "schemas": {
+      "AIAnalysisDetailResponse": {
+        "properties": {
+          "analysis_text": {
+            "title": "Analysis Text",
+            "type": "string"
+          },
+          "archived_timeframes": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyInspectorTimeframeResponse"
+            },
+            "title": "Archived Timeframes",
+            "type": "array"
+          },
+          "backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend"
+          },
+          "confidence_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Score"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "headline_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline Count"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "market_type": {
+            "title": "Market Type",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "news_bias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "News Bias"
+          },
+          "news_strength": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "News Strength"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "risk_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Level"
+          },
+          "scenario_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Name"
+          },
+          "sentiment_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment Label"
+          },
+          "sentiment_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentiment Score"
+          },
+          "signal_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Id"
+          },
+          "signal_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Type"
+          },
+          "structured_analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AIAnalysisPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "technical_bias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technical Bias"
+          },
+          "technical_data": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technical Data"
+          },
+          "technical_strength": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technical Strength"
+          }
+        },
+        "required": [
+          "id",
+          "symbol",
+          "market_type",
+          "analysis_text",
+          "archived_timeframes"
+        ],
+        "title": "AIAnalysisDetailResponse",
+        "type": "object"
+      },
+      "AIAnalysisPayload": {
+        "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend"
+          },
+          "confidence_score": {
+            "default": 50,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Confidence Score",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "invalid_json",
+                  "schema_validation",
+                  "empty_response",
+                  "unsupported_provider",
+                  "missing_api_key",
+                  "sdk_missing",
+                  "generation_error",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "explanation": {
+            "default": "Detayli aciklama uretilemedi.",
+            "title": "Explanation",
+            "type": "string"
+          },
+          "key_levels": {
+            "$ref": "#/components/schemas/AIKeyLevels"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "news_view": {
+            "$ref": "#/components/schemas/AINewsView"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "risk_level": {
+            "default": "Orta",
+            "enum": [
+              "Dusuk",
+              "Orta",
+              "Yuksek"
+            ],
+            "title": "Risk Level",
+            "type": "string"
+          },
+          "sentiment_label": {
+            "default": "NOTR",
+            "enum": [
+              "GUCLU AL",
+              "AL",
+              "NOTR",
+              "SAT",
+              "GUCLU SAT"
+            ],
+            "title": "Sentiment Label",
+            "type": "string"
+          },
+          "sentiment_score": {
+            "default": 50,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Sentiment Score",
+            "type": "integer"
+          },
+          "summary": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Summary",
+            "type": "array"
+          },
+          "technical_view": {
+            "$ref": "#/components/schemas/AITechnicalView"
+          }
+        },
+        "title": "AIAnalysisPayload",
+        "type": "object"
+      },
       "AIAnalysisResponse": {
         "description": "AI Analiz yanıtı.",
         "properties": {
@@ -250,6 +656,144 @@
         "title": "AIAnalysisResponse",
         "type": "object"
       },
+      "AIKeyLevels": {
+        "properties": {
+          "resistance": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Resistance",
+            "type": "array"
+          },
+          "support": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Support",
+            "type": "array"
+          }
+        },
+        "title": "AIKeyLevels",
+        "type": "object"
+      },
+      "AINewsView": {
+        "properties": {
+          "bias": {
+            "default": "NOTR",
+            "enum": [
+              "GUCLU AL",
+              "AL",
+              "NOTR",
+              "SAT",
+              "GUCLU SAT"
+            ],
+            "title": "Bias",
+            "type": "string"
+          },
+          "headline_count": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Headline Count",
+            "type": "integer"
+          },
+          "strength": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Strength",
+            "type": "integer"
+          }
+        },
+        "title": "AINewsView",
+        "type": "object"
+      },
+      "AITechnicalView": {
+        "properties": {
+          "bias": {
+            "default": "NOTR",
+            "enum": [
+              "GUCLU AL",
+              "AL",
+              "NOTR",
+              "SAT",
+              "GUCLU SAT"
+            ],
+            "title": "Bias",
+            "type": "string"
+          },
+          "conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "strength": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Strength",
+            "type": "integer"
+          }
+        },
+        "title": "AITechnicalView",
+        "type": "object"
+      },
+      "AlarmSimulation": {
+        "additionalProperties": false,
+        "properties": {
+          "condition": {
+            "additionalProperties": true,
+            "title": "Condition",
+            "type": "object"
+          },
+          "cooldown_seconds": {
+            "maximum": 86400.0,
+            "minimum": 1.0,
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "market_type": {
+            "enum": [
+              "BIST",
+              "Kripto"
+            ],
+            "title": "Market Type",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "on_enter",
+              "once_per_bar",
+              "cooldown"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "symbol": {
+            "maxLength": 25,
+            "minLength": 1,
+            "title": "Symbol",
+            "type": "string"
+          },
+          "timeframe": {
+            "maxLength": 10,
+            "title": "Timeframe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "market_type",
+          "condition",
+          "timeframe",
+          "mode",
+          "cooldown_seconds"
+        ],
+        "title": "AlarmSimulation",
+        "type": "object"
+      },
       "AlarmSymbol": {
         "additionalProperties": false,
         "properties": {
@@ -329,6 +873,16 @@
             "title": "Count",
             "type": "integer"
           },
+          "entitlement": {
+            "enum": [
+              "LIVE",
+              "DELAYED_15M",
+              "EOD",
+              "UNCONFIGURED"
+            ],
+            "title": "Entitlement",
+            "type": "string"
+          },
           "market_type": {
             "title": "Market Type",
             "type": "string"
@@ -351,10 +905,46 @@
           "market_type",
           "timeframe",
           "source",
+          "entitlement",
           "count",
           "candles"
         ],
         "title": "CandlesResponse",
+        "type": "object"
+      },
+      "Criterion": {
+        "additionalProperties": false,
+        "properties": {
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/Metric"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          }
+        },
+        "required": [
+          "metric"
+        ],
+        "title": "Criterion",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -456,6 +1046,7 @@
         "title": "IndicatorPreview",
         "type": "object"
       },
+      "JsonValue": {},
       "LogoutResponse": {
         "properties": {
           "logged_out": {
@@ -765,6 +1356,206 @@
         "title": "MarketTickerResponse",
         "type": "object"
       },
+      "Metric": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "enum": [
+              "price",
+              "change_pct",
+              "volume_24h",
+              "rsi",
+              "ema20",
+              "combo_buy",
+              "combo_sell",
+              "hunter_dip",
+              "hunter_top"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "maxLength": 4,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "title": "Metric",
+        "type": "object"
+      },
+      "OpenTradeExposureResponse": {
+        "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "enum": [
+                  "TRY",
+                  "USDT"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "net_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Cost"
+          },
+          "net_quantity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Quantity"
+          },
+          "positions": {
+            "title": "Positions",
+            "type": "integer"
+          },
+          "priceable": {
+            "title": "Priceable",
+            "type": "integer"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          }
+        },
+        "required": [
+          "currency",
+          "symbol",
+          "positions",
+          "priceable",
+          "net_quantity",
+          "net_cost"
+        ],
+        "title": "OpenTradeExposureResponse",
+        "type": "object"
+      },
+      "ProviderCapabilities": {
+        "properties": {
+          "delay_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Seconds"
+          },
+          "entitlement": {
+            "enum": [
+              "realtime",
+              "delayed_15m",
+              "eod",
+              "unavailable"
+            ],
+            "title": "Entitlement",
+            "type": "string"
+          },
+          "native_timeframes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Native Timeframes",
+            "type": "array"
+          },
+          "rate_limit_rps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rps"
+          },
+          "supports_streaming": {
+            "title": "Supports Streaming",
+            "type": "boolean"
+          },
+          "volume_verified": {
+            "title": "Volume Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entitlement",
+          "delay_seconds",
+          "volume_verified",
+          "supports_streaming",
+          "native_timeframes",
+          "rate_limit_rps"
+        ],
+        "title": "ProviderCapabilities",
+        "type": "object"
+      },
+      "Reading": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "live",
+              "closed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "as_of",
+          "source",
+          "kind"
+        ],
+        "title": "Reading",
+        "type": "object"
+      },
       "RsiTrackerRequest": {
         "properties": {
           "market": {
@@ -806,6 +1597,156 @@
           "periods"
         ],
         "title": "RsiTrackerRequest",
+        "type": "object"
+      },
+      "ScreenerQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "descending": {
+            "default": true,
+            "title": "Descending",
+            "type": "boolean"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/Criterion"
+            },
+            "maxItems": 8,
+            "title": "Filters",
+            "type": "array"
+          },
+          "limit": {
+            "default": 25,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "market": {
+            "enum": [
+              "BIST",
+              "Kripto"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "maximum": 2000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "search": {
+            "default": "",
+            "maxLength": 24,
+            "title": "Search",
+            "type": "string"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Metric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "market"
+        ],
+        "title": "ScreenerQuery",
+        "type": "object"
+      },
+      "ScreenerResult": {
+        "properties": {
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "coverage": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Coverage",
+            "type": "object"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "market": {
+            "enum": [
+              "BIST",
+              "Kripto"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "integer"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "number"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenerRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "market",
+          "observed_at",
+          "universe",
+          "candidates",
+          "matched",
+          "coverage",
+          "page",
+          "pages",
+          "limit",
+          "rows"
+        ],
+        "title": "ScreenerResult",
+        "type": "object"
+      },
+      "ScreenerRow": {
+        "properties": {
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Reading"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "symbol",
+          "values"
+        ],
+        "title": "ScreenerRow",
         "type": "object"
       },
       "SessionStatusResponse": {
@@ -864,6 +1805,26 @@
             "title": "Open Trades",
             "type": "integer"
           },
+          "realized_pnl_by_currency": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "TRY",
+                "USDT"
+              ]
+            },
+            "title": "Realized Pnl By Currency",
+            "type": "object"
+          },
           "total_pnl": {
             "title": "Total Pnl",
             "type": "number"
@@ -882,6 +1843,7 @@
           "open_trades",
           "closed_trades",
           "total_pnl",
+          "realized_pnl_by_currency",
           "win_rate"
         ],
         "title": "StatsResponse",
@@ -1104,6 +2066,133 @@
         "title": "Token",
         "type": "object"
       },
+      "TradeAnalyticsResponse": {
+        "properties": {
+          "currencies": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TradeCurrencyAnalytics"
+            },
+            "propertyNames": {
+              "enum": [
+                "TRY",
+                "USDT"
+              ]
+            },
+            "title": "Currencies",
+            "type": "object"
+          },
+          "unclassified_trades": {
+            "title": "Unclassified Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currencies",
+          "unclassified_trades"
+        ],
+        "title": "TradeAnalyticsResponse",
+        "type": "object"
+      },
+      "TradeCurrencyAnalytics": {
+        "properties": {
+          "chart_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chart Pnl"
+          },
+          "closed_trades": {
+            "title": "Closed Trades",
+            "type": "integer"
+          },
+          "curve": {
+            "items": {
+              "$ref": "#/components/schemas/TradePnlPoint"
+            },
+            "title": "Curve",
+            "type": "array"
+          },
+          "dated_trades": {
+            "title": "Dated Trades",
+            "type": "integer"
+          },
+          "drawdown_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawdown At"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "measured_trades": {
+            "title": "Measured Trades",
+            "type": "integer"
+          },
+          "symbols": {
+            "items": {
+              "$ref": "#/components/schemas/TradeSymbolPnl"
+            },
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "closed_trades",
+          "measured_trades",
+          "dated_trades",
+          "chart_pnl",
+          "max_drawdown",
+          "drawdown_at",
+          "curve",
+          "symbols"
+        ],
+        "title": "TradeCurrencyAnalytics",
+        "type": "object"
+      },
+      "TradePnlPoint": {
+        "properties": {
+          "pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl"
+          },
+          "time": {
+            "title": "Time",
+            "type": "number"
+          }
+        },
+        "required": [
+          "time",
+          "pnl"
+        ],
+        "title": "TradePnlPoint",
+        "type": "object"
+      },
       "TradeResponse": {
         "description": "Trade yanıtı.",
         "properties": {
@@ -1169,6 +2258,36 @@
           "status"
         ],
         "title": "TradeResponse",
+        "type": "object"
+      },
+      "TradeSymbolPnl": {
+        "properties": {
+          "pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pnl"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "symbol",
+          "pnl",
+          "trades"
+        ],
+        "title": "TradeSymbolPnl",
         "type": "object"
       },
       "User": {
@@ -1288,6 +2407,130 @@
           "name"
         ],
         "title": "WatchlistWrite",
+        "type": "object"
+      },
+      "WorkspaceEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_updated_at": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Expected Updated At",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "operation": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Operation",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "operation",
+          "params",
+          "expected_updated_at"
+        ],
+        "title": "WorkspaceEdit",
+        "type": "object"
+      },
+      "WorkspaceImport": {
+        "additionalProperties": false,
+        "properties": {
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceTemplate"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates"
+        ],
+        "title": "WorkspaceImport",
+        "type": "object"
+      },
+      "WorkspaceResult": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Params",
+            "type": "object"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "operation",
+          "params",
+          "updated_at"
+        ],
+        "title": "WorkspaceResult",
+        "type": "object"
+      },
+      "WorkspaceTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "operation": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Operation",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "operation",
+          "params"
+        ],
+        "title": "WorkspaceTemplate",
         "type": "object"
       },
       "WsTicketResponse": {
@@ -1948,6 +3191,55 @@
         "x-access-role": "admin"
       }
     },
+    "/advanced-alarms/simulate": {
+      "post": {
+        "operationId": "simulate_advanced_alarms_simulate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlarmSimulation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Simulate Advanced Alarms Simulate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Simulate",
+        "tags": [
+          "Advanced alarms"
+        ],
+        "x-access-role": "admin"
+      }
+    },
     "/advanced-alarms/status": {
       "get": {
         "operationId": "status_advanced_alarms_status_get",
@@ -2560,6 +3852,18 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Yalnız sinyale bağlı olmayan analizler",
+            "in": "query",
+            "name": "manual_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Yalnız sinyale bağlı olmayan analizler",
+              "title": "Manual Only",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2620,7 +3924,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AIAnalysisResponse"
+                  "$ref": "#/components/schemas/AIAnalysisDetailResponse"
                 }
               }
             },
@@ -2715,6 +4019,83 @@
     "/api/calendar": {
       "get": {
         "operationId": "get_calendar_api_calendar_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "TR",
+                    "US"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Country"
+            }
+          },
+          {
+            "in": "query",
+            "name": "importance",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Importance"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2727,6 +4108,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -3018,6 +4409,83 @@
     "/calendar": {
       "get": {
         "operationId": "get_calendar_calendar_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "TR",
+                    "US"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Country"
+            }
+          },
+          {
+            "in": "query",
+            "name": "importance",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Importance"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3030,6 +4498,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -3093,15 +4571,35 @@
             }
           },
           {
-            "description": "Number of candles (max 2000)",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 500,
-              "description": "Number of candles (max 2000)",
+              "maximum": 2000,
+              "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Exclusive UTC opening timestamp in milliseconds",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 253402300799999,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive UTC opening timestamp in milliseconds",
+              "title": "Before"
             }
           }
         ],
@@ -3176,6 +4674,46 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "DEBUG",
+                    "INFO",
+                    "WARNING",
+                    "ERROR",
+                    "CRITICAL"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{1,32}\\.[0-9a-f]{1,32}\\.[0-9a-f]{1,16}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
           }
         ],
         "responses": {
@@ -3185,7 +4723,14 @@
                 "schema": {}
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Next-Log-Cursor": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -3305,6 +4850,37 @@
         "summary": "Get Market Analysis",
         "tags": [
           "AI Analysis"
+        ],
+        "x-access-role": "admin"
+      }
+    },
+    "/market/capabilities": {
+      "get": {
+        "operationId": "market_capabilities_market_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/ProviderCapabilities"
+                  },
+                  "title": "Response Market Capabilities Market Capabilities Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Market Capabilities",
+        "tags": [
+          "Market Data"
         ],
         "x-access-role": "admin"
       }
@@ -3558,6 +5134,53 @@
         "x-access-role": "admin"
       }
     },
+    "/market/screener": {
+      "post": {
+        "operationId": "market_screener_market_screener_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenerQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenerResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Market Screener",
+        "tags": [
+          "Private market data"
+        ],
+        "x-access-role": "admin"
+      }
+    },
     "/market/ticker": {
       "get": {
         "description": "Header ticker için popüler sembol verilerini döndürür.",
@@ -3756,8 +5379,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/WorkspaceResult"
                   },
                   "title": "Response Saved Research Research Saved Get",
                   "type": "array"
@@ -3773,6 +5395,160 @@
           }
         ],
         "summary": "Saved Research",
+        "tags": [
+          "Saved research"
+        ],
+        "x-access-role": "admin"
+      },
+      "post": {
+        "operationId": "create_research_research_saved_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Research",
+        "tags": [
+          "Saved research"
+        ],
+        "x-access-role": "admin"
+      }
+    },
+    "/research/saved/import": {
+      "post": {
+        "operationId": "import_research_research_saved_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceResult"
+                  },
+                  "title": "Response Import Research Research Saved Import Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Research",
+        "tags": [
+          "Saved research"
+        ],
+        "x-access-role": "admin"
+      }
+    },
+    "/research/saved/{workspace_id}": {
+      "put": {
+        "operationId": "update_research_research_saved__workspace_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Research",
         "tags": [
           "Saved research"
         ],
@@ -3945,6 +5721,66 @@
           }
         ],
         "summary": "Get Trades",
+        "tags": [
+          "Trades"
+        ],
+        "x-access-role": "admin"
+      }
+    },
+    "/trades/analytics": {
+      "get": {
+        "description": "Realized trade analytics over the full closed history, grouped by quote currency.",
+        "operationId": "get_trade_analytics_trades_analytics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradeAnalyticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Trade Analytics",
+        "tags": [
+          "Trades"
+        ],
+        "x-access-role": "admin"
+      }
+    },
+    "/trades/open-exposure": {
+      "get": {
+        "description": "Open quantities and entry costs grouped by pricing symbol and currency.",
+        "operationId": "get_open_trade_exposure_trades_open_exposure_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OpenTradeExposureResponse"
+                  },
+                  "title": "Response Get Open Trade Exposure Trades Open Exposure Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Open Trade Exposure",
         "tags": [
           "Trades"
         ],

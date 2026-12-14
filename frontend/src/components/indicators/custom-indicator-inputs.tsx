@@ -28,12 +28,11 @@ export function validateCustomInputs(spec: CustomIndicatorSpec, draft: CustomInp
     return result
 }
 
-export function CustomIndicatorInputs({ spec, value, onChange, prefix = "Gösterge" }: { spec: CustomIndicatorSpec; value: CustomInputs; onChange: (value: CustomInputs) => void; prefix?: string }) {
+export function CustomIndicatorInputs({ spec, value, onChange, prefix = "Gösterge", layered = false }: { spec: CustomIndicatorSpec; value: CustomInputs; onChange: (value: CustomInputs) => void; prefix?: string; layered?: boolean }) {
     const groups = [...new Set(spec.inputs.map(field => field.group))]
     const change = (key: string, next: string | number | boolean) => onChange({ ...customDefaults(spec), ...value, [key]: next })
-    return <div className="space-y-2" aria-label={`${prefix}: tüm ayarlar`}>
-        {groups.map((group, index) => <details key={`${spec.id}:${group}`} open={index === 0} className="rounded border border-border p-2">
-            <summary className="cursor-pointer text-xs font-medium">{group}</summary>
+    const sections = groups.map((group, index) => <details key={`${spec.id}:${group}`} open={index === 0} className="rounded border border-border p-2">
+            <summary className="cursor-pointer text-xs font-medium">{layered && index === 0 ? "Temel Parametreler" : group}</summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{spec.inputs.filter(field => field.group === group).map(field => {
                 const current = Object.hasOwn(value, field.key) ? value[field.key] : field.default
                 const label = `${prefix}: ${field.group}: ${field.label}`
@@ -45,7 +44,15 @@ export function CustomIndicatorInputs({ spec, value, onChange, prefix = "Göster
                     {field.type === "timeframe" && <span className="block text-[10px] text-muted-foreground">60 = 1 saat · 1D = gün · 1M = ay</span>}
                 </label>
             })}</div>
-        </details>)}
+        </details>)
+    return <div className="space-y-2" aria-label={`${prefix}: tüm ayarlar`}>
+        {layered ? <>
+            {sections[0]}
+            {sections.length > 1 && <details className="rounded border border-border p-2">
+                <summary className="cursor-pointer text-xs font-medium">Gelişmiş Periyot Eşikleri</summary>
+                <div className="mt-2 space-y-2">{sections.slice(1)}</div>
+            </details>}
+        </> : sections}
     </div>
 }
 

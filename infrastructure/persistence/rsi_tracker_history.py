@@ -83,7 +83,7 @@ def pilot_members(raw: str) -> frozenset[tuple[str, str]]:
         market, symbol = entry
         if market == "BIST" and symbol in bist:
             continue
-        if market == "Kripto" and re.fullmatch(r"[A-Z0-9]{2,20}USDT", symbol):
+        if market == "Kripto" and re.fullmatch(r"[A-Z0-9]{1,20}USDT", symbol):
             continue
         raise ValueError("Invalid tracker history pilot market or symbol")
     return frozenset(entries)

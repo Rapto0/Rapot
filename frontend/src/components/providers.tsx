@@ -2,28 +2,20 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { ToastProvider } from '@/components/ui/toast';
-import { useSession } from '@/lib/hooks/use-session';
+import { subscribeSessionChange } from '@/lib/auth/session';
 import { ApiError } from '@/lib/api/core';
-import { hydrateSession } from '@/lib/api/auth-api';
-import { RealtimeBridge } from '@/components/realtime-bridge';
+import { fetchWsTicket, hydrateSession } from '@/lib/api/auth-api';
+import { resolveRealtimeWsBaseUrl } from '@/lib/realtime/url';
 import { cleanupLegacyBrowserSettings } from '@/lib/browser-preferences';
 import { BinanceTickerFeed } from '@/lib/binance-ticker-feed';
 import { BinanceTickerContext } from '@/lib/hooks/use-binance-ticker';
+import { useRealtimeStore } from '@/lib/realtime/store';
 
 export function Providers({ children }: { children: React.ReactNode }) {
-    useEffect(() => {
-        cleanupLegacyBrowserSettings();
-        void hydrateSession();
-    }, []);
-    const session = useSession();
-    const sessionKey = session ? `${session.user.username}:${session.expiresAt}` : 'guest';
-    // Remount private component state as well as the cache when the account changes.
-    return <SessionProviders key={sessionKey}>{children}</SessionProviders>;
-}
-
-function SessionProviders({ children }: { children: React.ReactNode }) {
-    const [ticker] = useState(() => new BinanceTickerFeed());
+    const [ticker] = useState(() => new BinanceTickerFeed(
+        () => resolveRealtimeWsBaseUrl(window.location.origin, process.env.NEXT_PUBLIC_API_URL, process.env.NEXT_PUBLIC_WS_URL) + "/ticker",
+        fetchWsTicket,
+    ));
     const [queryClient] = useState(
         () =>
             new QueryClient({
@@ -39,19 +31,25 @@ function SessionProviders({ children }: { children: React.ReactNode }) {
             })
     );
 
-    useEffect(() => () => {
-        ticker.reset();
-        void queryClient.cancelQueries();
-        queryClient.clear();
+    useEffect(() => {
+        const reset = () => {
+            ticker.reset();
+            useRealtimeStore.getState().resetPrivateData();
+            queryClient.clear();
+        };
+        const unsubscribe = subscribeSessionChange(reset);
+        cleanupLegacyBrowserSettings();
+        void hydrateSession();
+        return () => {
+            unsubscribe();
+            reset();
+        };
     }, [queryClient, ticker]);
 
     return (
         <QueryClientProvider client={queryClient}>
             <BinanceTickerContext.Provider value={ticker}>
-                <RealtimeBridge />
-                <ToastProvider>
-                    {children}
-                </ToastProvider>
+                {children}
             </BinanceTickerContext.Provider>
         </QueryClientProvider>
     );

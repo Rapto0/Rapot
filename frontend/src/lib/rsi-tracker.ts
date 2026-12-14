@@ -22,8 +22,11 @@ export const RSI_TIMEFRAMES = [
 export type RsiTimeframe = typeof RSI_TIMEFRAMES[number]["id"]
 export const TRACKER_PAGE_SIZE = 25
 export const TRACKER_REFRESH_MS = 120_000
+const TRACKER_FIRST_VALUE_POLL_MS = 5_000
 export const TRACKER_PREPARATION_POLL_MS = 10_000
 export const TRACKER_PREPARATION_WINDOW_MS = 60_000
+const TRACKER_PARTIAL_POLL_MS = 20_000
+const TRACKER_PARTIAL_WINDOW_MS = 240_000
 export const TRACKER_SYMBOL_LIMIT = TRACKER_PAGE_SIZE
 export const ALL_RSI_COLUMNS: RsiTimeframe[] = RSI_TIMEFRAMES.map(item => item.id)
 export const RSI_COLUMNS_STORAGE_KEY = "rapot.rsi-tracker.columns.v1"
@@ -113,6 +116,34 @@ export function rsiDisplayValue(cell?: RsiCell): number | null {
     return value != null && Number.isFinite(value) ? value : null
 }
 
+export function trackerOpeningMilestones(
+    symbols: readonly string[], snapshot: RsiSnapshot | undefined, periods: readonly RsiTimeframe[],
+    fresh: boolean, observedAt: number, quote: (symbol: string) => number | null | undefined,
+) {
+    let price = false
+    let numeric = false
+    let live = false
+    let usable = false
+    for (const symbol of symbols) {
+        const row = snapshot?.rows[symbol]
+        const rowPrice = quote(symbol) ?? row?.last_price?.value
+        const hasPrice = rowPrice != null && Number.isFinite(rowPrice)
+        const quoteFresh = fresh && trackerQuoteFresh(row?.source_time, observedAt)
+        let hasNumeric = false
+        for (const period of periods) {
+            const cell = row?.cells[period]
+            if (rsiDisplayValue(cell) === null) continue
+            hasNumeric = true
+            if (quoteFresh && cell?.status === "ready" && cell.value != null && Number.isFinite(cell.value)) live = true
+        }
+        price ||= hasPrice
+        numeric ||= hasNumeric
+        usable ||= hasPrice && hasNumeric
+        if (usable && live) break
+    }
+    return { price, numeric, live, usable }
+}
+
 export function trackerQuoteFresh(sourceTime: number | null | undefined, observedAt: number) {
     return sourceTime != null && Number.isFinite(sourceTime) &&
         (observedAt <= 0 || (observedAt - sourceTime <= 30 && sourceTime - observedAt <= 5))
@@ -129,10 +160,16 @@ export function rsiDisplayStatus(cell: RsiCell | undefined, expired: boolean): s
 }
 
 export function trackerPollInterval(snapshot: RsiSnapshot | undefined, startedAt: number, now: number) {
-    if (startedAt > 0 && now + TRACKER_PREPARATION_POLL_MS - startedAt <= TRACKER_PREPARATION_WINDOW_MS &&
-        Object.values(snapshot?.rows ?? {}).some(row => Object.values(row.cells).some(cell => cell.status === "waiting"))) {
-        return TRACKER_PREPARATION_POLL_MS
+    const rows = Object.values(snapshot?.rows ?? {})
+    if (startedAt <= 0 || !rows.some(row =>
+        Object.values(row.cells).some(cell => cell.status === "waiting"))) return TRACKER_REFRESH_MS
+
+    const elapsed = now - startedAt
+    if (elapsed < TRACKER_FIRST_VALUE_POLL_MS && !rows.some(row => Object.values(row.cells).some(cell => rsiDisplayValue(cell) !== null))) {
+        return Math.max(1000, TRACKER_FIRST_VALUE_POLL_MS - elapsed)
     }
+    if (elapsed + TRACKER_PREPARATION_POLL_MS <= TRACKER_PREPARATION_WINDOW_MS) return TRACKER_PREPARATION_POLL_MS
+    if (elapsed + TRACKER_PARTIAL_POLL_MS <= TRACKER_PARTIAL_WINDOW_MS) return TRACKER_PARTIAL_POLL_MS
     return TRACKER_REFRESH_MS
 }
 

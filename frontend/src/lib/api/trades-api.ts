@@ -1,5 +1,5 @@
 import { API_BASE_URL, fetchApi } from './core';
-import type { ApiStats, ApiTrade, TradesParams } from './types';
+import type { ApiOpenTradeExposure, ApiStats, ApiTrade, ApiTradeAnalytics, TradesParams } from './types';
 
 export async function fetchTrades(params: TradesParams = {}, signal?: AbortSignal): Promise<ApiTrade[]> {
     const searchParams = new URLSearchParams();
@@ -15,4 +15,12 @@ export async function fetchTrades(params: TradesParams = {}, signal?: AbortSigna
 
 export async function fetchStats(signal?: AbortSignal): Promise<ApiStats> {
     return fetchApi<ApiStats>(`${API_BASE_URL}/stats`, { signal });
+}
+
+export function fetchOpenTradeExposure(signal?: AbortSignal): Promise<ApiOpenTradeExposure[]> {
+    return fetchApi(`${API_BASE_URL}/trades/open-exposure`, { signal });
+}
+
+export function fetchTradeAnalytics(signal?: AbortSignal): Promise<ApiTradeAnalytics> {
+    return fetchApi(`${API_BASE_URL}/trades/analytics`, { signal });
 }

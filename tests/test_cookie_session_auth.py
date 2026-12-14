@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from threading import Event
 from unittest.mock import AsyncMock
 
 import pytest
@@ -195,3 +196,112 @@ def test_expired_ws_ticket_is_rejected_at_handshake(api_auth_users, monkeypatch)
         with pytest.raises(WebSocketDisconnect) as closed:
             socket.receive_json()
         assert closed.value.code == 4401
+
+
+def test_subscribed_socket_receives_selected_data_and_committed_owner_alarm(
+    api_auth_users, monkeypatch
+):
+    from application.services import alarm_notifications
+    from infrastructure.repositories import advanced_alarm_repository as repository
+    from tests.test_advanced_alarm_backend import payload, snapshot
+    from tests.test_advanced_alarm_live_events import make_engine
+    from websocket_manager import ws_manager
+
+    monkeypatch.setattr(ws_manager, "subscribe_kline", AsyncMock())
+    monkeypatch.setattr(ws_manager, "unsubscribe_kline", AsyncMock())
+
+    rule = repository.save_rule(
+        "admin", payload(symbols=[{"market_type": "Kripto", "symbol": "BTCUSDT"}])
+    )
+    engine, hub = make_engine()
+    engine.tick()
+    token = api_auth_users.create_access_token({"sub": "admin"}, timedelta(minutes=30))
+    ticket = (
+        TestClient(api_main.app)
+        .post("/auth/ws-ticket", headers={"Authorization": f"Bearer {token}"})
+        .json()["ticket"]
+    )
+    app = FastAPI()
+    app.add_middleware(access.PrivateDataAccessMiddleware)
+    app.include_router(realtime.router)
+    disconnected = Event()
+
+    async def observe_disconnect(scope, receive, send):
+        await app(scope, receive, send)
+        if scope["type"] == "websocket":
+            disconnected.set()
+
+    with (
+        TestClient(observe_disconnect) as client,
+        client.websocket_connect("/realtime/ws/ticker") as socket,
+    ):
+        socket.send_json({"type": "auth", "token": ticket})
+        assert socket.receive_json()["type"] == "authenticated"
+        assert socket.receive_json()["crypto"] == {}
+        for i, request in enumerate(
+            [
+                {"action": "subscribe_tickers", "symbols": ["BTCUSDT"]},
+                {"action": "subscribe_alarms"},
+                {"action": "subscribe_kline", "symbol": "BTCUSDT", "interval": "1h"},
+            ]
+        ):
+            socket.send_json({"id": i, **request})
+            assert socket.receive_json() == {"id": i, "result": None}
+
+        async def burst():
+            for symbol, price in [("BTCUSDT", 10), ("ETHUSDT", 20), ("BTCUSDT", 11)]:
+                await realtime.broadcast_ticker({"symbol": symbol, "price": price})
+
+        client.portal.call(burst)
+        assert socket.receive_json() == {
+            "type": "ticker_delta",
+            "data": [{"symbol": "BTCUSDT", "price": 11}],
+        }
+        client.portal.call(realtime.broadcast_kline, "ETHUSDT", "1h", {"id": -1})
+        client.portal.call(realtime.broadcast_kline, "BTCUSDT", "1m", {"id": -1})
+        client.portal.call(realtime.broadcast_kline, "BTCUSDT", "1h", {"id": 52})
+        chart = socket.receive_json()
+        assert chart["type"] == "kline"
+        assert chart["data"] == {"symbol": "BTCUSDT", "id": 52}
+        alarm_notifications.publish("another-owner", {"id": -1})
+        hub.observations["BTCUSDT"] = snapshot(matched=True, observation_id="q2")
+        engine.tick()
+        events = repository.events("admin")["events"]
+        assert len(events) == 1
+        notice = socket.receive_json()
+        assert notice["type"] == "alarm_triggered"
+        assert (notice["data"]["id"], notice["data"]["symbol"], notice["data"]["rule_id"]) == (
+            events[0]["id"],
+            "BTCUSDT",
+            rule["id"],
+        )
+        # Starlette cancels the ASGI task right after its implicit disconnect.
+        socket.close()
+        assert disconnected.wait(3), "WebSocket teardown did not finish"
+    ws_manager.subscribe_kline.assert_awaited_once_with("BTCUSDT", "1h")
+    ws_manager.unsubscribe_kline.assert_awaited_once_with("BTCUSDT", "1h")
+
+
+def test_kline_capacity_preserves_ticker_connection(api_auth_users, monkeypatch):
+    from websocket_manager import ws_manager
+
+    monkeypatch.setattr(
+        ws_manager, "subscribe_kline", AsyncMock(side_effect=ValueError("stream limit"))
+    )
+    token = api_auth_users.create_access_token({"sub": "admin"}, timedelta(minutes=30))
+    ticket = (
+        TestClient(api_main.app)
+        .post("/auth/ws-ticket", headers={"Authorization": f"Bearer {token}"})
+        .json()["ticket"]
+    )
+    app = FastAPI()
+    app.add_middleware(access.PrivateDataAccessMiddleware)
+    app.include_router(realtime.router)
+    with TestClient(app) as client, client.websocket_connect("/realtime/ws/ticker") as socket:
+        socket.send_json({"type": "auth", "token": ticket})
+        assert socket.receive_json()["type"] == "authenticated"
+        assert socket.receive_json()["type"] == "init"
+        socket.send_json({"id": 1, "action": "subscribe_kline", "symbol": "BTCUSDT", "interval": "1h"})
+        assert socket.receive_json() == {"id": 1, "error": "kline_capacity"}
+        socket.send_json({"id": 2, "action": "subscribe_tickers", "symbols": ["BTCUSDT"]})
+        assert socket.receive_json() == {"id": 2, "result": None}

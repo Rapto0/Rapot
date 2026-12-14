@@ -1,10 +1,9 @@
 ﻿"use client"
 
-import { useEffect, useRef, useState, useCallback, useMemo } from "react"
+import { useEffect, useEffectEvent, useRef, useState, useCallback, useMemo } from "react"
 import dynamic from "next/dynamic"
-import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
-import type { ISeriesApi, Time } from "lightweight-charts"
+import type { IChartApi, ISeriesApi, LogicalRange, Time } from "lightweight-charts"
 import {
     fetchBistSymbols,
     fetchCryptoSymbols,
@@ -12,62 +11,37 @@ import {
 } from "@/lib/api/client"
 import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
 import { useChartCandles } from "@/lib/hooks/use-chart-candles"
+import { useChartBackfill } from "@/lib/hooks/use-chart-backfill"
+import { useChartKline } from "@/lib/hooks/use-chart-kline"
+import { binanceChartInterval, candleOpen, mergeChartKlines } from "@/lib/chart-candle-data"
+import { candleAtCursor, ChartCursorSync, type ChartLayout } from "@/lib/chart-comparison"
 import { useLastMarketQuote, useMarketSnapshot } from "@/lib/hooks/use-market-snapshot"
 import { useSession, useSessionChecked } from "@/lib/hooks/use-session"
 import { finiteNumber } from "@/lib/market-feed"
 import { MarketDataStatus } from "@/components/market-data-status"
 import { paintPriceBars, type PriceBar } from "@/lib/chart-price-series"
-import { ServerWatchlistPanel } from "./server-watchlist-panel"
-import { ChartDataError, hasDisplayableCandles } from "./chart-data-error"
+import { ChartWatchlistDrawer, type ChartWatchlistSource } from "./chart-watchlist-drawer"
+import { hasDisplayableCandles } from "./chart-data-error"
+import { ChartCanvasStage } from "./chart-canvas-stage"
+import { ChartTopToolbar } from "./chart-top-toolbar"
+import { ChartComparisonGrid, comparisonHeight, MultiChartWorkspace, useChartFullscreen } from "./multi-chart-workspace"
+import { IndicatorSettingsDialog } from "./indicator-settings-dialog"
+import { syncPaneTimeRange } from "./indicator-pane-data"
 import { chartTimeZone, createChartTimeFormatters } from "@/lib/chart-time"
 import { cn } from "@/lib/utils"
-import { ActionDialog } from "@/components/ui/action-dialog"
-import { IconButton } from "@/components/ui/icon-button"
+import { ChartWatchlistDialog } from "./chart-watchlist-dialog"
 import { useToast } from "@/components/ui/toast"
 import {
     AVAILABLE_INDICATORS,
     type Candle,
-    type IndicatorParamSchema,
 } from "@/lib/indicators"
 import type {
     IndicatorWorkerComputeRequest,
     IndicatorWorkerComputeResponse,
     WorkerIndicatorDescriptor,
 } from "@/lib/types/indicator-worker"
-import {
-    Search,
-    TrendingUp,
-    TrendingDown,
-    Clock,
-    BarChart3,
-    Maximize2,
-    Minimize2,
-    ChevronDown,
-    X,
-    Zap,
-    PanelRightOpen,
-    PanelRightClose,
-    LineChart,
-    Pencil,
-    Plus,
-    RefreshCw,
-    MoreHorizontal,
-    Trash2,
-    Settings2,
-    Eye,
-    EyeOff,
-    Bell,
-    Share2,
-    Copy,
-    FolderOpen,
-    Upload,
-    ArrowUpRight,
-} from "lucide-react"
-import {
-    ALARM_INDICATOR_OPTIONS,
-    ALARM_TIMEFRAME_OPTIONS,
-    type WatchlistAlarmRule,
-} from "@/lib/watchlist-alarms"
+import { Clock, LineChart } from "lucide-react"
+import type { WatchlistAlarmRule } from "@/lib/watchlist-alarms"
 import {
     subscribeAlarmRuleStorage,
     updateAlarmRuleStorage,
@@ -76,16 +50,13 @@ import {
 import {
     ACTIVE_WATCHLIST_STORAGE_KEY,
     BIST_ALLOWED_TIMEFRAMES,
-    CRYPTO_WATCHLIST,
     DEFAULT_WATCHLISTS,
     DEV_PERF_ENABLED,
     DEV_PERF_THROTTLE_MS,
     INDICATOR_SETTINGS_STORAGE_KEY,
-    QUICK_TIMEFRAMES,
     TIMEFRAME_CATEGORIES,
     WATCHLIST_PANEL_STORAGE_KEY,
     WATCHLIST_STORAGE_KEY,
-    WATCHLIST_UTILITY_ITEMS,
     buildMarkerHash,
     chartColors,
     formatTime,
@@ -123,6 +94,8 @@ const IndicatorPane = dynamic(
 )
 
 const EMPTY_CANDLES: Candle[] = []
+const EMPTY_SYMBOLS: readonly string[] = []
+type TimedPriceBar = PriceBar & { openAt: number }
 const EMPTY_WORKER_RESULT: WorkerComputationState = {
     requestId: 0, computeMs: 0, panes: {}, overlays: { combo: [], hunter: [] },
 }
@@ -130,6 +103,7 @@ const EMPTY_WORKER_RESULT: WorkerComputationState = {
 interface ChartPageProps {
     initialSymbol?: string
     initialMarket?: MarketType
+    initialTimeframe?: string
     signals?: SignalMarker[]
     showSignals?: boolean
     showWatchlist?: boolean
@@ -138,6 +112,7 @@ interface ChartPageProps {
 export function AdvancedChartPage({
     initialSymbol = "THYAO",
     initialMarket = "BIST",
+    initialTimeframe,
     signals = [],
     showSignals = true,
     showWatchlist = true,
@@ -148,18 +123,21 @@ export function AdvancedChartPage({
     const [marketType, setMarketType] = useState<MarketType>(initialMarket)
     const timeFormatters = useMemo(() => createChartTimeFormatters(chartTimeZone(marketType)), [marketType])
     const timeFormattersRef = useRef(timeFormatters)
-    const [timeframe, setTimeframe] = useState("1d")
+    const [timeframe, setTimeframe] = useState(initialTimeframe ?? "1d")
     const session = useSession()
     const sessionChecked = useSessionChecked()
     const isBist = marketType === "BIST"
     const isAdmin = Boolean(session?.user.is_admin && !session.user.disabled)
-    const [bistLegacyEnabled, setBistLegacyEnabled] = useState(false)
     const bistTimeframes = BIST_ALLOWED_TIMEFRAMES
     const [showSymbolSearch, setShowSymbolSearch] = useState(false)
-    const [showTimeframeMenu, setShowTimeframeMenu] = useState(false)
     const [searchQuery, setSearchQuery] = useState("")
-    const [isFullscreen, setIsFullscreen] = useState(false)
-    const isFullscreenRef = useRef(isFullscreen)
+    const { workspaceRef, fullscreen: isFullscreen, toggleFullscreen } = useChartFullscreen()
+    const [layout, setLayout] = useState<ChartLayout>("single")
+    const [syncCursor, setSyncCursor] = useState(true)
+    const [cursor] = useState(() => new ChartCursorSync())
+    const chartLayout = isAdmin ? layout : "single"
+    const comparisonSize = comparisonHeight(chartLayout, isFullscreen)
+    const [bistLegacyEnabled, setBistLegacyEnabled] = useState(false)
     const [showRightPanel, setShowRightPanel] = useState(showWatchlist)
     const [watchlists, setWatchlists] = useState<WatchlistModel[]>(() => DEFAULT_WATCHLISTS)
     const [activeWatchlistId, setActiveWatchlistId] = useState<string>(DEFAULT_WATCHLISTS[0]?.id || "")
@@ -167,13 +145,11 @@ export function AdvancedChartPage({
     const [showWatchlistMenu, setShowWatchlistMenu] = useState(false)
     const [activeUtilityPanel, setActiveUtilityPanel] = useState<RightUtilityPanelId | null>("alerts")
     const [watchlistsHydrated, setWatchlistsHydrated] = useState(false)
-    const [watchlistSource, setWatchlistSource] = useState<"server" | "local">("server")
+    const [watchlistSource, setWatchlistSource] = useState<ChartWatchlistSource>("server")
     const [watchlistNotice, setWatchlistNotice] = useState<string | null>(null)
     const [watchlistDialog, setWatchlistDialog] = useState<WatchlistDialogState>(null)
     const [watchlistAlarmRules, setWatchlistAlarmRules] = useState<WatchlistAlarmRule[]>([])
     // Indicator state
-    const [showIndicatorSearch, setShowIndicatorSearch] = useState(false)
-    const [indicatorSearchQuery, setIndicatorSearchQuery] = useState("")
     const [activeIndicators, setActiveIndicators] = useState<ActiveIndicator[]>(() => getDefaultActiveIndicators())
     const [editingIndicatorId, setEditingIndicatorId] = useState<string | null>(null)
     const [draftIndicatorParams, setDraftIndicatorParams] = useState<Record<string, number>>({})
@@ -209,14 +185,14 @@ export function AdvancedChartPage({
     const activeToolRef = useRef<'none' | 'drawing'>('none')
     const lastMarkersHashRef = useRef<string>("")
     const plottedPriceRef = useRef<{
-        series: ISeriesApi<"Candlestick">; scope: string; bars: PriceBar[]; volumes: Map<number, number | null>
+        series: ISeriesApi<"Candlestick">; scope: string; timeframe: string; bars: TimedPriceBar[]; volumes: Map<number, number | null>
     } | null>(null)
-    const fullscreenContainerRef = useRef<HTMLDivElement>(null)
-    const lastRouteSelectionRef = useRef<{ symbol: string; market: MarketType }>({
+    const lastRouteSelectionRef = useRef<{ symbol: string; market: MarketType; timeframe?: string }>({
         symbol: initialSymbol.trim().toUpperCase(),
         market: initialMarket,
+        timeframe: initialTimeframe,
     })
-    const indicatorChartsRef = useRef<Map<string, any>>(new Map())
+    const indicatorChartsRef = useRef(new Map<string, IChartApi>())
     const overlaySyncRafRef = useRef<number | null>(null)
     const hasProjectedDrawingsRef = useRef(false)
     const indicatorWorkerRef = useRef<Worker | null>(null)
@@ -226,35 +202,13 @@ export function AdvancedChartPage({
     const perfLogRef = useRef<Record<string, number>>({})
 
     const syncIndicatorPanesToMainRange = useCallback(() => {
-        if (!chartInstance.current) return
-        const mainTimeScale = chartInstance.current.timeScale?.()
-        if (!mainTimeScale) return
-        const logicalRange = mainTimeScale.getVisibleLogicalRange?.() || null
-        const visibleRange = mainTimeScale.getVisibleRange?.() || null
-        if (!logicalRange && !visibleRange) return
-
-        indicatorChartsRef.current.forEach((paneChart) => {
-            try {
-                const paneTimeScale = paneChart.timeScale?.()
-                if (!paneTimeScale) return
-                if (logicalRange && typeof paneTimeScale.setVisibleLogicalRange === "function") {
-                    paneTimeScale.setVisibleLogicalRange(logicalRange)
-                    return
-                }
-                if (visibleRange && typeof paneTimeScale.setVisibleRange === "function") {
-                    paneTimeScale.setVisibleRange(visibleRange)
-                }
-            } catch {
-                // Ignore stale indicator chart handles.
-            }
-        })
+        indicatorChartsRef.current.forEach(chart => syncPaneTimeRange(chartInstance.current, chart))
     }, [])
 
-    // Register indicator chart for crosshair + time-range sync
-    const registerIndicatorChart = useCallback((id: string, chart: any) => {
-        indicatorChartsRef.current.set(id, chart)
-        syncIndicatorPanesToMainRange()
-    }, [syncIndicatorPanesToMainRange])
+    const registerIndicatorChart = useCallback((id: string, chart: IChartApi | null) => {
+        if (chart) indicatorChartsRef.current.set(id, chart)
+        else indicatorChartsRef.current.delete(id)
+    }, [])
 
     const showWatchlistToast = useCallback((message: string) => {
         setWatchlistNotice(message)
@@ -287,32 +241,19 @@ export function AdvancedChartPage({
         const previousRouteSelection = lastRouteSelectionRef.current
         if (
             previousRouteSelection.symbol === nextSymbol &&
-            previousRouteSelection.market === initialMarket
+            previousRouteSelection.market === initialMarket &&
+            previousRouteSelection.timeframe === initialTimeframe
         ) {
             return
         }
 
-        lastRouteSelectionRef.current = { symbol: nextSymbol, market: initialMarket }
+        lastRouteSelectionRef.current = { symbol: nextSymbol, market: initialMarket, timeframe: initialTimeframe }
         setSymbol(nextSymbol)
         setMarketType(initialMarket)
+        if (initialTimeframe) setTimeframe(initialTimeframe)
         setShowSymbolSearch(false)
         setSearchQuery("")
-    }, [initialSymbol, initialMarket])
-
-    const availableTimeframeCategories = useMemo(() => {
-        if (marketType !== "BIST") return TIMEFRAME_CATEGORIES
-        return TIMEFRAME_CATEGORIES
-            .map((category) => ({
-                ...category,
-                items: category.items.filter((item) => bistTimeframes.has(item.value)),
-            }))
-            .filter((category) => category.items.length > 0)
-    }, [marketType, bistTimeframes])
-
-    const availableQuickTimeframes = useMemo(() => {
-        if (marketType !== "BIST") return QUICK_TIMEFRAMES
-        return QUICK_TIMEFRAMES.filter((item) => bistTimeframes.has(item.value))
-    }, [marketType, bistTimeframes])
+    }, [initialSymbol, initialMarket, initialTimeframe])
 
     useEffect(() => {
         if (marketType !== "BIST") return
@@ -323,6 +264,11 @@ export function AdvancedChartPage({
     useEffect(() => {
         activeToolRef.current = activeTool
     }, [activeTool])
+
+    useEffect(() => {
+        cursor.setEnabled(chartLayout !== "single" && syncCursor)
+        return () => cursor.setEnabled(false)
+    }, [cursor, chartLayout, syncCursor])
 
     const onDrawingMode = useCallback((active: boolean) => setActiveTool(active ? "drawing" : "none"), [])
     const onDrawingCountChange = useCallback((count: number) => { hasProjectedDrawingsRef.current = count > 0 }, [])
@@ -522,7 +468,7 @@ export function AdvancedChartPage({
         }
     }, [activeIndicators, indicatorStateHydrated])
 
-    const { history, historySupported, scope: chartScope } =
+    const { history, historySupported, bistStatus, source: chartSource, scope: chartScope } =
         useChartCandles(symbol, marketType, timeframe, isAdmin, session?.user.username, session?.expiresAt, bistLegacyEnabled)
     const {
         data: candlesResponse,
@@ -532,6 +478,11 @@ export function AdvancedChartPage({
         refetch: refetchCandles,
     } = history
     const isCandlesLoading = historySupported && history.isPending
+    const { candles: candleHistory, status: backfillStatus, loadOlder } = useChartBackfill(
+        symbol, marketType, timeframe, chartScope, historySupported ? candlesResponse?.candles : undefined, chartSource,
+    )
+    const nativeInterval = historySupported && !isBist ? binanceChartInterval(timeframe) : null
+    const kline = useChartKline(symbol, nativeInterval, chartScope)
 
     const candlesErrorMessage =
         candlesError instanceof Error ? candlesError.message : "Grafik verisi alinamadi."
@@ -575,11 +526,8 @@ export function AdvancedChartPage({
     }, [watchlists, activeWatchlistId])
 
     const { data: activeWatchlistBistQuotes, refetch: refetchActiveWatchlistBistQuotes } =
-        useMarketSnapshot(
-            isAdmin && showRightPanel && watchlistSource === "local" ? activeWatchlistBistSymbolsForQuery : [],
-            bistLegacyEnabled ? 60_000 : undefined,
-            { source: bistLegacyEnabled ? "legacy" : "default" }
-        )
+        useMarketSnapshot(isAdmin && showRightPanel && watchlistSource === "local" ? activeWatchlistBistSymbolsForQuery : [],
+            undefined, { source: bistLegacyEnabled ? "legacy" : "default" })
 
     const watchlistCryptoSymbols = useMemo(() => {
         const symbols = new Set<string>()
@@ -603,35 +551,24 @@ export function AdvancedChartPage({
     })
     const cryptoPrices = cryptoFeed.prices
 
-    const hasFullHistory = useMemo(() => hasDisplayableCandles(candlesResponse?.candles ?? EMPTY_CANDLES), [candlesResponse?.candles])
-    const candles: Candle[] = useMemo(() => {
-        if (!historySupported) return EMPTY_CANDLES
-        const rawCandles = hasFullHistory ? candlesResponse?.candles ?? EMPTY_CANDLES : EMPTY_CANDLES
-        if (rawCandles.length === 0) return EMPTY_CANDLES
-
-        const deduped = new Map<number, Candle>()
-        for (const candle of rawCandles) {
-            const unix = parseChartTimeToUnix(candle.time)
-            deduped.set(unix, candle)
-        }
-
-        return Array.from(deduped.entries())
-            .sort((a, b) => a[0] - b[0])
-            .map((entry) => entry[1])
-    }, [historySupported, hasFullHistory, candlesResponse?.candles])
+    const candles = useMemo(() => historySupported ? mergeChartKlines(candleHistory, kline.bars) : EMPTY_CANDLES,
+        [historySupported, candleHistory, kline.bars])
+    const hasFullHistory = candleHistory.length > 0
+    const lastCandle = candles.at(-1)
+    const liveCandle = kline.live && lastCandle !== undefined && candleOpen(lastCandle.time) === kline.bars.at(-1)?.time
     // Query keys include symbol, market, timeframe and session; only this selection's
     // history may keep a failed refresh from covering the chart.
     const hasChartCandles = useMemo(() => hasDisplayableCandles(candles), [candles])
     const calculationCandles = hasFullHistory ? candles : EMPTY_CANDLES
     const workerComputationState = hasFullHistory && workerResult?.scope === chartScope
         ? workerResult : EMPTY_WORKER_RESULT
-    const dataSource = isBist
-        ? bistLegacyEnabled
-            ? candlesResponse?.source
-                ? `Gecikmeli günlük veri (${candlesResponse.source})`
-                : "Gecikmeli günlük veri"
-            : "Veri kaynağı yok"
-        : candlesResponse?.source || "Binance"
+    const dataSource = chartSource === "legacy" ? "Gecikmeli günlük veri" : candlesResponse ? `${candlesResponse.source} · ${candlesResponse.entitlement ?? "UNCONFIGURED"}`
+        : isBist ? bistStatus : "Binance · Mum verisi bekleniyor"
+    const candleStatus = !sessionChecked ? "Oturum kontrol ediliyor…"
+        : liveCandle ? "Canlı mum · Binance"
+        : isCandlesError ? hasChartCandles ? "Yenileme başarısız · son mumlar gösteriliyor" : "Veri alınamadı"
+        : isCandlesFetching ? "Güncelleniyor"
+        : isBist ? bistStatus : nativeInterval ? "Son kayıt · canlı mum bekleniyor" : "Periyodik veri"
 
     const signalsSignature = useMemo(() => {
         if (!showSignals || signals.length === 0) return "signals-off"
@@ -777,10 +714,7 @@ export function AdvancedChartPage({
     const candleClose = candles.at(-1)?.close
     const candlePrice = finiteNumber(candleClose) ? candleClose : undefined
     const prevPrice = candles.at(-2)?.close
-    const lastBistPrice = useLastMarketQuote(
-        isBist && isAdmin && candlePrice == null ? `${symbol.toUpperCase()}.IS` : "",
-        bistLegacyEnabled ? "legacy" : "default"
-    )
+    const lastBistPrice = useLastMarketQuote(isBist && isAdmin && candlePrice == null ? `${symbol.toUpperCase()}.IS` : "", chartSource)
     const lastBistPriceTime = timeFormatters.timeFormatter(lastBistPrice?.provider_time)
     const cryptoSymbol = symbol.toUpperCase()
     const cryptoPrice = marketType === "Kripto" ? cryptoPrices[cryptoSymbol]?.price : undefined
@@ -793,7 +727,6 @@ export function AdvancedChartPage({
         ? candlePrice - prevPrice : undefined
     const priceChangePercent = priceChange != null && prevPrice
         ? (priceChange / prevPrice) * 100 : lastBistPrice?.change
-    const isPositive = (priceChangePercent ?? 0) >= 0
 
     // OHLCV display data
     const currentCrosshair = crosshairData?.scope === chartScope ? crosshairData : null
@@ -821,26 +754,6 @@ export function AdvancedChartPage({
         })
     }, [showMainTimeScale])
 
-    // Handle fullscreen toggle
-    const toggleFullscreen = useCallback(() => {
-        if (!document.fullscreenElement) {
-            fullscreenContainerRef.current?.requestFullscreen?.()
-            setIsFullscreen(true)
-        } else {
-            document.exitFullscreen?.()
-            setIsFullscreen(false)
-        }
-    }, [])
-
-    // Listen for fullscreen change
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(!!document.fullscreenElement)
-        }
-        document.addEventListener('fullscreenchange', handleFullscreenChange)
-        return () => document.removeEventListener('fullscreenchange', handleFullscreenChange)
-    }, [])
-
     useEffect(() => {
         timeFormattersRef.current = timeFormatters
         chartInstance.current?.applyOptions({
@@ -848,14 +761,6 @@ export function AdvancedChartPage({
             timeScale: { tickMarkFormatter: timeFormatters.tickMarkFormatter },
         })
     }, [timeFormatters])
-
-    useEffect(() => {
-        isFullscreenRef.current = isFullscreen
-        if (chartContainerRef.current) chartInstance.current?.applyOptions({
-            width: chartContainerRef.current.clientWidth,
-            height: isFullscreen ? window.innerHeight - 120 : 500,
-        })
-    }, [isFullscreen])
 
     // Create/update chart
     useEffect(() => {
@@ -877,7 +782,7 @@ export function AdvancedChartPage({
                     horzLines: { color: chartColors.grid },
                 },
                 width: container.clientWidth,
-                height: isFullscreenRef.current ? window.innerHeight - 120 : 500,
+                height: container.clientHeight,
                 rightPriceScale: {
                     borderColor: chartColors.grid,
                     // Keep main price labels away from the indicator pane border.
@@ -892,6 +797,7 @@ export function AdvancedChartPage({
                     rightOffset: 12,
                     barSpacing: 6,
                     minBarSpacing: 2,
+                    fixLeftEdge: true,
                     tickMarkFormatter: timeFormattersRef.current.tickMarkFormatter,
                 },
                 localization: { locale: "tr-TR", timeFormatter: timeFormattersRef.current.timeFormatter },
@@ -922,7 +828,7 @@ export function AdvancedChartPage({
                     pinch: true,
                 },
                 kineticScroll: {
-                    mouse: true,
+                    mouse: false,
                     touch: true,
                 },
             })
@@ -944,7 +850,8 @@ export function AdvancedChartPage({
                     return
                 }
 
-                const hoverUnix = param.time ? normalizeHorzTimeToUnix(param.time) : null
+                const hoverUnix = normalizeHorzTimeToUnix(param.time)
+                if (param.sourceEvent) cursor.publish(1, hoverUnix)
 
                 if (hoverUnix === null || !param.seriesData.size) {
                     if (lastCrosshairUnixRef.current !== null) {
@@ -982,6 +889,26 @@ export function AdvancedChartPage({
             seriesInstance.current = candlestickSeries
             setChartReady(true)
 
+            const leave = () => cursor.publish(1, null)
+            container.addEventListener("pointerleave", leave)
+            const unsubscribeCursor = cursor.subscribe(1, (time) => {
+                if (activeToolRef.current !== "none") return
+                const plot = plottedPriceRef.current
+                const bar = time !== null && plot ? candleAtCursor(plot.bars, time, plot.timeframe) : null
+                const position = bar ? chart.timeScale().timeToCoordinate(bar.time) : null
+                if (plot && bar && position !== null && position >= 0 && position < chart.paneSize(0).width) {
+                    chart.setCrosshairPosition(bar.close, bar.time, candlestickSeries)
+                    lastCrosshairUnixRef.current = bar.openAt
+                    setHoveredUnixTime(bar.openAt)
+                    setCrosshairData({ ...bar, scope: plot.scope, volume: plot.volumes.get(bar.openAt) ?? null })
+                } else {
+                    chart.clearCrosshairPosition()
+                    lastCrosshairUnixRef.current = null
+                    setHoveredUnixTime(null)
+                    setCrosshairData(null)
+                }
+            })
+
             const handleVisibleRangeChange = () => {
                 // Skip expensive React re-renders while there are no custom drawings to project.
                 if (!hasProjectedDrawingsRef.current) {
@@ -993,18 +920,17 @@ export function AdvancedChartPage({
             }
             chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRangeChange)
 
-            // Handle resize
-            const handleResize = () => {
-                chart.applyOptions({
-                    width: container.clientWidth,
-                    height: isFullscreenRef.current ? window.innerHeight - 120 : 500,
-                })
-            }
-            window.addEventListener("resize", handleResize)
+            const resizeObserver = new ResizeObserver(() => {
+                const { clientWidth, clientHeight } = container
+                if (clientWidth > 0 && clientHeight > 0) chart.resize(clientWidth, clientHeight)
+            })
+            resizeObserver.observe(container)
 
             cleanup = () => {
+                unsubscribeCursor()
+                container.removeEventListener("pointerleave", leave)
                 chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRangeChange)
-                window.removeEventListener("resize", handleResize)
+                resizeObserver.disconnect()
                 // Clean up markers primitive
                 if (markersInstance.current) {
                     try {
@@ -1024,9 +950,10 @@ export function AdvancedChartPage({
             disposed = true
             cleanup?.()
         }
-    }, [requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
+    }, [cursor, requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
 
     // Paint prices independently of marker and indicator preparation.
+    const paintingPrices = useRef(false)
     useEffect(() => {
         const series = seriesInstance.current as ISeriesApi<"Candlestick"> | null
         const chart = chartInstance.current
@@ -1035,24 +962,60 @@ export function AdvancedChartPage({
         const previous = plottedPriceRef.current
         const sameSelection = previous?.series === series && previous.scope === chartScope
         if (!sameSelection) {
+            cursor.publish(1, null)
             markersInstance.current?.detach()
             markersInstance.current = null
             lastMarkersHashRef.current = ""
             lastCrosshairUnixRef.current = null
         }
-        const bars = candles.map(({ time, open, high, low, close }) => ({
-            time: formatTime(time) as Time, open, high, low, close,
+        const bars: TimedPriceBar[] = candles.map(({ time, open, high, low, close }) => ({
+            time: formatTime(time) as Time, openAt: candleOpen(time) / 1000, open, high, low, close,
         }))
-        paintPriceBars(series, chart.timeScale(), previous?.bars ?? [], bars, sameSelection)
-        plottedPriceRef.current = { series, scope: chartScope, bars,
-            volumes: new Map(candles.map(candle => [parseChartTimeToUnix(candle.time), candle.volume])) }
+        paintingPrices.current = true
+        try { paintPriceBars(series, chart.timeScale(), previous?.bars ?? [], bars, sameSelection) }
+        finally { paintingPrices.current = false }
+        plottedPriceRef.current = { series, scope: chartScope, timeframe, bars,
+            volumes: new Map(candles.map(candle => [candleOpen(candle.time) / 1000, candle.volume])) }
         syncIndicatorPanesToMainRange()
         requestOverlayProjectionRefresh()
         logPerf("main-chart-update", {
             ms: Number((performance.now() - updateStart).toFixed(2)),
             candles: bars.length,
         })
-    }, [chartReady, chartScope, candles, logPerf, requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
+    }, [chartReady, chartScope, candles, cursor, timeframe, logPerf, requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
+
+    const requestChartHistory = useEffectEvent(() => { void loadOlder() })
+    useEffect(() => {
+        const chart = chartInstance.current
+        const container = chartContainerRef.current
+        if (!chartReady || !chart || !container) return
+        const scale = chart.timeScale()
+        let previousStart = scale.getVisibleLogicalRange()?.from
+        let lastNavigation = -Infinity
+        const startNavigation = () => { lastNavigation = performance.now() }
+        const drag = (event: PointerEvent) => {
+            if (event.buttons === 0 && event.pointerType !== "touch") return
+            startNavigation()
+            if (event.movementX > 0 && previousStart !== undefined && previousStart <= 12 && !paintingPrices.current) {
+                requestChartHistory()
+            }
+        }
+        const onRange = (range: LogicalRange | null) => {
+            const movedLeft = range && previousStart !== undefined && range.from < previousStart
+            previousStart = range?.from
+            if (movedLeft && range.from <= 12 && !paintingPrices.current && performance.now() - lastNavigation < 1200) {
+                requestChartHistory()
+            }
+        }
+        container.addEventListener("pointermove", drag, { passive: true, capture: true })
+        container.addEventListener("wheel", startNavigation, { passive: true, capture: true })
+        scale.subscribeVisibleLogicalRangeChange(onRange)
+        return () => {
+            container.removeEventListener("pointermove", drag, true)
+            container.removeEventListener("wheel", startNavigation, true)
+            if (chartInstance.current === chart) scale.unsubscribeVisibleLogicalRangeChange(onRange)
+        }
+    }, [chartReady, chartScope])
 
     useEffect(() => {
         const series = seriesInstance.current
@@ -1174,8 +1137,6 @@ export function AdvancedChartPage({
             params: { ...meta.defaultParams },
             visible: true,
         }])
-        setShowIndicatorSearch(false)
-        setIndicatorSearchQuery("")
     }, [activeIndicators])
 
     // Remove indicator
@@ -1255,31 +1216,6 @@ export function AdvancedChartPage({
         }
         return timeframe
     }, [timeframe])
-
-    // Filter symbols for search
-    const filteredSymbols = useMemo(() => {
-        const bistList = (bistSymbols?.symbols || []).map(s => ({
-            symbol: s, name: s, market: "BIST" as const
-        }))
-        const cryptoList = (binanceSymbols || CRYPTO_WATCHLIST).map((s: string) => ({
-            symbol: s, name: s.replace('USDT', ''), market: "Kripto" as const
-        }))
-        const allSymbols = [...bistList, ...cryptoList]
-        if (!searchQuery) return allSymbols.slice(0, 30)
-        return allSymbols.filter(s =>
-            s.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            s.name.toLowerCase().includes(searchQuery.toLowerCase())
-        ).slice(0, 30)
-    }, [searchQuery, bistSymbols, binanceSymbols])
-
-    // Filter indicators for search
-    const filteredIndicators = useMemo(() => {
-        if (!indicatorSearchQuery) return AVAILABLE_INDICATORS
-        return AVAILABLE_INDICATORS.filter(i =>
-            i.name.toLowerCase().includes(indicatorSearchQuery.toLowerCase()) ||
-            i.shortName.toLowerCase().includes(indicatorSearchQuery.toLowerCase())
-        )
-    }, [indicatorSearchQuery])
 
     const editingIndicator = useMemo(
         () => activeIndicators.find(ind => ind.id === editingIndicatorId) || null,
@@ -1748,514 +1684,233 @@ export function AdvancedChartPage({
         showWatchlistToast("Indikator yerlesimi varsayilana donduruldu.")
     }, [showWatchlistToast])
 
-    return (
-        <div
-            ref={fullscreenContainerRef}
-            className={cn(
-                "relative flex h-full min-h-0 flex-col overflow-y-auto rounded-sm bg-background glass-panel-intense lg:flex-row",
-                isFullscreen ? "fixed inset-0 z-50 rounded-none" : ""
+    const drawer = showRightPanel && (
+        <ChartWatchlistDrawer
+            symbol={symbol}
+            marketType={marketType}
+            sessionKey={`${session?.user.username}:${session?.expiresAt}`}
+            delayedBistEnabled={bistLegacyEnabled}
+            source={watchlistSource}
+            onSourceChange={setWatchlistSource}
+            onSelect={handleSymbolSelect}
+            local={{
+                lists: watchlists,
+                activeId: activeWatchlistId,
+                activeList: activeWatchlist,
+                switcherOpen: showWatchlistSwitcher,
+                menuOpen: showWatchlistMenu,
+                panel: activeUtilityPanel,
+                symbolCount: activeWatchlistSymbolRows.length,
+                rules: activeWatchlistAlarmRules,
+                notice: watchlistNotice,
+                cryptoQuotes: cryptoQuoteMap,
+                bistQuotes: bistQuoteMap,
+            }}
+            actions={{
+                toggleSwitcher: () => {
+                    setShowWatchlistSwitcher(open => !open)
+                    setShowWatchlistMenu(false)
+                },
+                toggleMenu: () => {
+                    setShowWatchlistMenu(open => !open)
+                    setShowWatchlistSwitcher(false)
+                },
+                selectList: id => {
+                    setActiveWatchlistId(id)
+                    setShowWatchlistMenu(false)
+                    setShowWatchlistSwitcher(false)
+                },
+                selectPanel: setActiveUtilityPanel,
+                addSymbol: handleAddSymbolToWatchlist,
+                removeRow: handleRemoveRowFromWatchlist,
+                refreshQuotes: () => {
+                    void refetchTickers()
+                    void refetchActiveWatchlistBistQuotes()
+                },
+                shareList: handleShareWatchlist,
+                copyList: handleCopyWatchlist,
+                renameList: handleRenameWatchlist,
+                clearList: handleClearWatchlist,
+                deleteList: handleDeleteWatchlist,
+                createList: handleCreateWatchlist,
+                openListSwitcher: handleLoadWatchlist,
+                toggleListAlerts: handleToggleWatchlistAlerts,
+                toggleAlarmRule: handleToggleAlarmRule,
+                removeAlarmRule: handleRemoveAlarmRule,
+                updateNotes: handleWatchlistNotesChange,
+                addNoteTimestamp: handleAppendWatchlistNoteTimestamp,
+                copyNotes: handleCopyWatchlistNotes,
+                clearNotes: handleClearWatchlistNotes,
+            }}
+            layout={{
+                fullscreen: isFullscreen,
+                indicatorCount: activeIndicators.length,
+                overlayCount: visibleOverlayIndicators.length,
+                hideDrawer: () => setShowRightPanel(false),
+                toggleFullscreen,
+                openDrawing: () => setDrawingPanelOpen(true),
+                hidePaneIndicators: handleHidePaneIndicators,
+                showAllIndicators: handleShowAllIndicators,
+                resetIndicators: handleResetIndicatorLayout,
+            }}
+        />
+    )
+    const dialogs = (
+        <>
+            {editingIndicator && (
+                <IndicatorSettingsDialog
+                    indicator={editingIndicator}
+                    params={draftIndicatorParams}
+                    onClose={closeIndicatorSettings}
+                    onChange={updateDraftIndicatorParam}
+                    onReset={resetDraftIndicatorParams}
+                    onApply={applyIndicatorSettings}
+                />
             )}
-        >
-            {/* Main Chart Area */}
-            <div className="flex min-h-0 min-w-0 shrink-0 flex-col lg:flex-1">
-                {/* Header */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface px-4 py-2.5">
-                    {/* Symbol Selector */}
-                    <div className="flex flex-wrap items-center gap-3.5">
-                        <div className="relative">
-                            <button
-                                aria-label={`Sembol seç: ${symbol} (${marketType})`}
-                                onClick={() => setShowSymbolSearch(!showSymbolSearch)}
-                                className="flex items-center gap-2 rounded-sm border border-border bg-base px-3.5 py-2 transition-colors hover:border-brand/50 hover:bg-raised"
-                            >
-                                <BarChart3 className="h-4 w-4 text-brand" />
-                                <span className="font-mono text-base font-bold tracking-[-0.01em]">{symbol}</span>
-                                <span className={cn(
-                                    "rounded-sm border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]",
-                                    marketType === "BIST"
-                                        ? "border-amber-500/35 bg-amber-500/12 text-amber-300"
-                                        : "border-cyan-500/35 bg-cyan-500/12 text-cyan-300"
-                                )}>{marketType}</span>
-                                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                            </button>
 
-                            {showSymbolSearch && (
-                                <div className="absolute left-0 top-full z-50 mt-2 w-96 max-w-[calc(100vw-40px)] overflow-hidden rounded-sm border border-border-strong bg-overlay shadow-2xl">
-                                    <div className="border-b border-border p-3">
-                                        <div className="relative">
-                                            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                                            <input
-                                                type="text"
-                                                value={searchQuery}
-                                                onChange={(e) => setSearchQuery(e.target.value)}
-                                                placeholder="Sembol ara (örn. BTCUSDT, THYAO)..."
-                                                className="w-full rounded-sm border border-border bg-base py-2 pl-9 pr-4 text-sm focus:border-brand focus:outline-none"
-                                                autoFocus
-                                            />
-                                        </div>
-                                    </div>
-                                    <div className="max-h-80 overflow-y-auto">
-                                        {filteredSymbols.map((s, index) => (
-                                            <button
-                                                key={`${s.symbol}-${s.market}-${index}`}
-                                                onClick={() => handleSymbolSelect(s.symbol, s.market)}
-                                                className="flex w-full items-center justify-between border-b border-border/40 px-4 py-2.5 text-left transition-colors hover:bg-raised"
-                                            >
-                                                <div className="flex items-center gap-2.5">
-                                                    <span className={cn("h-2 w-2 rounded-full", s.market === "BIST" ? "bg-amber-400" : "bg-cyan-400")} />
-                                                    <span className="font-mono text-xs font-semibold">{s.symbol}</span>
-                                                </div>
-                                                <span className={cn(
-                                                    "rounded-sm px-1.5 py-0.5 text-[10px] font-semibold uppercase",
-                                                    s.market === "BIST" ? "bg-amber-500/15 text-amber-300" : "bg-cyan-500/15 text-cyan-300"
-                                                )}>{s.market}</span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
+            <ChartWatchlistDialog
+                dialog={watchlistDialog}
+                onValueChange={(value) =>
+                    setWatchlistDialog((prev) => (prev && "value" in prev ? { ...prev, value } : prev))
+                }
+                onCancel={closeWatchlistDialog}
+                onConfirm={confirmWatchlistDialog}
+            />
+        </>
+    )
 
-                        {/* Quick Market Switch */}
-                        <div className="hidden items-center rounded-sm border border-border bg-base p-0.5 sm:flex" role="group" aria-label="Hızlı piyasa geçişi">
-                            <button
-                                type="button"
-                                aria-pressed={marketType === "BIST"}
-                                onClick={() => { if (marketType !== "BIST") handleSymbolSelect("THYAO", "BIST") }}
-                                className={cn(
-                                    "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
-                                    marketType === "BIST" ? "bg-amber-500/15 text-amber-300" : "text-muted-foreground hover:text-foreground"
-                                )}
-                            >
-                                BIST
-                            </button>
-                            <button
-                                type="button"
-                                aria-pressed={marketType === "Kripto"}
-                                onClick={() => { if (marketType !== "Kripto") handleSymbolSelect("BTCUSDT", "Kripto") }}
-                                className={cn(
-                                    "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
-                                    marketType === "Kripto" ? "bg-cyan-500/15 text-cyan-300" : "text-muted-foreground hover:text-foreground"
-                                )}
-                            >
-                                Kripto
-                            </button>
-                        </div>
+    return (
+        <MultiChartWorkspace workspaceRef={workspaceRef} fullscreen={isFullscreen} drawer={drawer} dialogs={dialogs}>
+            <ChartTopToolbar
+                symbol={symbol}
+                marketType={marketType}
+                timeframe={timeframe}
+                timeZoneLabel={timeFormatters.label}
+                dataSource={dataSource}
+                symbolSearch={{
+                    open: showSymbolSearch,
+                    query: searchQuery,
+                    bistSymbols: bistSymbols?.symbols,
+                    cryptoSymbols: binanceSymbols,
+                    onOpenChange: setShowSymbolSearch,
+                    onQueryChange: setSearchQuery,
+                    onSelect: handleSymbolSelect,
+                }}
+                quote={{
+                    price: livePrice,
+                    change: priceChange,
+                    percentage: priceChangePercent,
+                    bist: lastBistPrice ? {
+                        title: [lastBistPrice.source, lastBistPrice.message].filter(Boolean).join(" · "),
+                        time: lastBistPriceTime,
+                    } : undefined,
+                    crypto: cryptoPrice != null ? {
+                        live: cryptoFeed.liveBySymbol[cryptoSymbol] === true,
+                        time: cryptoPriceTime,
+                        receivedTime: cryptoReceivedTime,
+                    } : undefined,
+                }}
+                activeIndicators={activeIndicators}
+                onTimeframeChange={setTimeframe}
+                indicatorActions={{
+                    add: addIndicator,
+                    remove: removeIndicator,
+                    toggleVisibility: toggleIndicatorVisibility,
+                    openSettings: openIndicatorSettings,
+                }}
+                drawingOpen={drawingPanelOpen}
+                watchlistOpen={showRightPanel}
+                fullscreen={isFullscreen}
+                onToggleDrawing={() => setDrawingPanelOpen(open => !open)}
+                onToggleWatchlist={() => setShowRightPanel(open => !open)}
+                onToggleFullscreen={toggleFullscreen}
+                comparison={isAdmin ? { layout: chartLayout, onLayoutChange: setLayout, syncCursor, onToggleCursor: () => setSyncCursor(value => !value) } : undefined}
+            />
 
-                        {/* Price Info */}
-                        <div className="flex items-baseline gap-2.5">
-                            <span className="mono-numbers text-xl font-bold tracking-[-0.02em] sm:text-2xl">
-                                {finiteNumber(livePrice)
-                                    ? `${marketType === "Kripto" ? "$" : "₺"}${livePrice.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: marketType === "Kripto" ? 4 : 2 })}`
-                                    : "—"}
-                            </span>
-                            {finiteNumber(priceChangePercent) && <div
-                                title={lastBistPrice ? "Günlük değişim" : "Mum değişimi"}
-                                className={cn(
-                                    "inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold",
-                                    isPositive ? "bg-profit/12 text-profit" : "bg-loss/12 text-loss"
-                                )}>
-                                {isPositive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-                                {priceChange != null && <span className="mono-numbers">{isPositive ? "+" : ""}{priceChange.toFixed(2)}</span>}
-                                <span className="mono-numbers">({isPositive ? "+" : ""}{priceChangePercent.toFixed(2)}%)</span>
-                            </div>}
+            {isBist && isAdmin && <div className="flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
+                <button type="button" aria-pressed={bistLegacyEnabled}
+                    onClick={() => setBistLegacyEnabled(value => !value)}
+                    className="min-h-9 rounded-sm border border-border bg-surface px-3 text-xs hover:bg-raised">
+                    {bistLegacyEnabled ? "Gecikmeli günlük veri etkin" : "Gecikmeli günlük veri"}
+                </button>
+                {bistLegacyEnabled && <span className="text-xs text-muted-foreground">BIST · gecikmeli geçmiş</span>}
+            </div>}
+
+            {/* OHLCV Info Bar */}
+            {displayOHLCV && (
+                <div className="flex shrink-0 items-center gap-6 overflow-x-auto px-4 py-2 border-b border-border/30 bg-muted/10">
+                    <div className="flex items-center gap-6 text-sm">
+                        <div className="flex items-center gap-2">
+                            <span className="text-muted-foreground text-xs uppercase">Açılış</span>
+                            <span className="font-medium mono-numbers">{displayOHLCV.open.toFixed(2)}</span>
                         </div>
-                        <div className="hidden flex-col text-[11px] text-muted-foreground xl:flex">
-                            {lastBistPrice && <span
-                                title={[lastBistPrice.source, lastBistPrice.message].filter(Boolean).join(" · ")}>
-                                {bistLegacyEnabled ? "Gecikmeli özet" : "Son kayıt"}{lastBistPriceTime && ` · ${lastBistPriceTime} TSİ`}
-                            </span>}
-                            {cryptoPrice != null && <span
-                                title={cryptoReceivedTime ? `Tarayıcı alımı ${cryptoReceivedTime} UTC` : undefined}>
-                                {cryptoFeed.liveBySymbol[cryptoSymbol] ? "Binance Canlı" : "Binance · Son kayıt"}
-                                {cryptoPriceTime && ` · ${cryptoPriceTime} UTC`}
-                            </span>}
+                        <div className="flex items-center gap-2">
+                            <span className="text-muted-foreground text-xs uppercase">Yüksek</span>
+                            <span className="font-medium mono-numbers text-profit">{displayOHLCV.high.toFixed(2)}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-muted-foreground text-xs uppercase">Düşük</span>
+                            <span className="font-medium mono-numbers text-loss">{displayOHLCV.low.toFixed(2)}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-muted-foreground text-xs uppercase">Kapanış</span>
+                            <span className={cn("font-medium mono-numbers", displayOHLCV.close >= displayOHLCV.open ? "text-profit" : "text-loss")}>{displayOHLCV.close.toFixed(2)}</span>
+                        </div>
+                        {displayOHLCV.open > 0 && <span className="whitespace-nowrap text-xs">Değişim {(((displayOHLCV.close / displayOHLCV.open) - 1) * 100).toFixed(2)}%</span>}
+                        <span className="whitespace-nowrap text-xs">Aralık {(displayOHLCV.high - displayOHLCV.low).toFixed(2)}</span>
+                        <div className="flex items-center gap-2">
+                            <span className="text-muted-foreground text-xs uppercase">Hacim</span>
+                            <span className="font-medium mono-numbers">{finiteNumber(displayOHLCV.volume)
+                                ? displayOHLCV.volume.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : "—"}</span>
                         </div>
                     </div>
-
-                    {/* Timeframe & Controls */}
-                    <div className="flex flex-wrap items-center gap-2">
-                        {isBist && isAdmin && (
-                            <button
-                                type="button"
-                                aria-pressed={bistLegacyEnabled}
-                                onClick={() => setBistLegacyEnabled((prev) => !prev)}
-                                className={cn(
-                                    "inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-colors",
-                                    bistLegacyEnabled
-                                        ? "border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
-                                        : "border-border bg-base text-muted-foreground hover:border-border-strong hover:bg-raised hover:text-foreground"
-                                )}
-                            >
-                                <Clock className="h-3.5 w-3.5" />
-                                <span>{bistLegacyEnabled ? "Gecikmeli günlük veri etkin" : "Gecikmeli günlük veri"}</span>
-                            </button>
-                        )}
-                        <span className="hidden rounded-sm border border-border bg-base px-2 py-1 text-[11px] text-muted-foreground 2xl:inline-block">{timeFormatters.label}</span>
-                        {/* Quick Timeframes */}
-                        <div className="flex items-center rounded-sm border border-border bg-base p-0.5">
-                            {availableQuickTimeframes.map((tf) => (
-                                <button
-                                    key={tf.value}
-                                    onClick={() => setTimeframe(tf.value)}
-                                    className={cn(
-                                        "rounded-sm px-2.5 py-1 text-xs font-semibold transition-colors",
-                                        timeframe === tf.value ? "bg-brand text-white" : "text-muted-foreground hover:bg-raised hover:text-foreground"
-                                    )}
-                                >{tf.label}</button>
-                            ))}
-                            <div className="relative">
-                                <IconButton
-                                    onClick={() => setShowTimeframeMenu(!showTimeframeMenu)}
-                                    className="rounded-sm px-1.5 py-1 text-muted-foreground hover:bg-raised hover:text-foreground"
-                                    label={showTimeframeMenu ? "Zaman dilimi menüsünü kapat" : "Zaman dilimi menüsünü aç"}
-                                >
-                                    <ChevronDown className="h-3.5 w-3.5" />
-                                </IconButton>
-                                {showTimeframeMenu && (
-                                    <div className="absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-sm border border-border-strong bg-overlay shadow-2xl">
-                                        {availableTimeframeCategories.map((cat) => (
-                                            <div key={cat.category}>
-                                                <div className="border-b border-border bg-surface px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">{cat.category}</div>
-                                                <div className="grid grid-cols-3 gap-1 p-2">
-                                                    {cat.items.map((tf) => (
-                                                        <button
-                                                            key={tf.value}
-                                                            onClick={() => { setTimeframe(tf.value); setShowTimeframeMenu(false) }}
-                                                            className={cn("rounded-sm px-2 py-1.5 text-xs font-medium transition-colors", timeframe === tf.value ? "bg-brand text-white" : "hover:bg-raised")}
-                                                            title={tf.description}
-                                                        >{tf.label}</button>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Tools */}
-                        <div className="flex items-center gap-1 rounded-sm border border-border bg-base p-0.5">
-                            <div className="relative">
-                                <IconButton
-                                    onClick={() => setShowIndicatorSearch(!showIndicatorSearch)}
-                                    className={cn("rounded-sm p-1.5 transition-colors", activeIndicators.length > 0 ? "bg-brand/15 text-brand" : "text-muted-foreground hover:bg-raised hover:text-foreground")}
-                                    label={showIndicatorSearch ? "İndikatör menüsünü kapat" : "İndikatör menüsünü aç"}
-                                >
-                                    <LineChart className="h-4 w-4" />
-                                </IconButton>
-                                {showIndicatorSearch && (
-                                    <div className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-sm border border-border-strong bg-overlay shadow-2xl">
-                                        <div className="border-b border-border p-3">
-                                            <div className="relative">
-                                                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                                                <input type="text" value={indicatorSearchQuery} onChange={(e) => setIndicatorSearchQuery(e.target.value)} placeholder="İndikatör ara..." className="w-full rounded-sm border border-border bg-base py-2 pl-9 pr-4 text-sm focus:border-brand focus:outline-none" autoFocus />
-                                            </div>
-                                        </div>
-                                        {activeIndicators.length > 0 && (
-                                            <div className="border-b border-border p-2">
-                                                <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Aktif İndikatörler</div>
-                                                {activeIndicators.map((ind) => (
-                                                    <div key={ind.id} className="flex items-center justify-between rounded-sm px-2 py-1.5 hover:bg-raised">
-                                                        <span className={cn("text-xs font-semibold", !ind.visible && "opacity-50")}>{ind.meta.shortName}</span>
-                                                        <div className="flex items-center gap-1">
-                                                            <IconButton
-                                                                onClick={() => toggleIndicatorVisibility(ind.id)}
-                                                                className="text-muted-foreground hover:text-foreground"
-                                                                label={ind.visible ? `${ind.meta.shortName} göstergesini gizle` : `${ind.meta.shortName} göstergesini göster`}
-                                                            >
-                                                                {ind.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                                                            </IconButton>
-                                                            {ind.meta.paramSchema && ind.meta.paramSchema.length > 0 && (
-                                                                <IconButton
-                                                                    onClick={() => openIndicatorSettings(ind.id)}
-                                                                    className="text-muted-foreground hover:text-brand"
-                                                                    label={`${ind.meta.shortName} ayarlarını aç`}
-                                                                >
-                                                                    <Settings2 className="h-3.5 w-3.5" />
-                                                                </IconButton>
-                                                            )}
-                                                            <IconButton onClick={() => removeIndicator(ind.id)} className="text-muted-foreground hover:text-loss" label={`${ind.meta.shortName} göstergesini kaldır`}>
-                                                                <Trash2 className="h-3.5 w-3.5" />
-                                                            </IconButton>
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
-                                        <div className="max-h-60 overflow-y-auto p-2">
-                                            {filteredIndicators.map((ind) => (
-                                                <button
-                                                    key={ind.id}
-                                                    onClick={() => addIndicator(ind.id)}
-                                                    disabled={activeIndicators.some(i => i.id === ind.id)}
-                                                    className={cn("flex w-full items-center justify-between rounded-sm px-3 py-2 text-left transition-colors", activeIndicators.some(i => i.id === ind.id) ? "cursor-not-allowed bg-raised/40 opacity-50" : "hover:bg-raised")}
-                                                >
-                                                    <div>
-                                                        <div className="text-xs font-semibold">{ind.shortName}</div>
-                                                        <div className="text-[11px] text-muted-foreground">{ind.description}</div>
-                                                    </div>
-                                                    {ind.isOverlay && <span className="rounded-sm border border-violet-500/35 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">Overlay</span>}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                            <button
-                                onClick={() => setDrawingPanelOpen((value) => !value)}
-                                className={cn("flex items-center gap-1.5 rounded-sm px-2 py-1.5 text-xs font-medium transition-colors", drawingPanelOpen ? "bg-brand/15 text-brand" : "text-muted-foreground hover:bg-raised hover:text-foreground")}
-                                aria-label="26 çizim aracını aç"
-                                aria-expanded={drawingPanelOpen}
-                            >
-                                <Pencil className="h-3.5 w-3.5" />
-                                <span>Çizimler</span><span className="mono-numbers rounded-sm border border-border bg-surface px-1 text-[10px]">26</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => chartInstance.current?.timeScale?.().fitContent?.()}
-                                className="rounded-sm px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-raised hover:text-foreground"
-                                title="Grafiği ekrana sığdır"
-                            >
-                                Sığdır
-                            </button>
-                        </div>
-
-                        <Link
-                            href={`/alarms?symbol=${encodeURIComponent(symbol)}&market=${marketType}`}
-                            className="hidden h-8 items-center gap-1.5 rounded-sm border border-brand/45 bg-brand/12 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-brand/20 md:inline-flex"
-                        >
-                            <Bell className="h-3.5 w-3.5 text-brand" />
-                            <span>Alarm kur</span>
-                        </Link>
-
-                        <div className={cn(
-                            "hidden items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-xs xl:flex",
-                            isBist && bistLegacyEnabled
-                                ? "border-amber-500/35 bg-amber-500/12 text-amber-300"
-                                : !isBist
-                                    ? "border-cyan-500/35 bg-cyan-500/10 text-cyan-300"
-                                    : "border-border bg-base text-muted-foreground"
-                        )}>
-                            <Zap className="h-3 w-3" />
-                            <span>{dataSource}</span>
-                        </div>
-
-                        <IconButton
-                            onClick={() => setShowRightPanel(!showRightPanel)}
-                            className={cn("rounded-sm border border-border bg-base p-1.5 transition-colors hover:bg-raised", showRightPanel && "border-brand/45 text-brand")}
-                            label={showRightPanel ? "İzleme panelini gizle" : "İzleme panelini göster"}
-                        >
-                            {showRightPanel ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
-                        </IconButton>
-
-                        <IconButton
-                            onClick={toggleFullscreen}
-                            className="rounded-sm border border-border bg-base p-1.5 transition-colors hover:bg-raised hover:text-brand"
-                            label={isFullscreen ? "Grafiği küçült" : "Grafiği tam ekran yap"}
-                        >
-                            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-                        </IconButton>
+                    <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+                        <Clock className="h-3 w-3" />
+                        <span>{currentCrosshair ? timeFormatters.timeFormatter(currentCrosshair.time) : 'Son Mum'}</span>
                     </div>
                 </div>
+            )}
 
-                {isBist && bistLegacyEnabled && (
-                    <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200">
-                        <span className="flex items-center gap-1.5 font-medium">
-                            <Clock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                            <span>Gecikmeli günlük veri — canlı borsa akışı değildir; mumlar ve indikatörler referans amaçlı gösterilir.</span>
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => setBistLegacyEnabled(false)}
-                            className="underline underline-offset-4 hover:text-white"
-                        >
-                            Varsayılan moda dön
-                        </button>
-                    </div>
-                )}
-
-                {/* OHLCV Info Bar */}
-                {displayOHLCV && (
-                    <div className="flex shrink-0 items-center gap-5 overflow-x-auto border-b border-border bg-base/80 px-4 py-1.5 text-xs">
-                        <div className="flex items-center gap-4">
-                            <div className="flex items-center gap-1.5">
-                                <span className="label-uppercase text-[10px]">Açılış</span>
-                                <span className="mono-numbers font-medium text-foreground">{displayOHLCV.open.toFixed(2)}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="label-uppercase text-[10px]">Yüksek</span>
-                                <span className="mono-numbers font-medium text-profit">{displayOHLCV.high.toFixed(2)}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="label-uppercase text-[10px]">Düşük</span>
-                                <span className="mono-numbers font-medium text-loss">{displayOHLCV.low.toFixed(2)}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="label-uppercase text-[10px]">Kapanış</span>
-                                <span className={cn("mono-numbers font-semibold", displayOHLCV.close >= displayOHLCV.open ? "text-profit" : "text-loss")}>{displayOHLCV.close.toFixed(2)}</span>
-                            </div>
-                            {displayOHLCV.open > 0 && (
-                                <div className="flex items-center gap-1.5">
-                                    <span className="label-uppercase text-[10px]">Mum Δ</span>
-                                    <span className={cn("mono-numbers font-medium", displayOHLCV.close >= displayOHLCV.open ? "text-profit" : "text-loss")}>
-                                        {displayOHLCV.close >= displayOHLCV.open ? "+" : ""}
-                                        {(((displayOHLCV.close - displayOHLCV.open) / displayOHLCV.open) * 100).toFixed(2)}%
-                                    </span>
-                                </div>
-                            )}
-                            <div className="flex items-center gap-1.5">
-                                <span className="label-uppercase text-[10px]">Aralık</span>
-                                <span className="mono-numbers text-foreground">{(displayOHLCV.high - displayOHLCV.low).toFixed(2)}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <span className="label-uppercase text-[10px]">Hacim</span>
-                                <span className="mono-numbers font-medium text-foreground">{finiteNumber(displayOHLCV.volume)
-                                    ? displayOHLCV.volume.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : "—"}</span>
-                            </div>
-                        </div>
-                        <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-                            {workerComputationState.overlays.combo.length > 0 && (
-                                <span className="mono-numbers rounded-sm border border-violet-500/35 bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
-                                    COMBO: {workerComputationState.overlays.combo.length}
-                                </span>
-                            )}
-                            {workerComputationState.overlays.hunter.length > 0 && (
-                                <span className="mono-numbers rounded-sm border border-brand/40 bg-brand/12 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300">
-                                    HUNTER: {workerComputationState.overlays.hunter.length}
-                                </span>
-                            )}
-                            <span className="flex items-center gap-1.5">
-                                <Clock className="h-3 w-3" />
-                                <span className="mono-numbers">{currentCrosshair ? timeFormatters.timeFormatter(currentCrosshair.time) : "Son Mum"}</span>
-                            </span>
-                        </div>
-                    </div>
-                )}
-
-                {isCandlesError && hasChartCandles && (
-                    <ChartDataError mode="refresh" message={candlesErrorMessage}
-                        fetching={isCandlesFetching} onRetry={() => void refetchCandles()} />
-                )}
-                {/* Chart Area */}
-                <div className={cn("relative min-h-[320px] flex-1 overflow-hidden bg-base", visiblePanelIndicators.length > 0 && "mb-3")}>
-                    {visibleOverlayIndicators.length > 0 && (
-                        <div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-col gap-1">
-                            {visibleOverlayIndicators.map((ind) => (
-                                <div key={ind.id} className="pointer-events-auto flex items-center gap-2 rounded-sm border border-border bg-surface/90 px-2.5 py-1 backdrop-blur-sm">
-                                    <span className="text-xs font-semibold">{ind.meta.shortName}</span>
-                                    <IconButton
-                                        onClick={() => toggleIndicatorVisibility(ind.id)}
-                                        className="text-muted-foreground hover:text-foreground"
-                                        label={`${ind.meta.shortName} göstergesini gizle`}
-                                    >
-                                        <Eye className="h-3.5 w-3.5" />
-                                    </IconButton>
-                                    {ind.meta.paramSchema && ind.meta.paramSchema.length > 0 && (
-                                        <IconButton
-                                            onClick={() => openIndicatorSettings(ind.id)}
-                                            className="text-muted-foreground hover:text-brand"
-                                            label={`${ind.meta.shortName} ayarlarını aç`}
-                                        >
-                                            <Settings2 className="h-3.5 w-3.5" />
-                                        </IconButton>
-                                    )}
-                                    <IconButton
-                                        onClick={() => removeIndicator(ind.id)}
-                                        className="text-muted-foreground hover:text-loss"
-                                        label={`${ind.meta.shortName} göstergesini kaldır`}
-                                    >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                    </IconButton>
-                                </div>
-                            ))}
-                        </div>
+            <ChartComparisonGrid layout={chartLayout} primary={{ symbol, market: marketType }} heightClass={comparisonSize} cursor={cursor}
+                catalogs={{ bist: bistSymbols?.symbols ?? EMPTY_SYMBOLS, crypto: binanceSymbols ?? EMPTY_SYMBOLS }}
+                session={isAdmin && session ? { username: session.user.username, expiresAt: session.expiresAt } : null}
+                onPromote={(instrument, period) => { handleSymbolSelect(instrument.symbol, instrument.market); setTimeframe(period) }}>
+                <ChartCanvasStage
+                    containerRef={chartContainerRef}
+                    overlays={visibleOverlayIndicators}
+                    hasIndicatorPanes={visiblePanelIndicators.length > 0}
+                    fullscreen={isFullscreen}
+                    heightClass={comparisonSize}
+                    hasCandles={hasChartCandles}
+                    loading={isCandlesLoading}
+                    fetching={isCandlesFetching}
+                    error={isCandlesError ? candlesErrorMessage : null}
+                    closesAt={liveCandle ? kline.closesAt : null}
+                    onRetry={() => void refetchCandles()}
+                    onToggleIndicator={toggleIndicatorVisibility}
+                    onOpenIndicator={openIndicatorSettings}
+                    onRemoveIndicator={removeIndicator}
+                    drawingTools={isAdmin && (
+                        <ChartDrawingTools
+                            key={`${marketType}:${symbol}:${timeframe}:${session?.user.username ?? "anonymous"}`}
+                            chartRef={chartInstance}
+                            seriesRef={seriesInstance}
+                            containerRef={chartContainerRef}
+                            ready={chartReady}
+                            market={marketType}
+                            symbol={symbol}
+                            timeframe={timeframe}
+                            step={getTimeframeStepSeconds(timeframe)}
+                            candles={candles}
+                            parseTime={parseChartTimeToUnix}
+                            projectionVersion={overlayRenderNonce}
+                            open={drawingPanelOpen}
+                            onOpenChange={setDrawingPanelOpen}
+                            onDrawingMode={onDrawingMode}
+                            onCountChange={onDrawingCountChange}
+                        />
                     )}
-
-                    {isBist && !bistLegacyEnabled && !hasChartCandles && sessionChecked && (
-                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-base/88 p-4 backdrop-blur-xs">
-                            <div className="terminal-panel max-w-lg space-y-3.5 rounded-sm p-5 text-center">
-                                <div className="mx-auto inline-flex items-center gap-1.5 rounded-sm border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-amber-300">
-                                    <Clock className="h-3 w-3" />
-                                    <span>BIST Veri Kaynağı Seçimi</span>
-                                </div>
-                                <h2 className="text-base font-semibold text-foreground">
-                                    {symbol} için canlı BIST mum kaynağı yapılandırılmadı
-                                </h2>
-                                <p className="text-xs leading-relaxed text-muted-foreground">
-                                    Varsayılan modda canlı BIST mum akışı kapalıdır. Referans teknik analiz için
-                                    <strong> gecikmeli günlük veri</strong> kaynağını açabilir veya 7/24 canlı Binance kripto grafiğine geçebilirsiniz.
-                                </p>
-                                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                                    {isAdmin ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => setBistLegacyEnabled(true)}
-                                            className="inline-flex min-h-9 items-center gap-1.5 rounded-sm border border-amber-500/45 bg-amber-500/15 px-3.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
-                                        >
-                                            <Clock className="h-3.5 w-3.5" />
-                                            <span>Gecikmeli günlük veriyi yükle</span>
-                                        </button>
-                                    ) : (
-                                        <Link
-                                            href={`/login?next=${encodeURIComponent(`/chart?symbol=${symbol}&market=BIST`)}`}
-                                            className="inline-flex min-h-9 items-center rounded-sm border border-brand/50 bg-brand/15 px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-brand/25"
-                                        >
-                                            Yönetici girişi yap
-                                        </Link>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => handleSymbolSelect("BTCUSDT", "Kripto")}
-                                        className="inline-flex min-h-9 items-center gap-1.5 rounded-sm border border-cyan-500/40 bg-cyan-500/12 px-3.5 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
-                                    >
-                                        <span>Canlı Kripto Grafiğine Geç (BTCUSDT)</span>
-                                        <ArrowUpRight className="h-3.5 w-3.5" />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {isCandlesLoading && !hasChartCandles && (
-                        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-base/80 backdrop-blur-sm">
-                            <div className="flex flex-col items-center gap-3">
-                                <div className="h-9 w-9 animate-spin rounded-full border-2 border-brand/30 border-t-brand" />
-                                <span className="text-xs font-medium text-muted-foreground">
-                                    {isBist && bistLegacyEnabled ? "Gecikmeli günlük BIST mumları yükleniyor…" : "Grafik yükleniyor…"}
-                                </span>
-                            </div>
-                        </div>
-                    )}
-                    {isCandlesError && !isCandlesLoading && !hasChartCandles && (
-                        <ChartDataError mode="fatal" message={candlesErrorMessage}
-                            fetching={isCandlesFetching} onRetry={() => void refetchCandles()} />
-                    )}
-                    <div
-                        ref={chartContainerRef}
-                        className="h-full w-full cursor-crosshair"
-                        style={{ touchAction: 'none' }}
-                    />
-
-                    {isAdmin && <ChartDrawingTools
-                        key={`${marketType}:${symbol}:${timeframe}:${session?.user.username ?? "anonymous"}`}
-                        chartRef={chartInstance}
-                        seriesRef={seriesInstance}
-                        containerRef={chartContainerRef}
-                        ready={chartReady}
-                        market={marketType}
-                        symbol={symbol}
-                        timeframe={timeframe}
-                        step={getTimeframeStepSeconds(timeframe)}
-                        candles={candles}
-                        parseTime={parseChartTimeToUnix}
-                        projectionVersion={overlayRenderNonce}
-                        open={drawingPanelOpen}
-                        onOpenChange={setDrawingPanelOpen}
-                        onDrawingMode={onDrawingMode}
-                        onCountChange={onDrawingCountChange}
-                    />}
-                </div>
+                />
 
                 {/* Indicator Panels */}
                 {hasFullHistory && visiblePanelIndicators.map((ind, index) => (
@@ -2264,10 +1919,8 @@ export function AdvancedChartPage({
                         indicator={ind}
                         candles={calculationCandles}
                         precomputedSeries={workerComputationState.panes[ind.id] || null}
-                        onRemove={() => {
-                            removeIndicator(ind.id)
-                            indicatorChartsRef.current.delete(ind.id)
-                        }}
+                        dataScope={chartScope}
+                        onRemove={() => removeIndicator(ind.id)}
                         mainChartRef={chartInstance}
                         hoveredUnixTime={hoveredUnixTime}
                         timeZone={timeFormatters.timeZone}
@@ -2279,596 +1932,27 @@ export function AdvancedChartPage({
                 <CustomIndicatorPanel symbol={symbol} market={marketType} timeframe={timeframe} />
 
                 {/* Status Bar */}
-                <MarketDataStatus
-                    compact
-                    metadata={
-                        marketType === "Kripto"
-                            ? { ...candlesResponse, source: "Binance" }
-                            : bistLegacyEnabled
-                                ? { ...candlesResponse, message: "Gecikmeli günlük veri — canlı BIST akışı değildir." }
-                                : { message: "BIST mumları için veri kaynağı yapılandırılmadı." }
-                    }
-                />
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 py-2 text-xs text-muted-foreground">
+                <MarketDataStatus compact metadata={marketType === "Kripto" ? { ...candlesResponse, source: "Binance" } : { message: dataSource }} />
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-border/30 text-xs text-muted-foreground">
                     <div className="flex flex-wrap items-center gap-4">
-                        <span className="flex items-center gap-1.5">{!sessionChecked ? "Oturum kontrol ediliyor…" : isBist && !bistLegacyEnabled
-                            ? "BIST mumları için veri kaynağı yapılandırılmadı."
-                            : isCandlesError ? hasChartCandles ? "Yenileme başarısız · son mumlar gösteriliyor" : "Veri alınamadı"
-                            : isCandlesFetching ? "Güncelleniyor"
-                            : isBist && bistLegacyEnabled ? "Gecikmeli günlük veri" : "Periyodik veri"}</span>
-                        <span className="mono-numbers">{candles.length} mum</span>
+                        <span className="flex items-center gap-1.5">{candleStatus}</span>
+                        <span>{candles.length} mum</span>
                         <span>Periyot: {currentTimeframeLabel}</span>
-                        {activeIndicators.length > 0 && <span className="flex items-center gap-1"><LineChart className="h-3 w-3 text-brand" />{activeIndicators.length} indikatör</span>}
+                        {activeIndicators.length > 0 && <span className="flex items-center gap-1"><LineChart className="h-3 w-3 text-primary" />{activeIndicators.length} indikatör</span>}
                     </div>
                     <div className="flex items-center gap-4">
+                        {hasFullHistory && (backfillStatus === "end" || backfillStatus === "limit"
+                            ? <span>{backfillStatus === "end" ? "Daha eski mum yok" : "Bu görünümün geçmiş sınırına ulaşıldı"}</span>
+                            : <button type="button" disabled={backfillStatus === "loading"} onClick={() => void loadOlder(true)}
+                                className="rounded border border-border/50 px-2 py-1.5 hover:bg-muted disabled:opacity-50">
+                                {backfillStatus === "loading" ? "Eski mumlar yükleniyor…" : backfillStatus === "error"
+                                    ? "Eski mumlar yüklenemedi · tekrar dene" : "Eski mumları yükle"}
+                            </button>)}
                         <span>Kaynak: {dataSource}</span>
                     </div>
                 </div>
-            </div>
-
-            {/* Right Panel - Watchlist (TradingView Style) */}
-            {showRightPanel && (
-                <div className="flex w-full shrink-0 flex-col border-t border-border bg-surface text-foreground lg:w-[300px] lg:border-l lg:border-t-0 xl:w-[320px]">
-                    <div className="flex shrink-0 gap-1 border-b border-border bg-base/60 p-2" aria-label="İzleme listesi kaynağı">
-                        <button type="button" aria-pressed={watchlistSource === "server"} onClick={() => setWatchlistSource("server")} className={cn("min-h-9 flex-1 rounded-sm border px-2 text-xs font-medium transition-colors", watchlistSource === "server" ? "border-brand/50 bg-raised text-foreground" : "border-transparent text-muted-foreground hover:bg-raised/60")}>Sunucu listeleri</button>
-                        <button type="button" aria-pressed={watchlistSource === "local"} onClick={() => setWatchlistSource("local")} className={cn("min-h-9 flex-1 rounded-sm border px-2 text-xs font-medium transition-colors", watchlistSource === "local" ? "border-brand/50 bg-raised text-foreground" : "border-transparent text-muted-foreground hover:bg-raised/60")}>Eski yerel listeler</button>
-                    </div>
-                    {watchlistSource === "server" ? <ServerWatchlistPanel key={`${session?.user.username}:${session?.expiresAt}`} symbol={symbol} market={marketType} onSelect={handleSymbolSelect} delayedBistEnabled={bistLegacyEnabled} /> : <div className="flex min-h-0 flex-1">
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                        <p className="border-b border-border px-3 py-2 text-[11px] text-muted-foreground">Bu listeler yalnız bu tarayıcıda saklanır. Sunucu listelerini etkilemez; alarm merkezinden elle kopyalayabilirsiniz.</p>
-                        <div className="relative flex items-center gap-1 px-2 py-2 border-b border-border">
-                            <div className="relative">
-                                <button
-                                    onClick={() => {
-                                        setShowWatchlistSwitcher((prev) => !prev)
-                                        setShowWatchlistMenu(false)
-                                    }}
-                                    className="flex items-center gap-1 rounded-sm border border-border bg-raised px-2.5 py-1.5 text-sm font-semibold hover:bg-overlay"
-                                >
-                                    <span>{activeWatchlist?.name || "Izleme Listesi"}</span>
-                                    <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                                </button>
-                                {showWatchlistSwitcher && (
-                                    <div className="absolute left-0 top-full mt-2 w-64 rounded-sm border border-border bg-overlay z-50">
-                                        <div className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
-                                            Son kullanilan listeler
-                                        </div>
-                                        <div className="max-h-72 overflow-y-auto py-1">
-                                            {watchlists.map((watchlist) => (
-                                                <button
-                                                    key={watchlist.id}
-                                                    onClick={() => {
-                                                        setActiveWatchlistId(watchlist.id)
-                                                        setShowWatchlistSwitcher(false)
-                                                    }}
-                                                    className={cn(
-                                                        "w-full px-3 py-2 text-left text-sm hover:bg-raised",
-                                                        watchlist.id === activeWatchlistId && "bg-raised text-primary"
-                                                    )}
-                                                >
-                                                    {watchlist.name}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-
-                            <IconButton
-                                onClick={handleAddSymbolToWatchlist}
-                                className="flex h-7 w-7 items-center justify-center rounded-sm hover:bg-raised text-muted-foreground"
-                                label="Listeye sembol ekle"
-                            >
-                                <Plus className="h-4 w-4" />
-                            </IconButton>
-                            <IconButton
-                                onClick={() => {
-                                    refetchTickers()
-                                    refetchActiveWatchlistBistQuotes()
-                                }}
-                                className="flex h-7 w-7 items-center justify-center rounded-sm hover:bg-raised text-muted-foreground"
-                                label="Veriyi yenile"
-                            >
-                                <RefreshCw className="h-4 w-4" />
-                            </IconButton>
-                            <IconButton
-                                onClick={() => {
-                                    setShowWatchlistMenu((prev) => !prev)
-                                    setShowWatchlistSwitcher(false)
-                                }}
-                                className="flex h-7 w-7 items-center justify-center rounded-sm hover:bg-raised text-muted-foreground"
-                                label="Liste menüsünü aç"
-                            >
-                                <MoreHorizontal className="h-4 w-4" />
-                            </IconButton>
-
-                            {showWatchlistMenu && (
-                                <div className="absolute left-2 top-full mt-2 w-72 rounded-sm border border-border bg-overlay z-50 overflow-hidden">
-                                    <div className="flex items-center justify-between px-3 py-2 border-b border-border">
-                                        <span className="text-sm font-medium">Paylasim listesi</span>
-                                        <Link href="/alarms" className="inline-flex min-h-11 items-center gap-1 px-2 text-xs hover:bg-raised">
-                                            <Bell className="h-4 w-4" aria-hidden="true" /> Sunucu alarmları
-                                        </Link>
-                                    </div>
-                                    <div className="p-1">
-                                        <button onClick={handleShareWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><Share2 className="h-4 w-4" /> Listeyi paylas</button>
-                                        <button onClick={handleCopyWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><Copy className="h-4 w-4" /> Kopya olustur</button>
-                                        <button onClick={handleRenameWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><Pencil className="h-4 w-4" /> Yeni ad ver</button>
-                                        <button onClick={handleClearWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><Trash2 className="h-4 w-4" /> Sembolleri temizle</button>
-                                        <button onClick={handleDeleteWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm text-loss hover:bg-loss/10"><Trash2 className="h-4 w-4" /> Listeyi sil</button>
-                                        <div className="my-1 border-t border-border" />
-                                        <button onClick={handleCreateWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><Plus className="h-4 w-4" /> Yeni liste olustur</button>
-                                        <button onClick={handleLoadWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><FolderOpen className="h-4 w-4" /> Listeyi yukle</button>
-                                        <button onClick={handleAddSymbolToWatchlist} className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><Upload className="h-4 w-4" /> Sembol ekle</button>
-                                        <Link href="/alarms" className="w-full flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-raised"><ArrowUpRight className="h-4 w-4" /> Alarmlar sayfasi</Link>
-                                    </div>
-                                    <div className="border-t border-border px-3 py-2">
-                                        <div className="mb-1 text-[11px] text-muted-foreground uppercase">Son kullanilanlar</div>
-                                        <div className="space-y-1">
-                                            {watchlists.slice(0, 5).map((watchlist) => (
-                                                <button
-                                                    key={`recent-${watchlist.id}`}
-                                                    onClick={() => {
-                                                        setActiveWatchlistId(watchlist.id)
-                                                        setShowWatchlistMenu(false)
-                                                    }}
-                                                    className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-raised"
-                                                >
-                                                    {watchlist.name}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        <div className="grid grid-cols-[1.4fr_1fr_0.8fr] items-center gap-2 border-b border-border px-3 py-2 text-[11px] uppercase text-muted-foreground">
-                            <span>Sembol</span>
-                            <span className="text-right">Son</span>
-                            <span className="text-right">Deg%</span>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto">
-                            {(activeWatchlist?.rows || []).length === 0 && (
-                                <div className="px-3 py-4 text-sm text-muted-foreground">
-                                    Liste bos. <button className="text-primary hover:underline" onClick={handleAddSymbolToWatchlist}>Sembol ekle</button>
-                                </div>
-                            )}
-                            {(activeWatchlist?.rows || []).map((row, index) => {
-                                if (row.kind === "section") {
-                                    return (
-                                        <div key={row.id} className="px-3 py-2 border-t border-border text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                            {row.title}
-                                        </div>
-                                    )
-                                }
-
-                                const quote =
-                                    row.marketType === "Kripto"
-                                        ? cryptoQuoteMap.get(row.rawSymbol)
-                                        : bistQuoteMap.get(row.rawSymbol)
-                                const displaySymbol =
-                                    row.marketType === "Kripto"
-                                        ? row.rawSymbol.replace("USDT", "/USD")
-                                        : row.rawSymbol
-                                const change = quote?.change ?? Number.NaN
-                                const priceText = quote?.priceText ?? "---"
-                                const quoteStatus = row.marketType === "Kripto" ? "Binance · USDT" : bistQuoteMap.get(row.rawSymbol)?.status || "BIST veri kaynağı yok"
-                                const quoteTime = row.marketType === "BIST" ? bistQuoteMap.get(row.rawSymbol)?.providerTime : null
-
-                                return (
-                                    <div
-                                        key={`${row.marketType}-${row.rawSymbol}-${index}`}
-                                        className={cn(
-                                            "group grid grid-cols-[1.4fr_1fr_0.8fr_20px] items-center gap-2 px-3 py-2 transition-colors hover:bg-raised",
-                                            symbol === row.rawSymbol && marketType === row.marketType && "bg-raised"
-                                        )}
-                                    >
-                                        <button
-                                            onClick={() => handleSymbolSelect(row.rawSymbol, row.marketType)}
-                                            className="truncate text-left text-sm font-medium"
-                                            title={`${row.rawSymbol} (${row.marketType}) · ${quoteStatus}${quoteTime ? ` · ${quoteTime}` : ""}`}
-                                        >
-                                            {displaySymbol}
-                                            <span className="block truncate text-[10px] font-normal text-muted-foreground">{quoteStatus}</span>
-                                        </button>
-                                        <span className="text-right text-sm font-mono tabular-nums">{priceText}</span>
-                                        <span className={cn("text-right text-sm font-mono tabular-nums", !Number.isFinite(change) ? "text-muted-foreground" : change >= 0 ? "text-profit" : "text-loss")}>
-                                            {Number.isFinite(change) ? `${change >= 0 ? "+" : ""}${change.toFixed(2)}%` : "—"}
-                                        </span>
-                                        <IconButton
-                                            onClick={() => handleRemoveRowFromWatchlist(index)}
-                                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-loss transition-opacity"
-                                            label={`${row.rawSymbol} satırını kaldır`}
-                                        >
-                                            <X className="h-3.5 w-3.5" />
-                                        </IconButton>
-                                    </div>
-                                )
-                            })}
-                        </div>
-
-                        <p className="border-t border-border px-3 py-2 text-[10px] text-muted-foreground">BIST fiyatları açık listedeki ilk 50 sembol için izlenir. Gerçek zamanlı veri kabulü doğrulanmadı.</p>
-                        {watchlistNotice && (
-                            <div className="border-t border-border px-3 py-2 text-xs text-primary">
-                                {watchlistNotice}
-                            </div>
-                        )}
-
-                        {activeUtilityPanel && (
-                            <div className="border-t border-border px-3 py-3 text-xs">
-                                {activeUtilityPanel === "alerts" && (
-                                    <div className="space-y-3">
-                                        <div className="space-y-2 rounded border border-primary/40 bg-base p-3">
-                                            <div className="font-semibold">Sunucu alarmları</div>
-                                            <p className="text-muted-foreground">Tarayıcı kapalıyken de izlenen kuralları alarm merkezinde oluşturun. Veri geldikçe veya mum kapanışında değerlendirmeyi seçebilirsiniz.</p>
-                                            <Link href={`/alarms?symbol=${encodeURIComponent(symbol)}&market=${encodeURIComponent(marketType)}`} className="flex min-h-11 items-center justify-between rounded border border-border px-2 hover:bg-raised">
-                                                <span>{symbol} için sunucu alarmı oluştur</span><ArrowUpRight className="h-4 w-4 shrink-0" />
-                                            </Link>
-                                            {activeWatchlist && <Link href={`/alarms?watchlist=${encodeURIComponent(activeWatchlist.id)}`} className="flex min-h-11 items-center justify-between rounded border border-border px-2 hover:bg-raised">
-                                                <span>Bu listeyi sunucuya elle kopyala</span><ArrowUpRight className="h-4 w-4 shrink-0" />
-                                            </Link>}
-                                            <p className="text-[11px] text-muted-foreground">Semboller forma kopyalanır; kaydetmeden alarm başlamaz. Yönetici girişi gerekir.</p>
-                                        </div>
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-muted-foreground">Eski yerel liste alarmları</span>
-                                            <button onClick={handleToggleWatchlistAlerts} className="min-h-11 rounded border border-border px-2" aria-pressed={Boolean(activeWatchlist?.alarmsEnabled)}>
-                                                {activeWatchlist?.alarmsEnabled ? "Yerel açık" : "Yerel kapalı"}
-                                            </button>
-                                        </div>
-                                        <p className="text-muted-foreground">Aşağıdaki eski kurallar yalnız yerel alarm sayfası açıkken kontrol edilir; sunucu alarmlarını etkilemez.</p>
-                                        <div className="text-muted-foreground">
-                                            Listedeki semboller: {activeWatchlistSymbolRows.length} • Kurallar: {activeWatchlistAlarmRules.length}
-                                        </div>
-
-                                        <div className="max-h-40 space-y-1 overflow-y-auto rounded border border-border/40 bg-base p-2">
-                                            {activeWatchlistAlarmRules.length === 0 && (
-                                                <div className="text-muted-foreground">Bu liste icin alarm kurali yok.</div>
-                                            )}
-                                            {activeWatchlistAlarmRules.map((rule) => {
-                                                const timeframeLabel =
-                                                    ALARM_TIMEFRAME_OPTIONS.find((item) => item.value === rule.timeframe)?.label || rule.timeframe
-                                                const indicatorLabel =
-                                                    ALARM_INDICATOR_OPTIONS.find((item) => item.value === rule.indicator)?.label || rule.indicator
-                                                const thresholdText =
-                                                    rule.indicator === "rsi"
-                                                        ? `DIP<=${rule.thresholds.rsiDipThreshold} / TEPE>=${rule.thresholds.rsiTopThreshold}`
-                                                        : rule.indicator === "wr"
-                                                            ? `DIP<=${rule.thresholds.wrDipThreshold} / TEPE>=${rule.thresholds.wrTopThreshold}`
-                                                            : rule.indicator === "combo"
-                                                                ? `DIP>=${rule.thresholds.comboDipThreshold} / TEPE>=${rule.thresholds.comboTopThreshold}`
-                                                                : `DIP>=${rule.thresholds.hunterDipThreshold} / TEPE>=${rule.thresholds.hunterTopThreshold}`
-
-                                                return (
-                                                    <div key={rule.id} className="rounded border border-border/50 px-2 py-1.5">
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <div className="truncate font-medium">{indicatorLabel} • {timeframeLabel}</div>
-                                                            <div className="flex items-center gap-1">
-                                                                <button
-                                                                    onClick={() => handleToggleAlarmRule(rule.id)}
-                                                                    className={cn(
-                                                                        "rounded px-1.5 py-0.5 text-[10px]",
-                                                                        rule.enabled ? "bg-primary text-primary-foreground" : "bg-raised text-muted-foreground"
-                                                                    )}
-                                                                >
-                                                                    {rule.enabled ? "Acik" : "Kapali"}
-                                                                </button>
-                                                                <IconButton
-                                                                    onClick={() => handleRemoveAlarmRule(rule.id)}
-                                                                    className="text-muted-foreground hover:text-loss"
-                                                                    label="Alarm kuralını sil"
-                                                                >
-                                                                    <X className="h-3.5 w-3.5" />
-                                                                </IconButton>
-                                                            </div>
-                                                        </div>
-                                                        <div className="mt-1 text-[10px] text-muted-foreground">{thresholdText}</div>
-                                                    </div>
-                                                )
-                                            })}
-                                        </div>
-
-                                        <Link href="/alarms/local" className="flex min-h-11 items-center justify-between rounded border border-border/50 px-2 py-1.5 text-muted-foreground hover:bg-raised">
-                                            <span>Eski yerel alarm sayfasını aç</span>
-                                            <ArrowUpRight className="h-3.5 w-3.5" />
-                                        </Link>
-                                    </div>
-                                )}
-                                {activeUtilityPanel === "notes" && (
-                                    <div className="space-y-2.5">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-muted-foreground">Liste notlari</span>
-                                            <span className="text-[10px] text-muted-foreground/80">
-                                                {(activeWatchlist?.notes || "").length} karakter
-                                            </span>
-                                        </div>
-                                        <textarea
-                                            value={activeWatchlist?.notes || ""}
-                                            onChange={(e) => handleWatchlistNotesChange(e.target.value)}
-                                            placeholder="Bu liste icin not girin..."
-                                            className="h-24 w-full resize-none rounded border border-border bg-base px-2 py-1.5 text-xs outline-none focus:border-primary/60"
-                                        />
-                                        <div className="grid grid-cols-3 gap-1.5">
-                                            <button
-                                                onClick={handleAppendWatchlistNoteTimestamp}
-                                                className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-raised"
-                                            >
-                                                Zaman damgasi
-                                            </button>
-                                            <button
-                                                onClick={handleCopyWatchlistNotes}
-                                                className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-raised"
-                                            >
-                                                Kopyala
-                                            </button>
-                                            <button
-                                                onClick={handleClearWatchlistNotes}
-                                                className="rounded border border-loss/40 px-2 py-1 text-[11px] text-loss hover:bg-loss/10"
-                                            >
-                                                Temizle
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-                                {activeUtilityPanel === "calendar" && (
-                                    <div className="space-y-2 text-muted-foreground">
-                                        <p>Ekonomik takvim için veri kaynağı yapılandırılmadı.</p>
-                                        <Link href="/calendar" className="inline-flex min-h-11 items-center underline">Takvim sayfası</Link>
-                                    </div>
-                                )}
-                                {activeUtilityPanel === "layout" && (
-                                    <div className="space-y-2 text-muted-foreground">
-                                        <div className="text-[11px]">Panel: {showRightPanel ? "Acik" : "Kapali"}</div>
-                                        <div className="text-[11px]">Indikator sayisi: {activeIndicators.length}</div>
-                                        <div className="text-[11px]">Overlay: {visibleOverlayIndicators.length}</div>
-                                        <div className="text-[11px]">Alarm kurali: {activeWatchlistAlarmRules.length}</div>
-
-                                        <div className="grid grid-cols-2 gap-1.5">
-                                            <button
-                                                onClick={() => setShowRightPanel((prev) => !prev)}
-                                                className="rounded border border-border px-2 py-1 text-[11px] hover:bg-raised"
-                                            >
-                                                {showRightPanel ? "Paneli gizle" : "Paneli ac"}
-                                            </button>
-                                            <button
-                                                onClick={toggleFullscreen}
-                                                className="rounded border border-border px-2 py-1 text-[11px] hover:bg-raised"
-                                            >
-                                                {isFullscreen ? "Kucult" : "Tam ekran"}
-                                            </button>
-                                            <button
-                                                onClick={() => setDrawingPanelOpen(true)}
-                                                className="rounded border border-border px-2 py-1 text-[11px] hover:bg-raised"
-                                            >
-                                                Çizimleri yönet
-                                            </button>
-                                            <button
-                                                onClick={handleHidePaneIndicators}
-                                                className="rounded border border-border px-2 py-1 text-[11px] hover:bg-raised"
-                                            >
-                                                Alt panelleri gizle
-                                            </button>
-                                            <button
-                                                onClick={handleShowAllIndicators}
-                                                className="rounded border border-border px-2 py-1 text-[11px] hover:bg-raised"
-                                            >
-                                                Tum indikatorler
-                                            </button>
-                                            <button
-                                                onClick={handleResetIndicatorLayout}
-                                                className="rounded border border-border px-2 py-1 text-[11px] hover:bg-raised"
-                                            >
-                                                Varsayilan layout
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-                                {activeUtilityPanel === "help" && (
-                                    <div className="space-y-2 text-muted-foreground">
-                                        <div className="rounded border border-border/40 bg-base p-2 text-[11px]">
-                                            <div>Notlar: Izleme listesine ozel not tutar, panoya kopyalar.</div>
-                                            <div>Takvim: Gercek ekonomik olay akisini 60 sn aralikla yeniler.</div>
-                                            <div>Yerlesim: Panel ve grafik duzenini hizli sekilde degistirir.</div>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-1.5">
-                                            <Link href="/alarms" className="rounded border border-border px-2 py-1 text-center text-[11px] hover:bg-raised">
-                                                Alarm merkezi
-                                            </Link>
-                                            <Link href="/calendar" className="rounded border border-border px-2 py-1 text-center text-[11px] hover:bg-raised">
-                                                Takvim sayfasi
-                                            </Link>
-                                            <Link href="/research" className="rounded border border-border px-2 py-1 text-center text-[11px] hover:bg-raised">
-                                                Araştırma
-                                            </Link>
-                                            <Link href="/trades" className="rounded border border-border px-2 py-1 text-center text-[11px] hover:bg-raised">
-                                                Islemler
-                                            </Link>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="w-12 border-l border-border flex flex-col items-center gap-1 py-2">
-                        {WATCHLIST_UTILITY_ITEMS.map((panelItem) => {
-                            const Icon = panelItem.icon
-                            return (
-                                <IconButton
-                                    key={panelItem.id}
-                                    onClick={() =>
-                                        setActiveUtilityPanel((prev) =>
-                                            prev === panelItem.id ? null : panelItem.id
-                                        )
-                                    }
-                                    className={cn(
-                                        "flex h-9 w-9 items-center justify-center rounded-sm transition-colors",
-                                        activeUtilityPanel === panelItem.id
-                                            ? "bg-raised text-primary"
-                                            : "text-muted-foreground hover:bg-raised hover:text-foreground"
-                                    )}
-                                    label={panelItem.label}
-                                >
-                                    <Icon className="h-4 w-4" />
-                                </IconButton>
-                            )
-                        })}
-                    </div>
-                    </div>}
-                </div>
-            )}
-
-            {editingIndicator && (
-                <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                    <div className="w-full max-w-2xl rounded-sm border border-border/50 bg-background">
-                        <div className="flex items-center justify-between border-b border-border/40 px-4 py-3">
-                            <div>
-                                <div className="text-sm text-muted-foreground">İndikatör Ayarları</div>
-                                <div className="text-lg font-semibold">{editingIndicator.meta.name}</div>
-                            </div>
-                            <IconButton
-                                onClick={closeIndicatorSettings}
-                                className="rounded-sm p-2 text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                                label="İndikatör ayarlarını kapat"
-                            >
-                                <X className="h-4 w-4" />
-                            </IconButton>
-                        </div>
-
-                        <div className="grid max-h-[65vh] gap-4 overflow-y-auto p-4 md:grid-cols-2">
-                            {(editingIndicator.meta.paramSchema || []).map((schema: IndicatorParamSchema) => {
-                                const currentValue = draftIndicatorParams[schema.key]
-                                    ?? editingIndicator.params[schema.key]
-                                    ?? editingIndicator.meta.defaultParams[schema.key]
-                                    ?? schema.min
-                                const step = schema.step ?? 1
-                                const updateSchemaValue = (rawValue: number) => {
-                                    const clamped = Math.min(schema.max, Math.max(schema.min, rawValue))
-                                    updateDraftIndicatorParam(schema.key, clamped)
-                                }
-                                return (
-                                    <div key={schema.key} className="rounded-sm border border-border/30 bg-muted/10 p-3">
-                                        <div className="mb-2 flex items-center justify-between">
-                                            <label className="text-sm font-medium">{schema.label}</label>
-                                            <span className="text-xs text-muted-foreground">{currentValue}</span>
-                                        </div>
-                                        <input
-                                            type="range"
-                                            min={schema.min}
-                                            max={schema.max}
-                                            step={step}
-                                            value={currentValue}
-                                            onChange={(e) => updateSchemaValue(Number(e.target.value))}
-                                            className="mb-2 w-full"
-                                        />
-                                        <input
-                                            type="number"
-                                            min={schema.min}
-                                            max={schema.max}
-                                            step={step}
-                                            value={currentValue}
-                                            onChange={(e) => {
-                                                const parsed = Number(e.target.value)
-                                                if (Number.isNaN(parsed)) return
-                                                updateSchemaValue(parsed)
-                                            }}
-                                            className="w-full rounded-sm border border-border/40 bg-background px-2 py-1 text-sm outline-none focus:border-primary/50"
-                                        />
-                                    </div>
-                                )
-                            })}
-                        </div>
-
-                        <div className="flex items-center justify-between border-t border-border/40 px-4 py-3">
-                            <button
-                                onClick={resetDraftIndicatorParams}
-                                className="rounded-sm border border-border/40 px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                            >
-                                Varsayılanlara Dön
-                            </button>
-                            <button
-                                onClick={applyIndicatorSettings}
-                                className="rounded-sm bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
-                            >
-                                Uygula
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            <ActionDialog
-                open={watchlistDialog !== null}
-                title={
-                    watchlistDialog?.type === "addSymbol"
-                            ? "Watchlist sembol ekle"
-                            : watchlistDialog?.type === "renameWatchlist"
-                                ? "Watchlist adini degistir"
-                                : watchlistDialog?.type === "createWatchlist"
-                                    ? "Yeni watchlist"
-                                    : watchlistDialog?.type === "deleteWatchlist"
-                                        ? "Watchlist silinecek"
-                                        : watchlistDialog?.type === "clearWatchlist"
-                                            ? "Watchlist temizlenecek"
-                                            : watchlistDialog?.type === "clearWatchlistNotes"
-                                                ? "Notlar silinecek"
-                                                : ""
-                }
-                description={
-                    watchlistDialog?.type === "addSymbol"
-                            ? "Ornek: BTCUSDT, ETH/USD veya THYAO"
-                            : watchlistDialog?.type === "deleteWatchlist"
-                                ? `${watchlistDialog.watchlistName} listesini silmek istiyor musunuz?`
-                                : watchlistDialog?.type === "clearWatchlist"
-                                    ? `${watchlistDialog.watchlistName} listesindeki tum satirlar silinecek.`
-                                    : watchlistDialog?.type === "clearWatchlistNotes"
-                                        ? `${watchlistDialog.watchlistName} notlari temizlenecek.`
-                                        : "Degeri girip onaylayin."
-                }
-                mode={
-                    watchlistDialog?.type === "deleteWatchlist" ||
-                    watchlistDialog?.type === "clearWatchlist" ||
-                    watchlistDialog?.type === "clearWatchlistNotes"
-                        ? "confirm"
-                        : "prompt"
-                }
-                variant={
-                    watchlistDialog?.type === "deleteWatchlist" ||
-                    watchlistDialog?.type === "clearWatchlist" ||
-                    watchlistDialog?.type === "clearWatchlistNotes"
-                        ? "danger"
-                        : "default"
-                }
-                value={watchlistDialog && "value" in watchlistDialog ? watchlistDialog.value : ""}
-                placeholder={
-                    watchlistDialog?.type === "addSymbol"
-                            ? "Sembol"
-                            : watchlistDialog?.type === "renameWatchlist" || watchlistDialog?.type === "createWatchlist"
-                                ? "Watchlist adi"
-                                : undefined
-                }
-                confirmLabel={
-                    watchlistDialog?.type === "addSymbol"
-                            ? "Ekle"
-                            : watchlistDialog?.type === "renameWatchlist"
-                                ? "Guncelle"
-                                : watchlistDialog?.type === "createWatchlist"
-                                    ? "Olustur"
-                                    : watchlistDialog?.type === "deleteWatchlist"
-                                        ? "Sil"
-                                        : watchlistDialog?.type === "clearWatchlist" || watchlistDialog?.type === "clearWatchlistNotes"
-                                            ? "Temizle"
-                                            : "Onayla"
-                }
-                cancelLabel="Vazgec"
-                onValueChange={(value) =>
-                    setWatchlistDialog((prev) => (prev && "value" in prev ? { ...prev, value } : prev))
-                }
-                onCancel={closeWatchlistDialog}
-                onConfirm={confirmWatchlistDialog}
-            />
-        </div>
+            </ChartComparisonGrid>
+        </MultiChartWorkspace>
     )
 }
 

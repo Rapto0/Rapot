@@ -6,7 +6,14 @@ from types import SimpleNamespace
 import pytest
 
 from application.services.custom_indicator_data import CustomIndicatorData, Native, native_bars
-from application.services.rsi_tracker import HISTORY_BARS, IDLE_SEED_SECONDS, NATIVE_TIMEFRAMES
+from application.services.rsi_tracker import (
+    HISTORY_BARS,
+    IDLE_SEED_SECONDS,
+    MAX_IDLE_SEEDS,
+    NATIVE_TIMEFRAMES,
+    RsiTrackerData,
+    TrackerSeed,
+)
 from tests.test_custom_indicator_batch_data import BatchProvider
 from tests.test_custom_indicator_data import NOW, Provider, frame
 
@@ -82,7 +89,55 @@ def test_cached_later_row_is_ready_before_the_first_provider_request():
     assert provider.batches[0][0] == "THYAO"
 
 
-@pytest.mark.parametrize("change", ("none", "expired", "revision", "epoch", "gap"))
+def test_crypto_opening_batch_prepares_unseeded_rows_before_filling_existing_rows():
+    provider = BatchProvider()
+    clock = [NOW + 0.2]
+    service = CustomIndicatorData(provider=provider, clock=lambda: clock[0])
+    symbols = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "ADAUSDT", "XRPUSDT", "BNBUSDT")
+    service.tracker_snapshot("tab", "Kripto", symbols, ["1D", "2D"])
+    service._sync_live()
+    service.live._connection = SimpleNamespace(connected=True)
+    daily = frame("1D", HISTORY_BARS, "Kripto")
+    bars = native_bars(daily, "1D", "Kripto", clock[0])
+    for symbol in symbols:
+        service.live._buckets[("Kripto", symbol, "1D")] = (bars[-2:], clock[0])
+    opening = []
+
+    def open_history(requests, bars_requested):
+        assert bars_requested == HISTORY_BARS
+        opening.append(requests)
+        return dict.fromkeys(requests, daily)
+
+    provider.tracker_opening_history = open_history
+    service.tracker.install(("Kripto", "BTCUSDT", "1D"), TrackerSeed.build(bars, 1, clock[0]))
+    service._tracker_history_step()
+    assert list(opening[0]) == list(symbols[1:5])
+    clock[0] += 2
+    service._tracker_history_step()
+    assert list(opening[1]) == [symbols[-1]]
+    assert len(service.tracker.seeds) == len(symbols)
+    assert not provider.batches
+
+
+def test_revisited_page_keeps_its_saved_seeds_when_departing_page_is_full():
+    tracker_data = RsiTrackerData()
+    now = NOW
+    keys = [
+        {("Kripto", f"{prefix}{i}USDT", tf) for i in range(25) for tf in NATIVE_TIMEFRAMES.values()}
+        for prefix in ("A", "B")
+    ]
+    bars = native_bars(frame("1D", HISTORY_BARS, "Kripto"), "1D", "Kripto", now)
+    seed = TrackerSeed.build(bars, 1, now)
+    tracker_data.seeds = dict.fromkeys(keys[0], seed)
+    tracker_data.prune(keys[1], now)
+    tracker_data.seeds = dict.fromkeys(keys[1], seed)
+    tracker_data.prune(keys[0], now + 300)
+    assert len(tracker_data._idle_seeds) == MAX_IDLE_SEEDS
+    assert set(tracker_data._idle_seeds) == keys[0]
+    assert tracker_data.restore_seed(next(iter(keys[0])), bars[-2:], 1, now + 300) is seed
+
+
+@pytest.mark.parametrize("change", ("none", "open-candle", "expired", "revision", "epoch", "gap"))
 def test_returning_to_page_reuses_only_recent_validated_seed(change):
     clock, provider, service = tracker()
     key = ("BIST", "THYAO", "1D")
@@ -99,6 +154,8 @@ def test_returning_to_page_reuses_only_recent_validated_seed(change):
     clock[0] += IDLE_SEED_SECONDS if change == "expired" else 2
     if change == "revision":
         pair = replace(pair[0], close=pair[0].close + 1), pair[1]
+    elif change == "open-candle":
+        pair = pair[0], replace(pair[1], close=pair[1].close + 1)
     elif change == "epoch":
         provider.generation += 1
     elif change == "gap":
@@ -109,8 +166,9 @@ def test_returning_to_page_reuses_only_recent_validated_seed(change):
     service.live._buckets[key] = (pair, clock[0])
     row = service.tracker_snapshot("tab", "BIST", ["THYAO"], ["1D"])["rows"]["THYAO"]
     assert row["price"] is None
-    if change == "none":
+    if change in {"none", "open-candle"}:
         assert row["cells"]["1D"]["status"] == "candle"
+        assert row["cells"]["1D"]["value"] == seed.state.value(pair[-1].close)
         assert service.tracker.seeds[key] is seed
         service._tracker_history_step()
         assert len(provider.batches) == 1

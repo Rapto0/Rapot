@@ -246,7 +246,6 @@ def test_provider_fetch_metadata_retains_offsetless_utc(
     monkeypatch: pytest.MonkeyPatch,
     provider: str,
 ) -> None:
-    monkeypatch.setattr(data_loader, "ensure_isyatirim_ca_bundle", lambda: None)
     monkeypatch.setattr(data_loader, "_bist_force_yfinance_fallback", False)
     monkeypatch.setattr(data_loader, "is_suspicious_bist_ohlcv", lambda frame: False)
     if provider == "binance":

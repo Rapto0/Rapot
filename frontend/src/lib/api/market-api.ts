@@ -14,11 +14,12 @@ export async function fetchCandles(
     marketType: string = 'BIST',
     timeframe: string = '1d',
     limit: number = 500,
-    options: { signal?: AbortSignal; source?: MarketDataSourceMode } = {}
+    options: { signal?: AbortSignal; source?: MarketDataSourceMode; before?: number } = {}
 ): Promise<CandlesResponse> {
-    const { source, ...requestOptions } = options;
+    const { source, before, ...requestOptions } = options;
     const params = new URLSearchParams({ market_type: marketType, timeframe, limit: String(limit) });
     if (source === 'legacy') params.set('source', 'legacy');
+    if (before !== undefined) params.set('before', String(before));
     return fetchApi<CandlesResponse>(
         `${API_BASE_URL}/candles/${encodeURIComponent(symbol)}?${params}`,
         requestOptions

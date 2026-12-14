@@ -1,6 +1,7 @@
 ﻿'use client'
 
 import { useState, createContext, useContext, useCallback } from 'react'
+import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { X, Bell, ArrowUpRight, ArrowDownRight, CheckCircle, AlertTriangle } from 'lucide-react'
 
@@ -10,6 +11,7 @@ export interface Toast {
   title: string
   message?: string
   duration?: number
+  link?: { label: string; href: string }
   data?: {
     symbol?: string
     signalType?: 'AL' | 'SAT'
@@ -74,10 +76,8 @@ function ToastContainer({
   toasts: Toast[]
   onRemove: (id: string) => void
 }) {
-  if (toasts.length === 0) return null
-
   return (
-    <div className="fixed bottom-20 right-4 z-50 flex max-w-sm flex-col gap-2 md:bottom-4">
+    <div aria-live="polite" className="fixed bottom-20 right-4 z-50 flex max-w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 md:bottom-4">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onRemove={onRemove} />
       ))}
@@ -149,6 +149,7 @@ function ToastItem({
             {toast.data.strategy ? <span>{toast.data.strategy}</span> : null}
           </div>
         ) : null}
+        {toast.link && <Link href={toast.link.href} className="mt-1 inline-flex min-h-8 items-center text-xs font-medium text-primary underline">{toast.link.label}</Link>}
       </div>
       <button
         onClick={handleRemove}

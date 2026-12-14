@@ -2,34 +2,44 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { fetchCandles, type MarketDataSourceMode } from "@/lib/api/market-api"
+import { API_BASE_URL, fetchApi } from "@/lib/api/core"
+
+const DEFAULT_HISTORY_LIMIT = 1000
 
 export function useChartCandles(
-    symbol: string,
-    market: "BIST" | "Kripto",
-    timeframe: string,
-    allowed: boolean,
-    username: string | undefined,
-    expiresAt: number | undefined,
+    symbol: string, market: "BIST" | "Kripto", timeframe: string,
+    allowed: boolean, username: string | undefined, expiresAt: number | undefined,
     bistLegacyEnabled = false,
+    limit = DEFAULT_HISTORY_LIMIT,
 ) {
+    const capabilities = useQuery({
+        queryKey: ["market-capabilities", username, expiresAt],
+        queryFn: ({signal}) => fetchApi<{BIST: {entitlement: string; native_timeframes: string[]}}>(
+            API_BASE_URL + "/market/capabilities", {signal}),
+        enabled: allowed && market === "BIST",
+        staleTime: 300_000,
+    })
     const source: MarketDataSourceMode = market === "BIST" && bistLegacyEnabled ? "legacy" : "default"
-    const historySupported = allowed && (market === "Kripto" || bistLegacyEnabled)
+    const historySupported = allowed && (market === "Kripto" || source === "legacy" ||
+        Boolean(capabilities.data?.BIST.native_timeframes.includes(timeframe)))
     const selection = source === "legacy"
-        ? [symbol, market, timeframe, username, expiresAt, "legacy"]
+        ? [symbol, market, timeframe, username, expiresAt, source]
         : [symbol, market, timeframe, username, expiresAt]
     const history = useQuery({
-        queryKey: ["chart-candles", ...selection],
-        queryFn: ({ signal }) =>
-            fetchCandles(
-                symbol,
-                market,
-                timeframe,
-                1000,
-                source === "legacy" ? { signal, source: "legacy" } : { signal }
-            ),
+        queryKey: ["chart-candles", ...selection, limit],
+        queryFn: ({ signal }) => fetchCandles(symbol, market, timeframe, limit, source === "legacy" ? { signal, source } : { signal }),
         enabled: historySupported,
-        refetchInterval: source === "legacy" ? 120_000 : 60_000,
+        staleTime: limit === DEFAULT_HISTORY_LIMIT ? 0 : 60_000,
+        refetchInterval: market === "Kripto" ? 60_000 : source === "legacy" ? 120_000 : false,
         retry: false,
     })
-    return { history, historySupported, source, scope: JSON.stringify(selection) }
+    let bistStatus = "BIST kaynağı denetleniyor"
+    if (capabilities.isError) bistStatus = "BIST kaynak bilgisi alınamadı"
+    else if (capabilities.data) {
+        bistStatus = capabilities.data.BIST.entitlement === "unavailable"
+            ? "UNCONFIGURED · BIST mum kaynağı yapılandırılmadı"
+            : historySupported ? "EOD · Gün sonu mumları" : "EOD · Kaynak yalnız günlük mum sunuyor"
+    }
+    if (source === "legacy") bistStatus = "Gecikmeli günlük veri"
+    return { history, historySupported, bistStatus, source, scope: JSON.stringify(selection) }
 }

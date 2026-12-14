@@ -47,12 +47,12 @@ export function useAnalyses(options: UseAnalysesOptions = {}) {
     return useQuery({
         queryKey: ['analyses', sessionKey, symbol, marketType, limit],
         enabled: allowed,
-        queryFn: async () => {
-            const params: AnalysesParams = { limit };
+        queryFn: async ({ signal }) => {
+            const params: AnalysesParams = { limit, manual_only: true };
             if (symbol) params.symbol = symbol;
             if (marketType) params.market_type = marketType;
 
-            const apiAnalyses = await fetchAnalyses(params);
+            const apiAnalyses = await fetchAnalyses(params, signal);
             return apiAnalyses.filter(item => item.signal_id === null).map(transformAnalysis);
         },
         staleTime: 60000, // Cache for 1 minute
@@ -66,8 +66,8 @@ export function useAnalysis(id: number) {
     const { allowed, sessionKey } = usePrivateMarket();
     return useQuery({
         queryKey: ['analysis', sessionKey, id],
-        queryFn: async () => {
-            const apiAnalysis = await fetchAnalysis(id);
+        queryFn: async ({ signal }) => {
+            const apiAnalysis = await fetchAnalysis(id, signal);
             return transformAnalysis(apiAnalysis);
         },
         enabled: allowed && id > 0,
@@ -82,8 +82,8 @@ export function useRecentAnalyses(limit: number = 5) {
     return useQuery({
         queryKey: ['analyses', 'recent', sessionKey, limit],
         enabled: allowed,
-        queryFn: async () => {
-            const apiAnalyses = await fetchAnalyses({ limit });
+        queryFn: async ({ signal }) => {
+            const apiAnalyses = await fetchAnalyses({ limit, manual_only: true }, signal);
             return apiAnalyses.filter(item => item.signal_id === null).map(transformAnalysis);
         },
         staleTime: 30000,

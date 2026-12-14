@@ -1,4 +1,4 @@
-import type { ApiAIAnalysis, ApiStats, ApiTrade } from './types';
+import type { ApiAIAnalysis, ApiStats, ApiTrade, TradeCurrency } from './types';
 
 const VALID_MARKET_TYPES = new Set(['BIST', 'Kripto'] as const);
 const VALID_SIGNAL_TYPES = new Set(['AL', 'SAT'] as const);
@@ -55,6 +55,11 @@ export function transformTrade(apiTrade: ApiTrade) {
     const rawQuantity = finiteNumber(apiTrade.quantity);
     const quantity = rawQuantity !== null && rawQuantity >= 0 ? rawQuantity : null;
     const status = toTradeStatus(apiTrade.status);
+    const symbol = apiTrade.symbol.trim().toUpperCase();
+    const currency: TradeCurrency | null = apiTrade.market_type === 'BIST' ? 'TRY'
+        : apiTrade.market_type !== 'Kripto' ? null
+        : /^[A-Z0-9]+USDT$/.test(symbol) ? 'USDT'
+        : /^[A-Z0-9]+TRY$/.test(symbol) ? 'TRY' : null;
     // The API stores realized PnL on close; OPEN rows have an unmeasured default zero.
     const pnl = status === 'CLOSED' ? finiteNumber(apiTrade.pnl) : null;
     const notional = entryPrice !== null && quantity !== null ? entryPrice * quantity : null;
@@ -64,6 +69,8 @@ export function transformTrade(apiTrade: ApiTrade) {
     return {
         id: apiTrade.id,
         symbol: apiTrade.symbol,
+        currency,
+        pricingSymbol: apiTrade.market_type === 'Kripto' && currency ? symbol : null,
         marketType: toMarketType(apiTrade.market_type),
         direction: toTradeDirection(apiTrade.direction),
         entryPrice,
@@ -80,6 +87,10 @@ export function transformTrade(apiTrade: ApiTrade) {
 export function transformStats(apiStats: ApiStats) {
     return {
         totalPnL: finiteNumber(apiStats.total_pnl),
+        realizedPnL: {
+            TRY: finiteNumber(apiStats.realized_pnl_by_currency?.TRY),
+            USDT: finiteNumber(apiStats.realized_pnl_by_currency?.USDT),
+        },
         totalPnLPercent: null,
         winRate: finiteNumber(apiStats.win_rate),
         openPositions: count(apiStats.open_trades),

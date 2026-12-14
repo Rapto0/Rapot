@@ -84,6 +84,16 @@ def baseline_metadata():
         for node in init_tree.body
         if isinstance(node, ast.FunctionDef) and node.name in {"init_db", "ensure_sqlite_columns"}
     ]
+    # The accepted initializer predates this one additive alarm-event column.
+    added_step = ast.parse(
+        'if "advanced_alarm_events" in Base.metadata.tables:\n'
+        '    ensure_sqlite_columns(engine, "advanced_alarm_events", {"timeframe": "VARCHAR(10)"})'
+    ).body[0]
+    init_tree.body[0].body = [
+        statement
+        for statement in init_tree.body[0].body
+        if ast.dump(statement) != ast.dump(added_step)
+    ]
     assert (
         hashlib.sha256(ast.dump(init_tree, include_attributes=False).encode()).hexdigest()
         == OLD_INIT_AST_SHA256
@@ -172,6 +182,26 @@ def fixture_row(table, index: int) -> dict:
             limit = getattr(column.type, "length", None)
             result[column.name] = text[-limit:] if limit else text
     return result
+
+
+def test_event_timeframe_upgrade_preserves_old_rows(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'event-timeframe.sqlite3'}")
+    monkeypatch.setattr(db_session, "get_engine", lambda: engine)
+    try:
+        db_session.init_db()
+        table = Base.metadata.tables["advanced_alarm_events"]
+        with engine.begin() as connection:
+            connection.execute(table.insert(), fixture_row(table, 1))
+            connection.exec_driver_sql("ALTER TABLE advanced_alarm_events DROP COLUMN timeframe")
+        db_session.init_db()
+        db_session.init_db()
+        with engine.connect() as connection:
+            id_, timeframe = connection.exec_driver_sql(
+                "SELECT id, timeframe FROM advanced_alarm_events"
+            ).one()
+            assert id_ == 1 and timeframe is None
+    finally:
+        engine.dispose()
 
 
 def test_old_schema_rows_and_extra_table_survive_additive_init_twice(tmp_path, monkeypatch):

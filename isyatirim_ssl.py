@@ -4,16 +4,14 @@ Shared SSL helpers for Is Yatirim endpoints.
 
 from __future__ import annotations
 
-import os
 import ssl
-import tempfile
-from pathlib import Path
+from datetime import datetime
+from functools import lru_cache
+from zoneinfo import ZoneInfo
 
-from logger import get_logger
-
-logger = get_logger(__name__)
-
-_isyatirim_ca_bundle_ready = False
+import certifi
+import httpx
+import pandas as pd
 
 ISYATIRIM_INTERMEDIATE_PEM = """-----BEGIN CERTIFICATE-----
 MIIElzCCA3+gAwIBAgIRAIPahmyfUtUakxi40OfAMWkwDQYJKoZIhvcNAQELBQAw
@@ -44,42 +42,29 @@ aVB22PDvfoNyGZyClRtNt4KKg8dGJlYEhc3D
 -----END CERTIFICATE-----"""
 
 
-def ensure_isyatirim_ca_bundle() -> Path | None:
-    """
-    Merge certifi CA bundle with the missing Is Yatirim intermediate certificate.
-    Returns the merged bundle path on success.
-    """
-    global _isyatirim_ca_bundle_ready
-
-    try:
-        import certifi
-
-        base_bundle = Path(certifi.where())
-        merged_bundle = Path(tempfile.gettempdir()) / "rapot_requests_ca_bundle_isyatirim.pem"
-
-        base_data = base_bundle.read_bytes()
-        intermediate_data = ISYATIRIM_INTERMEDIATE_PEM.encode("ascii")
-        if intermediate_data not in base_data:
-            merged_bundle.write_bytes(base_data.rstrip() + b"\n" + intermediate_data + b"\n")
-        else:
-            merged_bundle.write_bytes(base_data)
-
-        os.environ["REQUESTS_CA_BUNDLE"] = str(merged_bundle)
-        os.environ["SSL_CERT_FILE"] = str(merged_bundle)
-        _isyatirim_ca_bundle_ready = True
-        return merged_bundle
-    except Exception as exc:
-        logger.warning(f"Is Yatirim CA bundle hazirlanamadi: {exc}")
-        return None
+@lru_cache(maxsize=1)
+def get_isyatirim_ssl_context() -> ssl.SSLContext:
+    context = ssl.create_default_context(cafile=certifi.where())
+    context.load_verify_locations(cadata=ISYATIRIM_INTERMEDIATE_PEM)
+    return context
 
 
-def get_isyatirim_ssl_context() -> ssl.SSLContext | None:
-    bundle_path = ensure_isyatirim_ca_bundle()
-    if bundle_path is None:
-        return None
-
-    try:
-        return ssl.create_default_context(cafile=str(bundle_path))
-    except Exception as exc:
-        logger.warning(f"Is Yatirim SSL context olusturulamadi: {exc}")
-        return None
+def fetch_stock_data(*, symbols: list[str], start_date: str) -> pd.DataFrame:
+    """Fetch the explicit legacy daily history using only its own CA context."""
+    frames = []
+    end = datetime.now(ZoneInfo("Europe/Istanbul")).strftime("%d-%m-%Y")
+    url = "https://www.isyatirim.com.tr/_layouts/15/Isyatirim.Website/Common/Data.aspx/HisseTekil"
+    with httpx.Client(verify=get_isyatirim_ssl_context(), timeout=10) as client:
+        for symbol in symbols:
+            response = client.get(
+                url, params={"hisse": symbol, "startdate": start_date, "enddate": end}
+            )
+            response.raise_for_status()
+            rows = response.json()["value"]
+            if rows:
+                frames.append(pd.DataFrame(rows))
+    if not frames:
+        return pd.DataFrame()
+    frame = pd.concat(frames, ignore_index=True)
+    frame["HGDG_TARIH"] = pd.to_datetime(frame["HGDG_TARIH"], format="%d-%m-%Y")
+    return frame.sort_values(["HGDG_HS_KODU", "HGDG_TARIH"]).reset_index(drop=True)

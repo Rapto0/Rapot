@@ -14,14 +14,13 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from isyatirimhisse import fetch_stock_data
 
 from data_loader import (
     get_crypto_data,
     resample_market_data,
 )
 from infrastructure.time import utc_now_naive
-from isyatirim_ssl import ensure_isyatirim_ca_bundle
+from isyatirim_ssl import fetch_stock_data
 from signals import calculate_combo_signal, calculate_hunter_signal
 
 
@@ -31,8 +30,6 @@ def get_bist_data_isyatirim_only(
     """
     Backtest tarafında BIST verisini yalnızca İş Yatırım kaynağından kabul eder.
     """
-    ensure_isyatirim_ca_bundle()
-
     try:
         raw_df = fetch_stock_data(symbols=[symbol], start_date=start_date)
     except Exception as exc:

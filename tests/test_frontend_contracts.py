@@ -29,10 +29,12 @@ def test_frontend_has_no_hardcoded_local_backend_urls():
     )
 
 
-def test_unconfigured_economic_calendar_shows_status_without_polling():
+def test_official_calendar_uses_authenticated_api_and_links_original_sources():
     source = ECONOMIC_CALENDAR_PAGE.read_text(encoding="utf-8")
-    assert "Ekonomik takvim için veri kaynağı yapılandırılmadı." in source
-    assert "useQuery(" not in source
+    assert "allowed ? <CalendarReleases" in source
+    assert "enabled: !invalid" in source
+    assert "event.source" in source
+    assert "verified_on" in source
 
 
 def test_api_client_normalizes_public_base_urls():

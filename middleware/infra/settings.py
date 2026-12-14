@@ -6,7 +6,7 @@ from functools import cached_property
 from typing import Any
 from urllib.parse import urlparse
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from middleware.domain.enums import BrokerName, ExecutionMode
@@ -31,6 +31,7 @@ class MiddlewareSettings(BaseSettings):
     broker_name: BrokerName = BrokerName.BINANCE_SPOT
     inventory_account_id: str | None = None
     webhook_auth_token: str | None = None
+    webhook_signing_secret: SecretStr | None = Field(default=None, min_length=32)
     require_webhook_auth: bool = True
     allow_admin_endpoints: bool = True
     admin_auth_token: str | None = None

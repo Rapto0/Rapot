@@ -5,7 +5,7 @@ All environment variables should be read from this module.
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,7 +25,13 @@ class Settings(BaseSettings):
 
     # ==================== CRYPTOPANIC ====================
     cryptopanic_api_key: str | None = Field(None, description="CryptoPanic API Key")
-    finnhub_api_key: str | None = Field(None, description="Finnhub API key")
+    finnhub_api_key: SecretStr | None = Field(
+        None, description="Optional Finnhub economic calendar"
+    )
+    twelvedata_api_key: SecretStr | None = Field(
+        None, description="Optional Twelve Data XIST daily history"
+    )
+    eodhd_api_key: SecretStr | None = Field(None, description="Optional EODHD XIST daily history")
 
     # ==================== DATABASE ====================
     database_url: str | None = Field(None, description="Full DB URL (optional)")

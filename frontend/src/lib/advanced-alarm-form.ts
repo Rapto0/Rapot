@@ -45,7 +45,7 @@ export function parseAlarmSymbols(bist: string, crypto: string): AlarmSymbol[] {
     for (const [raw, market] of [[bist, "BIST"], [crypto, "Kripto"]] as const) {
         for (const token of raw.toUpperCase().split(/[\s,;]+/).filter(Boolean)) {
             const symbol = market === "BIST" ? token.replace(/\.IS$/, "") : token
-            if (!(market === "BIST" ? /^[A-Z0-9]{1,20}$/ : /^[A-Z0-9]{2,20}USDT$/).test(symbol)) throw new Error(`Geçersiz sembol: ${token}. Kripto için Binance USDT çifti kullanın.`)
+            if (!(market === "BIST" ? /^[A-Z0-9]{1,20}$/ : /^[A-Z0-9]{1,20}USDT$/).test(symbol)) throw new Error(`Geçersiz sembol: ${token}. Kripto için Binance USDT çifti kullanın.`)
             const key = `${market}:${symbol}`
             if (!seen.has(key)) { seen.add(key); rows.push({ symbol, market_type: market }) }
         }

@@ -10,11 +10,40 @@ export interface ApiTrade {
     created_at: string | null;
 }
 
+export type TradeCurrency = 'TRY' | 'USDT';
+
+export interface ApiOpenTradeExposure {
+    currency: TradeCurrency | null;
+    symbol: string | null;
+    positions: number;
+    priceable: number;
+    net_quantity: number | null;
+    net_cost: number | null;
+}
+
+export interface TradePnlPoint { time: number; pnl: number | null }
+export interface TradeSymbolPnl { symbol: string; pnl: number | null; trades: number }
+export interface TradeCurrencyAnalytics {
+    closed_trades: number;
+    measured_trades: number;
+    dated_trades: number;
+    chart_pnl: number | null;
+    max_drawdown: number | null;
+    drawdown_at: number | null;
+    curve: TradePnlPoint[];
+    symbols: TradeSymbolPnl[];
+}
+export interface ApiTradeAnalytics {
+    currencies: Record<TradeCurrency, TradeCurrencyAnalytics>;
+    unclassified_trades: number;
+}
+
 export interface ApiStats {
     total_trades: number;
     open_trades: number;
     closed_trades?: number | null;
     total_pnl: number;
+    realized_pnl_by_currency?: Partial<Record<TradeCurrency, number | null>>;
     win_rate: number;
 }
 
@@ -43,6 +72,11 @@ export interface ApiAIAnalysis {
     latency_ms?: number | null;
     error_code?: string | null;
     created_at: string | null;
+}
+
+export interface ApiAIAnalysisDetail extends ApiAIAnalysis {
+    structured_analysis?: ApiStructuredAnalysis | null;
+    archived_timeframes?: ApiStrategyInspectorTimeframe[];
 }
 
 export interface ApiHealth {
@@ -139,6 +173,7 @@ export interface VolumeQuality {
 }
 
 export interface MarketSourceMetadata {
+    entitlement?: 'LIVE' | 'DELAYED_15M' | 'EOD' | 'UNCONFIGURED';
     source?: string | null;
     provider_time?: string | null;
     received_at?: string | null;
@@ -212,6 +247,7 @@ export interface AnalysesParams {
     symbol?: string;
     market_type?: string;
     limit?: number;
+    manual_only?: boolean;
 }
 
 export interface StructuredAIAnalysisResponse {

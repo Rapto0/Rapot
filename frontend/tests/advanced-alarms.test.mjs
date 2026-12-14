@@ -21,9 +21,48 @@ const listHelpers = load('../src/lib/server-watchlists.ts');
 const customPresets = load('../src/lib/custom-indicator-presets.ts');
 const alarmEventFeed = fetchAdvancedEvents => load('../src/lib/advanced-alarm-events.ts', {
   '@/lib/api/advanced-alarms-api': { fetchAdvancedEvents },
+  '@/lib/chart-route': load('../src/lib/chart-route.ts'),
 });
 const eventRow = (id, delivery_status = 'not_requested') => ({
   id, delivery_status, rule_name: 'Örnek alarm', symbol: 'THYAO', value: 310,
+});
+
+test('live notifications coalesce history catch-up, deduplicate toasts and drop obsolete session work', async () => {
+  const calls = [], messages = [], timers = new Map();
+  let receive, ready, cleanup, timer = 0;
+  const feed = { watchAlarms(onNotice, onReady) {
+    receive = onNotice; ready = onReady;
+    return () => calls.push(['released']);
+  } };
+  const queryClient = {
+    getQueryState: () => ({ fetchStatus: 'idle' }), getQueryData: () => undefined,
+    invalidateQueries: async filter => calls.push(['invalidate', plain(filter)]),
+    refetchQueries: async filter => calls.push(['incremental', plain(filter)]),
+  };
+  const { AlarmLiveNotifications } = load('../src/components/alarms/alarm-live-notifications.tsx', {
+    react: { useContext: () => feed, useEffect: fn => { cleanup = fn(); } },
+    '@tanstack/react-query': { useQueryClient: () => queryClient },
+    '@/components/ui/toast': { useToast: () => ({ addToast: toast => messages.push(plain(toast)) }) },
+    '@/lib/advanced-alarm-events': alarmEventFeed(() => {}),
+    '@/lib/hooks/use-binance-ticker': { BinanceTickerContext: {} },
+    '@/lib/hooks/use-session': { useSession: () => ({ user: { is_admin: true, username: 'tester' }, expiresAt: 123 }) },
+    '@/lib/alarm-sound': { enableAlarmSoundOnInteraction: () => () => {}, playAlarmSound: () => {} },
+  }, { window: { setTimeout(fn) { timers.set(++timer, fn); return timer; }, clearTimeout(id) { timers.delete(id); } } });
+  AlarmLiveNotifications();
+  ready();
+  const event = { id: 1, rule_name: 'Fiyat eşiği', symbol: 'BTCUSDT', market: 'Kripto', timeframe: '4h', refresh_history: false };
+  receive(event);
+  receive(event);
+  assert.equal(timers.size, 1);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].link.href, '/chart?symbol=BTCUSDT&market=Kripto&timeframe=4h');
+  const flush = [...timers.values()][0]; timers.clear(); flush();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls[0], ['invalidate', { exact: true, queryKey: ['advanced-alarm-events', 'tester', 123] }]);
+  receive({ ...event, id: 2 });
+  cleanup();
+  assert.equal(timers.size, 0);
+  assert.deepEqual(calls.at(-1), ['released']);
 });
 
 test('advanced transport retains auth core, cancellation, revisions and escaped identifiers', async () => {
@@ -171,6 +210,9 @@ function harness({ allowed = true, ruleRows = [], listRows = [], localLists = []
     'lucide-react': Object.fromEntries(['Activity', 'Bell', 'List', 'Pencil', 'Plus', 'RefreshCw', 'Trash2'].map(x => [x, 'svg'])),
     '@/components/ui/action-dialog': { ActionDialog: 'dialog' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/input': { Input: 'input' }, '@/components/ui/page-shell': { PageShell: 'main' }, '@/components/ui/select': { Select: 'select' },
     '@/components/alarms/condition-builder': { ConditionBuilder: 'condition-builder' },
+    '@/components/alarms/alarm-symbol-picker': { AlarmSymbolPicker: 'alarm-symbol-picker' },
+    '@/components/alarms/alarm-sound-setting': { AlarmSoundSetting: 'alarm-sound-setting' },
+    '@/components/alarms/alarm-simulation-panel': { AlarmSimulationPanel: 'alarm-simulation-panel' },
     '@/components/dashboard/bist-session-status': { BistSessionStatus: () => null },
     '@/lib/hooks/use-session': { useSession: () => allowed ? { user: { username: 'admin', is_admin: true }, expiresAt: 1000 } : null },
     '@/lib/api/core': { ApiError: class ApiError extends Error {} },
@@ -312,7 +354,7 @@ test('UI reports measured backlog and quote coverage instead of claiming all dat
   const streamQueries = view.queries.filter(q => ['advanced-alarm-status', 'advanced-alarm-events'].includes(q.queryKey[0]));
   assert.ok(streamQueries.every(q => q.refetchInterval === 5000 && q.refetchIntervalInBackground === false));
   assert.ok(view.queries.every(q => q.refetchIntervalInBackground === false));
-  assert.match(view.text(), /5 saniyede bir kontrol/);
+  assert.equal(view.queries.find(query => query.queryKey[0] === 'advanced-alarm-events').refetchInterval, 5_000);
   assert.equal(view.requests.length, 0);
 });
 
@@ -362,7 +404,7 @@ test('saving is explicit and never silently enables Telegram', async () => {
   view.elements().find(e => e.type === 'button' && text(e).includes('Yeni alarm')).props.onClick(); view.render();
   const labelInput = label => allElements(view.elements().find(e => e.type === 'label' && text(e).startsWith(label))).find(e => e.type === 'input');
   labelInput('Alarm adı').props.onChange({ target: { value: 'Fiyat geçişi' } }); view.render();
-  labelInput('BIST sembolleri').props.onChange({ target: { value: 'THYAO' } }); view.render();
+  view.elements().find(e => e.type === 'alarm-symbol-picker' && e.props.market === 'BIST').props.onChange('THYAO'); view.render();
   assert.equal(view.requests.length, 0);
   await view.elements().find(e => e.type === 'form').props.onSubmit({ preventDefault() {} }); view.render();
   assert.equal(view.requests[0].name, 'saveAdvancedAlarm');
@@ -522,15 +564,15 @@ test('adding a fetched universe is explicit and draft-only; empty or failed resp
   const view = harness({ localLists: [local], searchParams: '?watchlist=old', symbolLoader: async name => ({ symbols: name === 'fetchBistSymbols' ? ['THYAO', 'GARAN'] : ['BTCUSDT', 'ETHUSDT'] }) });
   assert.equal(view.requests.length, 0);
   await view.elements().find(e => e.type === 'button' && text(e) === 'BIST hisselerini ekle').props.onClick(); view.render();
-  assert.equal(view.elements().find(e => e.type === 'textarea').props.value, 'THYAO, GARAN');
+  assert.equal(view.elements().find(e => e.type === 'alarm-symbol-picker' && e.props.market === 'BIST').props.value, 'THYAO, GARAN');
   await view.elements().find(e => e.type === 'button' && text(e) === 'Binance USDT çiftlerini ekle').props.onClick(); view.render();
-  assert.ok(view.elements().some(e => e.type === 'input' && e.props.value === 'BTCUSDT, ETHUSDT'));
+  assert.ok(view.elements().some(e => e.type === 'alarm-symbol-picker' && e.props.market === 'Kripto' && e.props.value === 'BTCUSDT, ETHUSDT'));
   assert.deepEqual(view.requests.map(x => x.name), ['fetchBistSymbols', 'fetchCryptoSymbols']);
   assert.match(view.text(), /anlık bir liste kopyası/);
   for (const loader of [async () => ({ symbols: [] }), async () => { throw new Error('private provider message'); }]) {
     const failed = harness({ localLists: [local], searchParams: '?watchlist=old', symbolLoader: loader });
     await failed.elements().find(e => e.type === 'button' && text(e) === 'BIST hisselerini ekle').props.onClick(); failed.render();
-    assert.equal(failed.elements().find(e => e.type === 'textarea').props.value, 'THYAO');
+    assert.equal(failed.elements().find(e => e.type === 'alarm-symbol-picker' && e.props.market === 'BIST').props.value, 'THYAO');
     assert.match(failed.text(), /Mevcut girişler korundu/);
     assert.doesNotMatch(failed.text(), /private provider message/);
     assert.equal(failed.requests.length, 1);

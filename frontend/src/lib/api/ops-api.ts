@@ -1,5 +1,7 @@
 import { API_BASE_URL, ApiError, fetchApi } from './core';
+import { isDegradedApiHealth } from '../health-status';
 import type { RsiSnapshot, RsiTimeframe, TrackerMarket } from '../rsi-tracker';
+import type { ScreenerRequest, ScreenerResult } from '../market-screener';
 import type {
     ApiHealth,
     ApiStrategyInspector,
@@ -9,7 +11,10 @@ import type {
 } from './types';
 
 export async function fetchHealth(signal?: AbortSignal): Promise<ApiHealth> {
-    return fetchApi<ApiHealth>(`${API_BASE_URL}/health`, { signal });
+    return fetchApi<ApiHealth>(`${API_BASE_URL}/health`, {
+        signal,
+        acceptErrorResponse: (status, payload) => status === 503 && isDegradedApiHealth(payload),
+    });
 }
 
 export async function fetchBistSymbols(signal?: AbortSignal): Promise<SymbolsResponse> {
@@ -18,6 +23,10 @@ export async function fetchBistSymbols(signal?: AbortSignal): Promise<SymbolsRes
 
 export async function fetchCryptoSymbols(signal?: AbortSignal): Promise<SymbolsResponse> {
     return fetchApi<SymbolsResponse>(`${API_BASE_URL}/symbols/crypto`, { signal });
+}
+
+export function fetchMarketScreener(payload: ScreenerRequest, signal?: AbortSignal): Promise<ScreenerResult> {
+    return fetchApi(`${API_BASE_URL}/market/screener`, { method: 'POST', body: JSON.stringify(payload), signal });
 }
 
 export async function fetchRsiSnapshot(
@@ -37,12 +46,27 @@ export async function fetchRsiSnapshot(
     }
 }
 
-export async function fetchLogs(limit: number = 50): Promise<LogEntry[]> {
-    return fetchApi<LogEntry[]>(`${API_BASE_URL}/logs?limit=${limit}`);
+export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
+
+export async function fetchLogPage({ limit = 50, level, before, signal }: {
+    limit?: number;
+    level?: LogLevel;
+    before?: string;
+    signal?: AbortSignal;
+}) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (level) params.set('level', level);
+    if (before) params.set('before', before);
+    let nextCursor: string | null = null;
+    const entries = await fetchApi<LogEntry[]>(`${API_BASE_URL}/logs?${params}`, {
+        signal,
+        onResponseHeaders: headers => { nextCursor = headers.get('X-Next-Log-Cursor'); },
+    });
+    return { entries, nextCursor };
 }
 
 export async function fetchStrategyInspector(
-    params: StrategyInspectorParams
+    params: StrategyInspectorParams, signal?: AbortSignal,
 ): Promise<ApiStrategyInspector> {
     const searchParams = new URLSearchParams();
     searchParams.set('symbol', params.symbol);
@@ -52,6 +76,6 @@ export async function fetchStrategyInspector(
     }
 
     return fetchApi<ApiStrategyInspector>(
-        `${API_BASE_URL}/ops/strategy-inspector?${searchParams.toString()}`
+        `${API_BASE_URL}/ops/strategy-inspector?${searchParams.toString()}`, { signal }
     );
 }

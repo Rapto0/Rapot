@@ -1,7 +1,8 @@
 ﻿"use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
+import { TradeAnalytics } from "@/components/trades/trade-analytics"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { PageShell } from "@/components/ui/page-shell"
@@ -16,17 +17,17 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useSession } from "@/lib/hooks/use-session"
-import { TRADE_HISTORY_LIMIT, useTrades, useTradeStats } from "@/lib/hooks/use-trades"
+import { TRADE_HISTORY_LIMIT, useOpenTradeExposure, useTradeAnalytics, useTrades, useTradeStats } from "@/lib/hooks/use-trades"
+import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
 import { ApiError } from "@/lib/api/core"
+import type { TradeCurrency } from "@/lib/api/types"
 import { formatDate, cn } from "@/lib/utils"
-import { formatMetric, formatMetricPercent, formatTradePrice, metricTextClass, metricTone } from "@/lib/metric-display"
+import { formatMetric, formatMetricPercent, metricTextClass, metricTone } from "@/lib/metric-display"
+import { readTradeQuote, valueOpenExposure, valueOpenTrade } from "@/lib/trade-valuation"
 import { EmptyState } from "@/components/shared/error-boundary"
-import { ArrowUpRight, Download, History, RefreshCw, Search } from "lucide-react"
+import { History, RefreshCw } from "lucide-react"
 
 type StatusFilter = "all" | "OPEN" | "CLOSED" | "CANCELLED"
-type MarketFilter = "all" | "BIST" | "Kripto"
-type DirectionFilter = "all" | "BUY" | "SELL"
-type TradeSortKey = "date_desc" | "date_asc" | "pnl_desc" | "pnl_asc" | "pct_desc" | "pct_asc"
 
 const STATUS_OPTIONS = [
   { value: "all", label: "Tümü" },
@@ -35,113 +36,89 @@ const STATUS_OPTIONS = [
   { value: "CANCELLED", label: "İptal" },
 ] as const satisfies readonly FilterChipOption<StatusFilter>[]
 
-const MARKET_OPTIONS = [
-  { value: "all", label: "Tümü" },
-  { value: "BIST", label: "BIST" },
-  { value: "Kripto", label: "Kripto" },
-] as const satisfies readonly FilterChipOption<MarketFilter>[]
+const tradeSorts = [
+  ["date_desc", "Yeni kayıtlar"], ["date_asc", "Eski kayıtlar"],
+  ["pnl_desc", "PnL azalan"], ["pnl_asc", "PnL artan"],
+  ["pct_desc", "PnL % azalan"], ["pct_asc", "PnL % artan"],
+] as const
+const csvCell = (value: unknown) => {
+  const raw = String(value ?? "")
+  const bounded = typeof value !== "number" && /^\s*[=+@-]|^[\t\r]/.test(raw) ? "'" + raw : raw
+  return '"' + bounded.replaceAll('"', '""') + '"'
+}
 
-const DIRECTION_OPTIONS = [
-  { value: "all", label: "Tümü" },
-  { value: "BUY", label: "AL" },
-  { value: "SELL", label: "SAT" },
-] as const satisfies readonly FilterChipOption<DirectionFilter>[]
+const CURRENCIES = ["TRY", "USDT"] as const
+const PRICE_TIME = new Intl.DateTimeFormat("tr-TR", { timeStyle: "medium", timeZone: "Europe/Istanbul" })
 
-const csvSafeCell = (value: unknown): string => {
-  const raw = value == null ? "" : String(value)
-  const guarded = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
-  return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded
+function amountLabel(value: number | null | undefined, currency: TradeCurrency | null, decimals = 2, signed = false) {
+  const formatted = formatMetric(value, decimals, signed)
+  return formatted === "—" || !currency ? formatted : `${formatted} ${currency}`
 }
 
 export default function TradesPage() {
   const session = useSession()
   const allowed = Boolean(session?.user.is_admin && !session.user.disabled)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
-  const [marketFilter, setMarketFilter] = useState<MarketFilter>("all")
-  const [directionFilter, setDirectionFilter] = useState<DirectionFilter>("all")
-  const [symbolQuery, setSymbolQuery] = useState("")
-  const [sortKey, setSortKey] = useState<TradeSortKey>("date_desc")
+  const [market, setMarket] = useState("")
+  const [direction, setDirection] = useState("")
+  const [search, setSearch] = useState("")
+  const [sort, setSort] = useState<(typeof tradeSorts)[number][0]>("date_desc")
+  const [now, setNow] = useState(Date.now)
 
   const { data: trades, isLoading, isError, error, refetch, isFetching, dataUpdatedAt } = useTrades({ status: statusFilter })
   const statsQuery = useTradeStats()
   const stats = statsQuery.data
+  const exposureQuery = useOpenTradeExposure()
+  const analyticsQuery = useTradeAnalytics()
 
   const accessDenied = error instanceof ApiError && (error.status === 401 || error.status === 403)
-  const rawRows = useMemo(() => (accessDenied ? [] : trades ?? []), [accessDenied, trades])
-
-  const rows = useMemo(() => {
-    const query = symbolQuery.trim().toUpperCase()
-    const filtered = rawRows.filter((item) => {
-      if (marketFilter !== "all" && item.marketType !== marketFilter) return false
-      if (directionFilter !== "all" && item.direction !== directionFilter) return false
-      if (query && !item.symbol.toUpperCase().includes(query)) return false
-      return true
+  const rows = allowed && !accessDenied ? trades : undefined
+  const shown = useMemo(() => {
+    const needle = search.trim().toUpperCase()
+    const filtered = (rows ?? []).filter(row => (!market || row.marketType === market) &&
+      (!direction || row.direction === direction) && row.symbol.toUpperCase().includes(needle))
+    const descending = sort.endsWith("_desc")
+    return filtered.sort((a, b) => {
+      const orders = (row: typeof a) => sort.startsWith("date_") ? Date.parse(row.createdAt ?? "") :
+        sort.startsWith("pct_") ? row.pnlPercent : row.pnl
+      const left = orders(a)
+      const right = orders(b)
+      if (left == null || !Number.isFinite(left)) return right == null || !Number.isFinite(right) ? 0 : 1
+      if (right == null || !Number.isFinite(right)) return -1
+      return descending ? right - left : left - right
     })
+  }, [rows, market, direction, search, sort])
+  const groups = allowed && !accessDenied && !exposureQuery.isError ? exposureQuery.data : undefined
+  const symbols = useMemo(() => {
+    const selected = new Set<string>()
+    for (const group of groups ?? []) if (group.symbol && group.priceable) selected.add(group.symbol)
+    for (const trade of rows ?? []) if (trade.status === "OPEN" && trade.pricingSymbol) selected.add(trade.pricingSymbol)
+    return [...selected]
+  }, [groups, rows])
+  const crypto = useBinanceTickerFeed(symbols, { paused: !allowed || accessDenied, flushIntervalMs: 1000, firstFlushMs: 0 })
+  const live = useMemo(() => groups ? valueOpenExposure(groups, crypto, now) : undefined, [groups, crypto, now])
 
-    if (sortKey === "date_desc") return filtered
-    const copy = [...filtered]
-    copy.sort((a, b) => {
-      if (sortKey === "date_asc") {
-        const ta = a.createdAt ? Date.parse(a.createdAt) : Number.POSITIVE_INFINITY
-        const tb = b.createdAt ? Date.parse(b.createdAt) : Number.POSITIVE_INFINITY
-        return ta - tb
-      }
-      const field = sortKey.startsWith("pnl_") ? "pnl" : "pnlPercent"
-      const va = a[field]
-      const vb = b[field]
-      if (va === null && vb === null) return 0
-      if (va === null) return 1
-      if (vb === null) return -1
-      return sortKey.endsWith("_desc") ? vb - va : va - vb
-    })
-    return copy
-  }, [rawRows, marketFilter, directionFilter, symbolQuery, sortKey])
+  useEffect(() => {
+    if (!symbols.length) return
+    const timer = window.setInterval(() => setNow(Date.now()), 5_000)
+    return () => window.clearInterval(timer)
+  }, [symbols.length])
 
-  const viewCounts = useMemo(() => {
-    let profitable = 0
-    let losing = 0
-    for (const item of rows) {
-      if (typeof item.pnl === "number" && Number.isFinite(item.pnl)) {
-        if (item.pnl > 0) profitable++
-        else if (item.pnl < 0) losing++
-      }
+  function exportTrades() {
+    const lines = [["Sembol", "Piyasa", "Yön", "Durum", "Para birimi", "Giriş", "Son fiyat",
+      "Miktar", "Gerçekleşmiş PnL", "Gerçekleşmemiş PnL", "Tarih"].map(csvCell).join(",")]
+    for (const trade of shown) {
+      const quote = trade.status === "OPEN" && trade.pricingSymbol ? readTradeQuote(crypto, trade.pricingSymbol, now) : null
+      const value = isError ? null : valueOpenTrade(trade, quote)
+      lines.push([trade.symbol, trade.marketType, trade.direction, trade.status, trade.currency, trade.entryPrice,
+        quote?.price ?? trade.currentPrice, trade.quantity, trade.pnl, value?.amount, trade.createdAt].map(csvCell).join(","))
     }
-    return { profitable, losing }
-  }, [rows])
-
-  const ribbon = useMemo(() => {
-    return {
-      totalPnl: stats?.totalPnL,
-      open: stats?.open,
-      closed: stats?.closed,
-      winRate: stats?.winRate,
-    }
-  }, [stats])
-
-  const exportCsv = () => {
-    if (!rows.length) return
-    const header = "ID,Sembol,Piyasa,Yön,Giriş Fiyatı,Canlı Fiyat,Miktar,Gerçekleşmiş PnL,PnL %,Durum,Tarih"
-    const lines = rows.map((item) => [
-      csvSafeCell(item.id),
-      csvSafeCell(item.symbol),
-      csvSafeCell(item.marketType),
-      csvSafeCell(item.direction === "BUY" ? "AL" : item.direction === "SELL" ? "SAT" : ""),
-      csvSafeCell(item.entryPrice ?? ""),
-      csvSafeCell(item.currentPrice ?? ""),
-      csvSafeCell(item.quantity ?? ""),
-      csvSafeCell(item.pnl ?? ""),
-      csvSafeCell(item.pnlPercent !== null ? item.pnlPercent.toFixed(2) : ""),
-      csvSafeCell(item.status === "OPEN" ? "Açık" : item.status === "CLOSED" ? "Kapalı" : item.status === "CANCELLED" ? "İptal" : "Bilinmiyor"),
-      csvSafeCell(item.createdAt ? formatDate(item.createdAt) : ""),
-    ].join(","))
-    const csv = "\uFEFF" + [header, ...lines].join("\r\n")
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = "rapot-islem-gecmisi.csv"
-    anchor.click()
-    URL.revokeObjectURL(url)
+    const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }))
+    const link = document.createElement("a")
+    link.href = url
+    link.download = "rapot-islem-gecmisi.csv"
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   if (!allowed || accessDenied) {
@@ -149,18 +126,13 @@ export default function TradesPage() {
       <PageShell
         label="İşlemler"
         title="İşlem geçmişi"
-        description="PnL yalnız kapanmış işlemler için kayıtlıdır. Toplam, işlemlerin kendi para birimlerini toplar; döviz dönüşümü içermez."
+        description="Açık pozisyonlar ve kapanmış işlem kayıtları."
       >
-        <section className="terminal-panel max-w-lg space-y-3 rounded-sm p-5">
+        <section className="space-y-3 border border-border bg-surface p-5">
           <p className="text-sm text-muted-foreground">
-            {session && !(error instanceof ApiError && error.status === 401)
-              ? "İşlem geçmişi için yönetici yetkisi gerekiyor."
-              : "İşlem geçmişini görmek için yönetici hesabınızla giriş yapın."}
+            {session && !(error instanceof ApiError && error.status === 401) ? "İşlem geçmişi için yönetici yetkisi gerekiyor." : "İşlem geçmişini görmek için yönetici hesabınızla giriş yapın."}
           </p>
-          <Link
-            href="/login?next=%2Ftrades"
-            className="inline-flex min-h-10 items-center rounded-sm border border-brand/50 bg-brand/15 px-4 text-xs font-semibold text-foreground transition-colors hover:bg-brand/25"
-          >
+          <Link href="/login?next=%2Ftrades" className="inline-flex min-h-11 items-center rounded-sm border border-border px-4 text-sm hover:bg-raised">
             Giriş yap
           </Link>
         </section>
@@ -172,106 +144,90 @@ export default function TradesPage() {
     <PageShell
       label="İşlemler"
       title="İşlem geçmişi"
-      description="PnL yalnız kapanmış işlemler için kayıtlıdır. Toplam, işlemlerin kendi para birimlerini toplar; döviz dönüşümü içermez."
+      description="Açık kripto pozisyonları Binance Spot fiyatlarıyla değerlenir. Kâr ve zarar işlem para biriminde gösterilir."
       actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" className="min-h-9 gap-1.5" disabled={!rows.length} onClick={exportCsv}>
-            <Download className="h-3.5 w-3.5" />
-            CSV indir
-          </Button>
-          <Button
-            type="button"
-            variant="brand"
-            size="sm"
-            className="min-h-9 gap-1.5"
-            onClick={() => void Promise.all([refetch(), statsQuery.refetch()])}
-            disabled={isFetching || statsQuery.isFetching}
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
-            Yenile
-          </Button>
-        </div>
+        <Button type="button" variant="outline" size="sm" className="min-h-11 gap-1.5" onClick={() => {
+          if (symbols.length && crypto.status !== "connected") crypto.reconnect()
+          void Promise.all([refetch(), statsQuery.refetch(), exposureQuery.refetch(), analyticsQuery.refetch()])
+        }} disabled={isFetching || statsQuery.isFetching || exposureQuery.isFetching || analyticsQuery.isFetching}>
+          <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
+          Yenile
+        </Button>
       }
     >
       <KpiRibbon
+        columnsClassName="grid-cols-3"
         items={[
-          {
-            label: "Gerçekleşmiş PnL",
-            value: formatMetric(ribbon.totalPnl, 2, true),
-            tone: metricTone(ribbon.totalPnl),
-          },
-          { label: "Açık", value: formatMetric(ribbon.open, 0), tone: "brand" },
-          { label: "Kapalı", value: formatMetric(ribbon.closed, 0) },
+          { label: "Açık", value: formatMetric(stats?.open, 0) },
+          { label: "Kapalı", value: formatMetric(stats?.closed, 0) },
           {
             label: "Kazanma Oranı",
-            value: formatMetricPercent(ribbon.winRate, 1),
-            tone: metricTone(ribbon.winRate, 50),
+            value: formatMetricPercent(stats?.winRate, 1),
+            tone: metricTone(stats?.winRate, 50),
           },
         ]}
       />
       {statsQuery.isError && <p role="status" className="text-xs text-warning">İşlem özeti yenilenemedi.</p>}
+      <section aria-label="Para birimine göre kâr ve zarar" className="grid gap-3 sm:grid-cols-2">
+        {CURRENCIES.map(currency => {
+          const current = live?.totals[currency]
+          const realized = stats?.realizedPnL[currency]
+          return <article key={currency} className="min-w-0 space-y-3 border border-border bg-surface p-4">
+            <h2 className="text-sm font-semibold text-foreground">{currency}</h2>
+            <dl className="grid grid-cols-2 gap-3">
+              <div className="min-w-0">
+                <dt className="text-xs text-muted-foreground">Gerçekleşmiş PnL</dt>
+                <dd className={cn("mono-numbers break-words text-base font-semibold", metricTextClass(realized))}>{amountLabel(realized, currency, 2, true)}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-xs text-muted-foreground">Gerçekleşmemiş PnL</dt>
+                <dd className={cn("mono-numbers break-words text-base font-semibold", metricTextClass(current?.amount))}>{amountLabel(current?.amount, currency, 2, true)}</dd>
+              </div>
+            </dl>
+            {current && <p className="text-xs text-muted-foreground">
+              {current.positions === 0 ? "Açık pozisyon yok" : `${current.valued} / ${current.positions} açık pozisyon değerlendirildi`}
+            </p>}
+          </article>
+        })}
+      </section>
+      {exposureQuery.isError && <p role="status" className="text-xs text-warning">Açık pozisyon toplamları yüklenemedi.</p>}
+      {!!live?.unsupported && <p className="text-xs text-muted-foreground">{live.unsupported} açık pozisyonun para birimi TRY veya USDT olarak belirlenemedi.</p>}
 
-      <section className="terminal-panel space-y-3 rounded-sm p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4">
-            <FilterChips label="Durum" options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
-            <FilterChips label="Piyasa" options={MARKET_OPTIONS} value={marketFilter} onChange={setMarketFilter} />
-            <FilterChips label="Yön" options={DIRECTION_OPTIONS} value={directionFilter} onChange={setDirectionFilter} />
-          </div>
+      <TradeAnalytics data={analyticsQuery.data} isError={analyticsQuery.isError} />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="search"
-                aria-label="İşlemlerde sembol ara"
-                value={symbolQuery}
-                onChange={(event) => setSymbolQuery(event.target.value)}
-                placeholder="Sembol filtrele…"
-                className="h-9 w-44 rounded-sm border border-border bg-base pl-8 pr-2.5 font-mono text-xs uppercase text-foreground focus-visible:border-brand focus-visible:outline-none"
-              />
-            </div>
-
-            <select
-              aria-label="İşlem sıralaması"
-              value={sortKey}
-              onChange={(event) => setSortKey(event.target.value as TradeSortKey)}
-              className="h-9 rounded-sm border border-border bg-base px-2.5 text-xs text-foreground focus-visible:border-brand focus-visible:outline-none"
-            >
-              <option value="date_desc">Tarih: En yeni</option>
-              <option value="date_asc">Tarih: En eski</option>
-              <option value="pnl_desc">PnL: Yüksek → Düşük</option>
-              <option value="pnl_asc">PnL: Düşük → Yüksek</option>
-              <option value="pct_desc">PnL %: Yüksek → Düşük</option>
-              <option value="pct_asc">PnL %: Düşük → Yüksek</option>
-            </select>
-          </div>
+      <section className="border border-border bg-surface p-3">
+        <FilterChips
+          label="Durum"
+          options={STATUS_OPTIONS}
+          value={statusFilter}
+          onChange={setStatusFilter}
+        />
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <input type="search" className="min-h-10 rounded-sm border border-border bg-base px-2 text-sm" aria-label="Sembol ara"
+            placeholder="Sembol ara" value={search} onChange={event => setSearch(event.target.value)} />
+          <select className="min-h-10 rounded-sm border border-border bg-base px-2 text-sm" aria-label="Piyasa"
+            value={market} onChange={event => setMarket(event.target.value)}>
+            <option value="">Tüm piyasalar</option><option>BIST</option><option>Kripto</option>
+          </select>
+          <select className="min-h-10 rounded-sm border border-border bg-base px-2 text-sm" aria-label="Yön"
+            value={direction} onChange={event => setDirection(event.target.value)}>
+            <option value="">Her iki yön</option><option value="BUY">Alış</option><option value="SELL">Satış</option>
+          </select>
+          <select className="min-h-10 rounded-sm border border-border bg-base px-2 text-sm" aria-label="Sıralama"
+            value={sort} onChange={event => setSort(event.target.value as typeof sort)}>
+            {tradeSorts.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+          </select>
         </div>
       </section>
 
-      <section className="terminal-panel overflow-hidden rounded-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-raised/40 px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="label-uppercase">Kayıtlar</span>
-            <span className="mono-numbers rounded-sm border border-border bg-base px-2 py-0.5 text-[11px] text-muted-foreground">
-              {rows.length} görünür
-            </span>
-            {viewCounts.profitable > 0 && (
-              <span className="mono-numbers text-[11px] text-profit">+{viewCounts.profitable} kârlı</span>
-            )}
-            {viewCounts.losing > 0 && (
-              <span className="mono-numbers text-[11px] text-loss">{viewCounts.losing} zararlı</span>
-            )}
-          </div>
-          {dataUpdatedAt > 0 && (
-            <span className="mono-numbers text-xs text-muted-foreground">
-              En yeni {TRADE_HISTORY_LIMIT} kayıt · Son alım{" "}
-              {new Date(dataUpdatedAt).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}
-            </span>
-          )}
+      <section className="border border-border bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+          <span className="label-uppercase">Kayıtlar · {shown.length} · {shown.filter(row => (row.pnl ?? 0) > 0).length} kârlı · {shown.filter(row => (row.pnl ?? 0) < 0).length} zararlı</span>
+          <Button type="button" variant="outline" size="sm" disabled={!shown.length} onClick={exportTrades}>CSV indir</Button>
+          {dataUpdatedAt > 0 && <span className="text-xs text-muted-foreground">En yeni {TRADE_HISTORY_LIMIT} kayıt · Son alım {new Date(dataUpdatedAt).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}</span>}
         </div>
 
-        <Table>
+        <Table className="min-w-[900px]">
           <TableHeader>
             <TableRow>
               <TableHead>Sembol</TableHead>
@@ -281,6 +237,7 @@ export default function TradesPage() {
               <TableHead className="text-right">Canlı fiyat</TableHead>
               <TableHead className="text-right">Miktar</TableHead>
               <TableHead className="text-right">Gerçekleşmiş PnL</TableHead>
+              <TableHead className="text-right">Gerçekleşmemiş PnL</TableHead>
               <TableHead>Durum</TableHead>
               <TableHead className="text-right">Tarih</TableHead>
             </TableRow>
@@ -288,7 +245,7 @@ export default function TradesPage() {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={9} className="py-8 text-center text-xs text-muted-foreground">
+                <TableCell colSpan={10} className="py-8 text-center text-xs text-muted-foreground">
                   Yükleniyor...
                 </TableCell>
               </TableRow>
@@ -296,34 +253,26 @@ export default function TradesPage() {
 
             {isError ? (
               <TableRow>
-                <TableCell colSpan={9} className="py-8 text-center text-xs text-loss">
+                <TableCell colSpan={10} className="py-8 text-center text-xs text-loss">
                   {trades ? "İşlem listesi yenilenemedi. Son başarılı kayıtlar gösteriliyor." : "İşlem listesi yüklenemedi."}
                 </TableCell>
               </TableRow>
             ) : null}
 
-            {!isLoading && !isError && rows.length === 0 ? (
+            {!isLoading && !isError && !shown.length ? (
               <TableRow>
-                <TableCell colSpan={9}>
+                <TableCell colSpan={10}>
                   <EmptyState icon={History} title="İşlem bulunamadı" description="Seçili filtreye uygun kayıt yok." />
                 </TableCell>
               </TableRow>
             ) : null}
 
-            {rows.map((trade) => {
-              const chartMarket = trade.marketType === "Kripto" ? "Kripto" : "BIST"
+            {shown.map(trade => {
+              const quote = trade.status === "OPEN" && trade.pricingSymbol ? readTradeQuote(crypto, trade.pricingSymbol, now) : null
+              const valuation = isError ? null : valueOpenTrade(trade, quote)
               return (
-                <TableRow key={trade.id} className="hover:bg-raised/70">
-                  <TableCell className="font-mono font-semibold text-foreground">
-                    <Link
-                      href={`/chart?symbol=${encodeURIComponent(trade.symbol)}&market=${chartMarket}`}
-                      className="inline-flex items-center gap-1 underline-offset-4 hover:text-brand hover:underline"
-                      title={`${trade.symbol} grafiğini aç`}
-                    >
-                      <span>{trade.symbol}</span>
-                      <ArrowUpRight aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
-                    </Link>
-                  </TableCell>
+                <TableRow key={trade.id} className="hover:bg-raised">
+                  <TableCell className="font-semibold text-foreground"><Link href={`/chart?${new URLSearchParams({ symbol: trade.symbol, market: trade.marketType === "Kripto" ? "Kripto" : "BIST" })}`} className="underline-offset-4 hover:underline">{trade.symbol}</Link></TableCell>
                   <TableCell>
                     <Badge variant={trade.marketType === "BIST" ? "bist" : "crypto"}>{trade.marketType}</Badge>
                   </TableCell>
@@ -333,28 +282,33 @@ export default function TradesPage() {
                     </span>
                   </TableCell>
                   <TableCell className="mono-numbers text-right">
-                    {formatTradePrice(trade.entryPrice, trade.marketType, 4)}
+                    {amountLabel(trade.entryPrice, trade.currency, 4)}
                   </TableCell>
                   <TableCell className="mono-numbers text-right">
-                    {formatTradePrice(trade.currentPrice, trade.marketType, 4)}
+                    {amountLabel(quote?.price, trade.currency, 4)}
+                    {trade.status === "OPEN" && trade.pricingSymbol && <div className={cn("text-xs", quote?.live ? "text-muted-foreground" : "text-warning")}>
+                      {quote ? `${quote.live ? "Binance" : "Son kayıt"} · ${PRICE_TIME.format(quote.sourceAt)} TSİ` : "Fiyat bekleniyor"}
+                    </div>}
                   </TableCell>
                   <TableCell className="mono-numbers text-right">{formatMetric(trade.quantity, 4)}</TableCell>
                   <TableCell className="text-right">
-                    <div className={cn("mono-numbers font-medium", metricTextClass(trade.pnl))}>
-                      {trade.pnl === null ? "—" : `${trade.pnl >= 0 ? "+" : ""}${formatTradePrice(trade.pnl, trade.marketType)}`}
+                    <div className={cn("mono-numbers", metricTextClass(trade.pnl))}>
+                      {amountLabel(trade.pnl, trade.currency, 2, true)}
                     </div>
                     <div className={cn("mono-numbers text-[10px]", metricTextClass(trade.pnlPercent))}>
                       {formatMetricPercent(trade.pnlPercent, 2, true)}
                     </div>
                   </TableCell>
+                  <TableCell className="text-right">
+                    <div className={cn("mono-numbers", metricTextClass(valuation?.amount))}>{amountLabel(valuation?.amount, trade.currency, 2, true)}</div>
+                    {valuation && <div className={cn("mono-numbers text-[10px]", metricTextClass(valuation.percent))}>{formatMetricPercent(valuation.percent, 2, true)}</div>}
+                  </TableCell>
                   <TableCell>
-                    <Badge variant={trade.status === "OPEN" ? "brand" : trade.status === "CLOSED" ? "secondary" : "outline"}>
+                    <Badge variant={trade.status === "OPEN" ? "default" : "secondary"}>
                       {trade.status === "OPEN" ? "Açık" : trade.status === "CLOSED" ? "Kapalı" : trade.status === "CANCELLED" ? "İptal" : "Bilinmiyor"}
                     </Badge>
                   </TableCell>
-                  <TableCell className="mono-numbers text-right text-xs text-muted-foreground">
-                    {trade.createdAt ? formatDate(trade.createdAt) : "—"}
-                  </TableCell>
+                  <TableCell className="text-right text-xs text-muted-foreground">{trade.createdAt ? formatDate(trade.createdAt) : "—"}</TableCell>
                 </TableRow>
               )
             })}

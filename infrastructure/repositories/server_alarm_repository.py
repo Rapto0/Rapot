@@ -269,6 +269,7 @@ def record_evaluation(snapshot: dict, symbol: dict, result: dict) -> None:
         else:
             state.bar_time = bar
             state.matched = matched
+        notice = None
         if trigger:
             now = utc_now_naive()
             delivery_status = "pending" if rule.notify_telegram else "not_requested"
@@ -282,27 +283,43 @@ def record_evaluation(snapshot: dict, symbol: dict, result: dict) -> None:
                 if pending_count >= MAX_PENDING_DELIVERIES:
                     delivery_status = "failed"
                     delivery_error = "Telegram kuyruğu dolu; bu olay için gönderim yapılmadı."
-            session.add(
-                ServerAlarmEvent(
-                    rule_id=rule.id,
-                    revision=rule.revision,
-                    owner=rule.owner,
-                    rule_name=rule.name,
-                    **symbol,
-                    indicator=rule.indicator,
-                    timeframe=rule.timeframe,
-                    side=rule.side,
-                    value=float(result["value"]),
-                    bar_time=bar,
-                    created_at=now,
-                    delivery_status=delivery_status,
-                    delivery_error=delivery_error,
-                    next_attempt_at=now if delivery_status == "pending" else None,
-                    delivery_attempts=0,
-                )
+            record = ServerAlarmEvent(
+                rule_id=rule.id,
+                revision=rule.revision,
+                owner=rule.owner,
+                rule_name=rule.name,
+                **symbol,
+                indicator=rule.indicator,
+                timeframe=rule.timeframe,
+                side=rule.side,
+                value=float(result["value"]),
+                bar_time=bar,
+                created_at=now,
+                delivery_status=delivery_status,
+                delivery_error=delivery_error,
+                next_attempt_at=now if delivery_status == "pending" else None,
+                delivery_attempts=0,
+            )
+            session.add(record)
+            session.flush()
+            notice = (
+                rule.owner,
+                {
+                    "id": record.id,
+                    "engine": "legacy",
+                    "rule_id": rule.id,
+                    "symbol": record.symbol,
+                    "market": record.market_type,
+                    "timeframe": record.timeframe,
+                    "rule_name": rule.name,
+                },
             )
             rule.last_triggered_at = now
         session.commit()
+    if notice:
+        from application.services.alarm_notifications import publish
+
+        publish(*notice)
 
 
 def record_cycle_result(snapshot: dict, errors: list[str]) -> None:

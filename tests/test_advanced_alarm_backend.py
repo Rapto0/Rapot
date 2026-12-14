@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -139,6 +139,91 @@ def test_no_anonymous_or_regular_access(client, api_auth_users, path):
         {"sub": "user"}
     )
     assert client.get("/advanced-alarms" + path).status_code == 403
+
+
+def test_preview_replays_200_closed_bars_without_persisting_rule_or_event(client, engine):
+    _, hub = engine
+    start = 1_700_000_040
+    closes = [90] * 205 + [110, 115, 85, 120]
+    hub.history = Mock(
+        return_value={
+            "candles": [
+                {
+                    "time": start + 60 * i,
+                    "open": close,
+                    "high": close,
+                    "low": close,
+                    "close": close,
+                    "volume": 1,
+                }
+                for i, close in enumerate(closes)
+            ]
+        }
+    )
+    body = {
+        "symbol": "BTCUSDT",
+        "market_type": "Kripto",
+        "timeframe": "1m",
+        "condition": payload()["condition"],
+        "mode": "on_enter",
+        "cooldown_seconds": 60,
+    }
+    response = client.post("/advanced-alarms/simulate", json=body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["bars"] == result["evaluated"] == 200
+    assert len(result["triggers"]) == 2
+    assert client.get("/advanced-alarms").json()["rules"] == []
+    assert client.get("/advanced-alarms/events").json()["events"] == []
+
+
+def test_preview_custom_output_ignores_open_bar_and_preserves_missing_evidence(client, engine):
+    _, hub = engine
+    start = 1_700_006_400
+    hub.custom = Mock()
+    hub.custom.preview.return_value = {
+        "points": [
+            {
+                "time": start + 86400 * index,
+                "end": start + 86400 * (index + 1),
+                "confirmed": index < 4,
+                "ready": value is not None,
+                "outputs": {"buy_signal": value},
+            }
+            for index, value in enumerate((0, 1, None, 1, 1))
+        ]
+    }
+    body = {
+        "symbol": "BTCUSDT",
+        "market_type": "Kripto",
+        "timeframe": "1d",
+        "condition": {
+            "op": "eq",
+            "left": {"field": "custom", "indicator": "htf_rsi_score", "output": "buy_signal"},
+            "right": 1,
+        },
+        "mode": "on_enter",
+        "cooldown_seconds": 60,
+    }
+    response = client.post("/advanced-alarms/simulate", json=body)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "state": "ready",
+        "reason": None,
+        "bars": 4,
+        "evaluated": 3,
+        "triggers": [datetime.fromtimestamp(start + 86400, UTC).isoformat().replace("+00:00", "Z")],
+    }
+
+
+def test_event_keeps_original_period_after_rule_changes(engine):
+    runner, hub = engine
+    rule = repo.save_rule("admin", payload(timeframe="1h", notify_telegram=False))
+    runner.tick()
+    hub.current = snapshot(matched=True, observation_id="q2")
+    runner.tick()
+    repo.save_rule("admin", payload(timeframe="4h", revision=rule["revision"]), rule["id"])
+    assert repo.events("admin")["events"][0]["timeframe"] == "1h"
 
 
 def test_price_quota_cannot_hide_technical_conditions_and_bounded_membership(client):

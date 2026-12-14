@@ -8,6 +8,7 @@ import json
 from collections import defaultdict
 from contextlib import suppress
 from datetime import datetime
+from queue import Empty
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
@@ -19,6 +20,7 @@ from api.private_data_access import (
     receive_private,
     require_admin_request,
 )
+from application.services import alarm_notifications
 from logger import get_logger
 
 logger = get_logger(__name__)
@@ -50,13 +52,25 @@ class ConnectionManager:
         self._send_locks.setdefault(websocket, asyncio.Lock())
         logger.info(f"Client connected to channel: {channel}")
 
+    def join(self, websocket, channel):
+        if websocket not in self._active_connections[channel]:
+            self._active_connections[channel].append(websocket)
+
+    def leave(self, websocket, channel):
+        connections = self._active_connections.get(channel, [])
+        if websocket in connections:
+            connections.remove(websocket)
+        if not connections:
+            self._active_connections.pop(channel, None)
+
     def disconnect(self, websocket: WebSocket, channel: str = "default"):
         """Remove a WebSocket connection."""
         if websocket in self._active_connections[channel]:
             self._active_connections[channel].remove(websocket)
             logger.info(f"Client disconnected from channel: {channel}")
-        self._send_locks.pop(websocket, None)
-        self._grants.pop(websocket, None)
+        if not any(websocket in members for members in self._active_connections.values()):
+            self._send_locks.pop(websocket, None)
+            self._grants.pop(websocket, None)
 
     async def _send_text(self, websocket: WebSocket, data: str) -> None:
         lock = self._send_locks.setdefault(websocket, asyncio.Lock())
@@ -75,7 +89,7 @@ class ConnectionManager:
             self._send_text(websocket, json.dumps(message)), timeout=self._send_timeout
         )
 
-    async def broadcast(self, message: dict, channel: str = "default"):
+    async def broadcast(self, message: dict, channel: str = "default", *, sse_only=False):
         """Broadcast message to all connections in a channel."""
         data = json.dumps(message)
 
@@ -97,9 +111,10 @@ class ConnectionManager:
 
         # Snapshot membership before awaiting; a slow socket cannot delay the
         # first send to healthy clients or mutate the list being iterated.
-        await asyncio.gather(
-            *(send_one(connection) for connection in tuple(self._active_connections[channel]))
-        )
+        if not sse_only:
+            await asyncio.gather(
+                *(send_one(connection) for connection in tuple(self._active_connections[channel]))
+            )
 
         # SSE broadcast
         for queue in tuple(self._sse_queues[channel]):
@@ -131,71 +146,154 @@ manager = ConnectionManager()
 # ==================== WebSocket Endpoints ====================
 
 
+class TickerSubscriptions:
+    """Keep one latest quote per selected symbol until the next client flush."""
+
+    def __init__(self):
+        self.members: dict[str, set] = defaultdict(set)
+        self.pending: dict[WebSocket, dict[str, dict]] = {}
+
+    def select(self, socket, previous, desired):
+        pending = self.pending.setdefault(socket, {})
+        for symbol in previous - desired:
+            self.members[symbol].discard(socket)
+            if not self.members[symbol]:
+                del self.members[symbol]
+            pending.pop(symbol, None)
+        for symbol in desired - previous:
+            self.members[symbol].add(socket)
+        return desired
+
+    def publish(self, quote):
+        symbol = quote["symbol"]
+        for socket in self.members.get(symbol, ()):
+            self.pending[socket][symbol] = quote
+
+    async def flush(self, socket, alarms):
+        while True:
+            await asyncio.sleep(0.25)
+            if alarms:
+                for _ in range(16):
+                    try:
+                        event = alarms[0].get_nowait()
+                    except Empty:
+                        break
+                    await manager.send_json(socket, {"type": "alarm_triggered", "data": event})
+            pending = self.pending[socket]
+            if pending:
+                rows = list(pending.values())
+                pending.clear()
+                await manager.send_json(socket, {"type": "ticker_delta", "data": rows})
+
+
+ticker_subscriptions = TickerSubscriptions()
+
+
 @router.websocket("/ws/ticker")
 async def websocket_ticker(websocket: WebSocket):
-    """
-    WebSocket endpoint for real-time ticker data.
-    Receives both BIST and Crypto ticker updates.
-    """
+    from websocket_manager import normalize_kline_interval, normalize_stream_symbol, ws_manager
+
     grant = await authenticate_websocket(websocket)
     if grant is None:
         return
     await manager.connect(websocket, "ticker", grant=grant)
-    subscriptions: set[str] = set()
-    try:
-        # Send initial data
-        from websocket_manager import ws_manager
+    selected = set()
+    legacy_streams = set()
+    chart = None
+    alarms = []
+    ticker_subscriptions.select(websocket, set(), set())
 
-        initial_data = {
-            "type": "init",
-            "crypto": ws_manager.get_cached_tickers(),
-            "bist": [],
-            "timestamp": datetime.now().isoformat(),
-        }
-        await manager.send_json(websocket, initial_data)
-
-        # Keep connection alive and handle client messages
+    async def receive():
+        nonlocal selected, chart
+        await manager.send_json(websocket, {"type": "init", "crypto": {}, "bist": []})
         while True:
             try:
-                data = await receive_private(websocket, grant)
-                message = json.loads(data)
-                if not isinstance(message, dict):
-                    await websocket.close(code=1008)
-                    break
-
-                # Handle subscription requests
-                if message.get("action") == "subscribe":
-                    symbol = message.get("symbol")
-                    if symbol:
-                        from websocket_manager import normalize_stream_symbol
-
-                        symbol = normalize_stream_symbol(symbol)
-                        if message.get("type", "ticker") != "ticker":
-                            await manager.send_json(
-                                websocket,
-                                {"type": "error", "error": "Use the dedicated stream endpoint"},
-                            )
-                            continue
-                        if symbol not in subscriptions:
-                            await ws_manager.subscribe_ticker(symbol)
-                            subscriptions.add(symbol)
-                        await manager.send_json(websocket, {"type": "subscribed", "symbol": symbol})
-
+                raw = await receive_private(websocket, grant)
             except TimeoutError:
-                # Send heartbeat
-                await manager.send_json(
-                    websocket, {"type": "heartbeat", "timestamp": datetime.now().isoformat()}
-                )
+                await manager.send_json(websocket, {"type": "heartbeat"})
+                continue
+            if len(raw) > 40_000:
+                raise ValueError("Abonelik isteği fazla büyük.")
+            message = json.loads(raw)
+            if not isinstance(message, dict):
+                raise ValueError("Geçersiz abonelik.")
+            action = message.get("action")
+            if action == "subscribe_tickers":
+                values = message.get("symbols")
+                if not isinstance(values, list) or len(values) > 1024:
+                    raise ValueError("Geçersiz sembol listesi.")
+                desired = {normalize_stream_symbol(symbol) for symbol in values}
+                added = desired - selected
+                selected = ticker_subscriptions.select(websocket, selected, desired)
+                await manager.send_json(websocket, {"id": message.get("id"), "result": None})
+                for symbol in added:
+                    quote = ws_manager.get_ticker(symbol)
+                    if quote:
+                        ticker_subscriptions.pending[websocket][symbol] = quote
+            elif action == "subscribe_alarms":
+                if not alarms:
+                    alarms.append(alarm_notifications.subscribe(grant.username))
+                await manager.send_json(websocket, {"id": message.get("id"), "result": None})
+            elif action == "subscribe_kline":
+                target = None
+                if message.get("symbol") is not None:
+                    target = (
+                        normalize_stream_symbol(message["symbol"]),
+                        normalize_kline_interval(message.get("interval", "1m")),
+                    )
+                if chart != target:
+                    if chart:
+                        manager.leave(websocket, f"kline_{chart[0]}_{chart[1]}")
+                        await ws_manager.unsubscribe_kline(*chart)
+                        chart = None
+                    if target:
+                        try:
+                            await ws_manager.subscribe_kline(*target)
+                        except ValueError:
+                            await manager.send_json(websocket, {"id": message.get("id"), "error": "kline_capacity"})
+                            continue
+                        chart = target
+                        manager.join(websocket, f"kline_{chart[0]}_{chart[1]}")
+                await manager.send_json(websocket, {"id": message.get("id"), "result": None})
+            elif action == "subscribe" and message.get("type", "ticker") == "ticker":
+                symbol = normalize_stream_symbol(message.get("symbol"))
+                if symbol not in legacy_streams:
+                    if len(legacy_streams) >= 50:
+                        raise ValueError("Abonelik sınırına ulaşıldı.")
+                    await ws_manager.subscribe_ticker(symbol)
+                    legacy_streams.add(symbol)
+                    selected = ticker_subscriptions.select(websocket, selected, selected | {symbol})
+                await manager.send_json(websocket, {"type": "subscribed", "symbol": symbol})
+            else:
+                raise ValueError("Geçersiz abonelik işlemi.")
 
+    tasks = [
+        asyncio.create_task(receive()),
+        asyncio.create_task(ticker_subscriptions.flush(websocket, alarms)),
+    ]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
     except WebSocketDisconnect:
         pass
     except Exception:
-        logger.exception("WebSocket error on /realtime/ws/ticker.")
         with suppress(Exception):
             await websocket.close(code=1008)
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        ticker_subscriptions.select(websocket, selected, set())
+        ticker_subscriptions.pending.pop(websocket, None)
+        if alarms:
+            alarm_notifications.unsubscribe(grant.username, alarms[0])
+        if chart:
+            manager.leave(websocket, f"kline_{chart[0]}_{chart[1]}")
+            with suppress(Exception):
+                await ws_manager.unsubscribe_kline(*chart)
         manager.disconnect(websocket, "ticker")
-        for symbol in subscriptions:
+        for symbol in legacy_streams:
             with suppress(Exception):
                 await ws_manager.unsubscribe_ticker(symbol)
 
@@ -347,7 +445,10 @@ async def sse_signals(grant: AccessGrant = Depends(require_admin_request)):
 
 
 async def broadcast_ticker(data: dict):
-    """Broadcast ticker update to all connected clients."""
+    """The all-market SSE route is opt-in. WS clients select individual symbols."""
+    ticker_subscriptions.publish(data)
+    if not manager._sse_queues.get("ticker"):
+        return
     await manager.broadcast(
         {
             "type": "ticker",
@@ -355,6 +456,7 @@ async def broadcast_ticker(data: dict):
             "timestamp": datetime.now().isoformat(),
         },
         "ticker",
+        sse_only=True,
     )
 
 

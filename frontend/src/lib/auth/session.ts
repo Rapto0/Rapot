@@ -16,6 +16,7 @@ let sessionGeneration = 0;
 let sessionChecked = false;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
+const sessionChanges = new Set<() => void>();
 
 export function getSession(): AuthSession | null {
     return session;
@@ -40,6 +41,11 @@ export function subscribeSession(listener: () => void): () => void {
     return () => { listeners.delete(listener); };
 }
 
+export function subscribeSessionChange(listener: () => void): () => void {
+    sessionChanges.add(listener);
+    return () => { sessionChanges.delete(listener); };
+}
+
 export function setSession(next: AuthSession | null): void {
     if (expiryTimer !== undefined) clearTimeout(expiryTimer);
     expiryTimer = undefined;
@@ -49,6 +55,8 @@ export function setSession(next: AuthSession | null): void {
     if (session) {
         expiryTimer = setTimeout(() => setSession(null), session.expiresAt - Date.now());
     }
+    // Retire the previous account's data before rendering the next session.
+    sessionChanges.forEach((listener) => listener());
     listeners.forEach((listener) => listener());
 }
 
