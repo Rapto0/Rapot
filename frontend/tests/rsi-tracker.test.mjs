@@ -199,6 +199,9 @@ test('scanner bounds preparation checks and the refresh button immediately reque
   assert.equal(app.intervals.at(-1), 120_000);
   assert.equal(app.streams.at(-1).flushIntervalMs, 1000);
   button(tree, 'Yenile').props.onClick();
+  assert.deepEqual(app.requests.splice(0), ['refresh-symbols', 'refresh-watchlists', 'refresh-rsi']);
+  button(tree, 'Gecikmeli günlük fiyat').props.onClick(); tree = app.render();
+  button(tree, 'Yenile').props.onClick();
   assert.deepEqual(app.requests.splice(0), ['refresh-symbols', 'refresh-watchlists', 'refresh-rsi', 'refresh-quotes']);
   button(tree, 'Kripto').props.onClick(); tree = app.render();
   button(tree, 'Yenile').props.onClick();
