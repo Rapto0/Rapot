@@ -42,7 +42,7 @@ from api.runtime.realtime_bootstrap import (  # noqa: E402
     stop_realtime_services as runtime_stop_realtime_services,
 )
 from api.runtime.server_alarms import start_server_alarms, stop_server_alarms
-from api.runtime.tracker_history import tracker_history_runtime
+from api.runtime.tracker_history import crypto_tracker_display_runtime, tracker_history_runtime
 from domain.market_providers import ProviderCapabilities
 from infrastructure.binance_market_gateway import market_gateway
 from infrastructure.providers.bist_daily import MarketSourceError
@@ -93,7 +93,10 @@ async def lifespan(app: FastAPI):
         raise
 
     try:
-        async with tracker_history_runtime(app, settings):
+        async with (
+            crypto_tracker_display_runtime(app, settings),
+            tracker_history_runtime(app, settings),
+        ):
             yield
     finally:
         try:

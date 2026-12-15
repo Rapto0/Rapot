@@ -5,7 +5,7 @@ import { load, hooks, nodes, text, primitives } from './view-harness.mjs';
 const model = load('../src/lib/rsi-tracker.ts');
 const symbols = Array.from({ length: 53 }, (_, index) => `PAY${String(index).padStart(2, '0')}`);
 
-function tracker({ allowed = true, responses = {}, bistQuote = {}, rsiRows = {}, rsiQuery = {}, lists = [] } = {}) {
+function tracker({ allowed = true, responses = {}, bistQuote = {}, rsiRows = {}, rsiQuery = {}, lists = [], serverPage } = {}) {
   const state = hooks();
   const queries = [], requests = [], snapshots = [], streams = [], intervals = [];
   let mounted = false;
@@ -15,7 +15,7 @@ function tracker({ allowed = true, responses = {}, bistQuote = {}, rsiRows = {},
     } },
     '@tanstack/react-query': { useQuery: options => {
       queries.push(options);
-      if (options.queryKey[0] === 'rsi-tracker-values') return { data: { rows: rsiRows }, dataUpdatedAt: 0,
+      if (options.queryKey[0] === 'rsi-tracker-values') return { data: { rows: rsiRows, selection: serverPage?.(options.queryKey.at(-1)) }, dataUpdatedAt: 0,
         isFetchedAfterMount: true, refetch: () => requests.push('refresh-rsi'), ...rsiQuery };
       if (options.queryKey[0] === 'rsi-tracker-watchlists') return { data: { watchlists: lists }, refetch: () => requests.push('refresh-watchlists') };
       return { data: { symbols: options.queryKey[2] === 'BIST' ? symbols : ['BTCUSDT', 'ETHUSDT'] },
@@ -101,7 +101,7 @@ test('a cached RSI stays visible as last received until the active page gets a f
   assert.equal(query.staleTime, 0);
 });
 
-test('active market automatically subscribes only its fixed page of 25 symbols', async () => {
+test('active market supplies the universe and starts with a 25-symbol page', async () => {
   const app = tracker(); const tree = app.render(); const query = app.queries.findLast(query => query.queryKey[0] === 'rsi-tracker-symbols');
   assert.deepEqual(Array.from(query.queryKey), ['rsi-tracker-symbols', 'admin:100', 'BIST']);
   assert.equal(query.enabled, true); assert.equal(query.staleTime, 300_000); assert.equal(query.retry, false);
@@ -115,7 +115,8 @@ test('active market automatically subscribes only its fixed page of 25 symbols',
   assert.deepEqual(app.requests, [['BIST', signal]]);
   assert.equal(app.queries.at(-1).enabled, true);
   await app.queries.at(-1).queryFn({ signal });
-  assert.equal(app.requests.at(-1)[3].length, 25);
+  assert.equal(app.requests.at(-1)[3].length, symbols.length);
+  assert.equal(app.requests.at(-1)[6].size, 25);
   assert.equal(nodes(tree).filter(node => node.type === 'td' && node.props.title === 'Veri hazırlanıyor').length, 25 * 16);
 });
 
@@ -135,7 +136,7 @@ test('switching markets resets page and search, retires BIST reads and never dis
   await query.queryFn({ signal }); assert.deepEqual(app.requests, [['Kripto', signal]]);
 });
 
-test('page replacement keeps the lease identity and only submits the new 25 members', async () => {
+test('page replacement and page size preserve the lease identity', async () => {
   const app = tracker({ rsiRows: { PAY00: { source_time: 1794651000, price: 42, cells: {
     '15m': { status: 'ready', value: 0, bar_time: 1794650400 },
     '1D': { status: 'candle', value: 71.123, bar_time: 1794614400 },
@@ -146,13 +147,22 @@ test('page replacement keeps the lease identity and only submits the new 25 memb
   const signal = new AbortController().signal;
   await app.queries.at(-1).queryFn({ signal });
   const first = app.requests.at(-1);
-  assert.equal(first[3].length, 25); assert.equal(first[4].length, 16);
+  assert.equal(first[3].length, symbols.length); assert.equal(first[4].length, 16);
+  assert.equal(first[6].page, 0);
   button(tree, 'Sonraki').props.onClick(); tree = app.render();
   await app.queries.at(-1).queryFn({ signal });
   const next = app.requests.at(-1);
   assert.equal(next[1], first[1]);
-  assert.deepEqual(Array.from(next[3]), symbols.slice(25, 50));
+  assert.deepEqual(Array.from(next[3]), symbols);
+  assert.equal(next[6].page, 1);
   assert.doesNotMatch(text(tree), /71,12/);
+  const pageSize = nodes(tree).find(node => node.props['aria-label'] === 'Sayfa başına sembol');
+  assert.deepEqual(nodes(pageSize).filter(node => node.type === 'option').map(node => node.props.value), [10, 25, 50, 100]);
+  pageSize.props.onChange({ target: { value: '50' } }); tree = app.render();
+  assert.equal(symbolRows(tree).length, 50);
+  await app.queries.at(-1).queryFn({ signal });
+  assert.equal(app.requests.at(-1)[6].page, 0);
+  assert.equal(app.requests.at(-1)[6].size, 50);
   button(tree, 'Kripto').props.onClick(); tree = app.render();
   await app.queries.at(-1).queryFn({ signal });
   assert.deepEqual(Array.from(app.requests.at(-1)[3]), ['BTCUSDT', 'ETHUSDT']);
@@ -275,24 +285,30 @@ test('watchlist selection is read-only, separates markets and excludes unsupport
   assert.deepEqual(app.requests, [['watchlists', signal]]);
 });
 
-test('filtering the displayed page never changes the subscribed page or provider scope', async () => {
-  const app = tracker({ rsiRows: { PAY00: { source_time: 1794651000, cells: { '15m': { value: 20, status: 'ready' } } } } });
+test('global filter and sort use server rows from outside the former page', async () => {
+  const app = tracker({ serverPage: criteria => criteria.filters.length ? {
+    total: 53, pages: 1, page: 0, matched: 1, candidates: 53, evaluated: 17, symbols: ['PAY52'],
+  } : undefined });
   let tree = app.render();
   button(tree, 'RSI koşulu ekle').props.onClick(); tree = app.render();
   nodes(tree).find(node => node.props['aria-label'] === 'RSI koşulu 1 en çok').props.onChange({ target: { value: '30' } });
   tree = app.render();
   assert.equal(symbolRows(tree).length, 1);
-  assert.match(text(tree), /1 \/ 25 sembol/);
-  assert.match(text(tree), /Diğer sayfalar değerlendirilmedi/);
+  assert.match(text(tree), /17 \/ 53 sembolde/);
+  assert.match(text(symbolRows(tree)[0]), /PAY52/);
+  nodes(tree).find(node => node.props['aria-label']?.startsWith('Tüm sonuçları RSI ')).props.onClick();
+  tree = app.render();
   await app.queries.at(-1).queryFn({ signal: undefined });
-  assert.deepEqual(Array.from(app.requests.at(-1)[3]), symbols.slice(0, 25));
+  assert.deepEqual(Array.from(app.requests.at(-1)[3]), symbols);
+  assert.equal(app.requests.at(-1)[6].filters[0].maximum, 30);
+  assert.equal(app.requests.at(-1)[6].sort.period, '15m');
   button(tree, 'RSI koşullarını temizle').props.onClick(); tree = app.render();
   assert.equal(symbolRows(tree).length, 25);
 });
 
 test('URL serialization, readiness summary, alarm links, presets and CSV export stay safe and exact', () => {
   const encoded = model.serializeTrackerUrlState({
-    market: 'Kripto', search: 'BTC', descending: true, page: 2, listId: 'list-1',
+    market: 'Kripto', search: 'BTC', descending: true, page: 2, size: 100, listId: 'list-1',
     filters: [{ period: '1D', min: '0', max: '30' }], sort: { period: '15m', descending: false },
   });
   const parsed = model.parseTrackerUrlState(`?${encoded}`);
@@ -300,6 +316,7 @@ test('URL serialization, readiness summary, alarm links, presets and CSV export 
   assert.equal(parsed.search, 'BTC');
   assert.equal(parsed.descending, true);
   assert.equal(parsed.page, 2);
+  assert.equal(parsed.size, 100);
   assert.equal(parsed.listId, 'list-1');
   assert.deepEqual(JSON.parse(JSON.stringify(parsed.filters)), [{ period: '1D', min: '0', max: '30' }]);
   assert.deepEqual(JSON.parse(JSON.stringify(parsed.sort)), { period: '15m', descending: false });
@@ -323,7 +340,9 @@ test('URL serialization, readiness summary, alarm links, presets and CSV export 
   assert.match(csv, /THYAO,BIST,312\.5,1\.25,28\.46/);
   assert.match(csv, /'=CMD,BIST,,,/);
 
-  const app = tracker({ rsiRows: { PAY00: { source_time: 1794651000, cells: { '1D': { value: 22, status: 'ready' } } } } });
+  const app = tracker({ rsiRows: { PAY00: { source_time: 1794651000, cells: { '1D': { value: 22, status: 'ready' } } } },
+    serverPage: selection => selection.filters.length ? { total: 53, matched: 1, candidates: 53, evaluated: 1, pages: 1, page: 0, symbols: ['PAY00'] } : undefined,
+  });
   let tree = app.render();
   assert.match(text(tree), /1 \/ 400 hücre sayısal/);
   button(tree, 'Aşırı satım (1G ≤ 30)').props.onClick(); tree = app.render();

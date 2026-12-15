@@ -1,0 +1,146 @@
+"""Bounded, atomic checkpoint of observed Binance RSI values for display only."""
+
+import json
+import math
+import os
+import re
+import tempfile
+from pathlib import Path
+from time import time
+
+from application.services.rsi_tracker import DISPLAY_SECONDS, NATIVE_TIMEFRAMES
+
+MAX_SYMBOLS = 1200
+MAX_BYTES = 4 * 1024 * 1024
+
+
+def _finite(value):
+    return type(value) in (int, float) and -1e20 < value < 1e20 and math.isfinite(value)
+
+
+def _valid(point, time_key, now, *, price=False):
+    if not isinstance(point, dict):
+        return False
+    value, stamp, received = (point.get(k) for k in ("value", time_key, "received_at"))
+    return (
+        all(map(_finite, (value, stamp, received)))
+        and (value > 0 if price else 0 <= value <= 100)
+        and 0 < stamp <= received + 5
+        and -5 <= now - received <= DISPLAY_SECONDS
+    )
+
+
+class CryptoTrackerDisplay:
+    def __init__(self, directory: Path):
+        self.path = directory / "crypto-tracker-display.json"
+        self.rows = {}
+
+    def load(self):
+        if not self.path.exists():
+            return
+        with self.path.open("rb") as stream:
+            raw = stream.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise ValueError("Tracker display exceeds checkpoint size")
+        data = json.loads(raw)
+        if (
+            not isinstance(data, dict)
+            or data.get("version") != 1
+            or not isinstance(data.get("rows"), dict)
+        ):
+            raise ValueError("Invalid tracker display checkpoint")
+        self.rows = self._merge({}, data["rows"], time())
+
+    @staticmethod
+    def _merge(previous, incoming, now):
+        merged = {}
+        for symbol in dict.fromkeys((*previous, *incoming)):
+            if not re.fullmatch(r"[A-Z0-9]{1,20}USDT", symbol):
+                continue
+            cells, price = {}, None
+            for source in (previous.get(symbol), incoming.get(symbol)):
+                if not isinstance(source, dict):
+                    continue
+                next_price = source.get("last_price")
+                if _valid(next_price, "source_time", now, price=True) and (
+                    price is None or next_price["source_time"] >= price["source_time"]
+                ):
+                    price = next_price
+                values = source.get("cells")
+                if not isinstance(values, dict):
+                    continue
+                for period, point in values.items():
+                    if period not in NATIVE_TIMEFRAMES or not _valid(point, "bar_time", now):
+                        continue
+                    if point.get("kind") not in ("closed", "candle"):
+                        continue
+                    prior = cells.get(period)
+                    if prior is None or (
+                        point["bar_time"],
+                        point["kind"] == "closed",
+                        point["received_at"],
+                    ) >= (prior["bar_time"], prior["kind"] == "closed", prior["received_at"]):
+                        cells[period] = point
+            if cells:
+                merged[symbol] = {"cells": cells, "last_price": price}
+        if len(merged) > MAX_SYMBOLS:
+            newest = sorted(
+                merged,
+                key=lambda key: max(p["received_at"] for p in merged[key]["cells"].values()),
+                reverse=True,
+            )
+            merged = {symbol: merged[symbol] for symbol in newest[:MAX_SYMBOLS]}
+        return merged
+
+    def checkpoint(self, observed):
+        current = self._merge(self.rows, observed, time())
+        if current == self.rows:
+            return
+        raw = json.dumps(
+            {"version": 1, "rows": current}, separators=(",", ":"), allow_nan=False
+        ).encode()
+        if len(raw) > MAX_BYTES:
+            raise ValueError("Tracker display exceeds checkpoint size")
+        with tempfile.NamedTemporaryFile(
+            dir=self.path.parent, prefix=".crypto-tracker-", delete=False
+        ) as file:
+            temporary = Path(file.name)
+        try:
+            with temporary.open("wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.replace(self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        self.rows = current
+
+    def enrich(self, snapshot):
+        now = snapshot["observed_at"]
+        records = self.rows
+        for symbol, row in snapshot["rows"].items():
+            saved = records.get(symbol)
+            if not saved:
+                continue
+            price = saved["last_price"]
+            if _valid(price, "source_time", now, price=True) and (
+                not row.get("last_price") or price["source_time"] > row["last_price"]["source_time"]
+            ):
+                row["last_price"] = {**price, "source": "binance_spot"}
+            for period, cell in row["cells"].items():
+                point = saved["cells"].get(period)
+                if (
+                    cell["value"] is None
+                    and cell["status"] != "insufficient"
+                    and _valid(point, "bar_time", now)
+                    and (not cell.get("last") or point["bar_time"] > cell["last"]["bar_time"])
+                ):
+                    cell["last"] = {**point, "source": "binance_spot"}
+
+    def ranking(self, periods, now):
+        return {
+            (symbol, period): point["value"]
+            for symbol, row in self.rows.items()
+            for period, point in row["cells"].items()
+            if period in periods and _valid(point, "bar_time", now)
+        }

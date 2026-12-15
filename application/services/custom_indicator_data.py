@@ -491,7 +491,7 @@ class CustomIndicatorData:
         supports = getattr(self.provider, "supports_market", None)
         return bool(market_type and supports and not supports(market_type))
 
-    def tracker_snapshot(self, view, market, symbols, periods):
+    def tracker_snapshot(self, view, market, symbols, periods, *, warm=()):
         """Renew only the visible selection. Request threads do no provider I/O."""
         now = self._clock()
         paused = self.provider_paused(market)
@@ -499,8 +499,9 @@ class CustomIndicatorData:
         members = tuple((market, symbol) for symbol in symbols)
         with self._lock:
             previous = self.tracker.views.get(view)
+            requested = tuple(dict.fromkeys((market, symbol) for symbol in (*symbols, *warm)))
             demands = self.tracker.request(
-                view, () if paused else members, {NATIVE_TIMEFRAMES[tf] for tf in periods}, now
+                view, () if paused else requested, {NATIVE_TIMEFRAMES[tf] for tf in periods}, now
             )
             current = self.tracker.views.get(view)
             changed = (previous[1:] if previous and previous[0] > now else None) != (
@@ -583,6 +584,28 @@ class CustomIndicatorData:
             "length": RSI_LENGTH,
             "source": None if paused else getattr(self.provider, "source", "native_provider"),
         }
+
+    def tracker_saved_rows(self):
+        """Copy the bounded Binance display history without indicator state."""
+        if (
+            self.provider_paused("Kripto")
+            or getattr(self.provider, "source", None) != "binance_spot"
+        ):
+            return {}
+        epoch = self._provider_epoch()
+        with self._lock:
+            return {
+                symbol: {
+                    "last_price": row.price,
+                    "cells": {
+                        period: row.cells[native]
+                        for period, native in NATIVE_TIMEFRAMES.items()
+                        if native in row.cells
+                    },
+                }
+                for (market, symbol), row in self.tracker.display.items()
+                if market == "Kripto" and row.epoch == epoch and row.cells
+            }
 
     def screener_rsi(self, market, members, periods, now):
         """Read current RSI rows without renewing leases, seeds or subscriptions."""

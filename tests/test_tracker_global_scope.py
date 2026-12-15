@@ -1,0 +1,119 @@
+from datetime import datetime
+from types import SimpleNamespace
+
+import pandas as pd
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.private_data_access import PrivateDataAccessMiddleware
+from api.routes import rsi_tracker_routes
+from api.routes.rsi_tracker_routes import TrackerSelection, select_tracker_page
+from application.services import advanced_alarm_market_data
+from application.services.market_data_service import _delayed_bist_rows
+from application.services.rsi_tracker import RsiTrackerData
+from infrastructure.persistence import crypto_tracker_display
+from infrastructure.providers.exchange_calendar import ISTANBUL
+
+
+def test_rsi_filters_and_sort_run_before_pagination():
+    symbols = [f"COIN{k:03d}USDT" for k in range(71)]
+    scores = {(symbol, "1D"): k for k, symbol in enumerate(symbols[:-1])}
+    for size in (10, 25, 50, 100):
+        selection = TrackerSelection(size=size, sort={"period": "1D", "descending": True})
+        page, missing = select_tracker_page(symbols, selection, scores)
+        assert page["symbols"][0] == symbols[69]
+        assert page["evaluated"] == 70 and missing == [symbols[-1]]
+        assert len(page["symbols"]) == min(size, 71)
+    page, _ = select_tracker_page(
+        symbols,
+        TrackerSelection(page=1, size=10, filters=[{"period": "1D", "minimum": 40}]),
+        scores,
+    )
+    assert (page["page"], page["matched"], page["symbols"]) == (1, 30, symbols[50:60])
+
+
+def test_wide_page_rotates_groups_without_adding_provider_demand():
+    tracker = RsiTrackerData()
+    members = tuple(("Kripto", f"COIN{k}USDT") for k in range(100))
+    assert list(tracker.request("tab", members, {"1D"}, 100)) == list(members[:25])
+    assert list(tracker.request("tab", members[::-1], {"1D"}, 219)) == list(members[:25])
+    assert list(tracker.request("tab", members, {"1D"}, 220)) == list(members[25:50])
+    assert list(tracker.request("tab", members, {"1D"}, 340)) == list(members[50:75])
+    assert list(tracker.request("tab", members, {"1D"}, 460)) == list(members[75:100])
+    assert not tracker.request("tab", (), {"1D"}, 461)
+
+
+def test_legacy_bist_reads_exclude_recent_intraday_and_partial_daily_rows():
+    now = datetime(2026, 12, 15, 12, 30, tzinfo=ISTANBUL)
+    candles = pd.Series(
+        [1, 2, 3], index=pd.date_range("2026-12-15 11:45", periods=3, freq="15min", tz=ISTANBUL)
+    )
+    assert _delayed_bist_rows(candles, 15, now=now).tolist() == [1, 2]
+    daily = pd.Series([1, 2], index=pd.to_datetime(["2026-12-14", "2026-12-15"]))
+    assert _delayed_bist_rows(daily, now=now).tolist() == [1]
+
+
+def test_binance_checkpoint_survives_restart_as_last_record(tmp_path, monkeypatch):
+    now = 1_800_000_000
+    monkeypatch.setattr(crypto_tracker_display, "time", lambda: now)
+    cache = crypto_tracker_display.CryptoTrackerDisplay(tmp_path)
+    price = {"value": 100, "source_time": now - 5, "received_at": now - 3}
+    candle = {"value": 40, "kind": "closed", "bar_time": now - 180, "received_at": now - 2}
+    cache.checkpoint({"BTCUSDT": {"last_price": price, "cells": {"15m": candle}}})
+    restored = crypto_tracker_display.CryptoTrackerDisplay(tmp_path)
+    restored.load()
+    assert restored.ranking({"15m"}, now) == {("BTCUSDT", "15m"): 40}
+    cell = {"value": None, "status": "waiting"}
+    row = {"price": None, "source_time": None, "cells": {"15m": cell}}
+    restored.enrich({"observed_at": now, "rows": {"BTCUSDT": row}})
+    assert cell["status"] == "waiting" and cell["value"] is None
+    assert cell["last"]["source"] == "binance_spot" and row["last_price"]["value"] == 100
+    assert restored.ranking({"15m"}, now + 86400) == {}
+
+
+def test_private_tracker_returns_global_scope_and_only_leases_the_result_page(
+    monkeypatch, api_auth_users
+):
+    app = FastAPI()
+    app.add_middleware(PrivateDataAccessMiddleware)
+    app.include_router(rsi_tracker_routes.router)
+    symbols = [f"COIN{i:03}USDT" for i in range(120)]
+    requested = []
+
+    def snapshot(view, market, page, periods, *, warm):
+        requested.append((page, periods, warm))
+        return {"rows": {symbol: {} for symbol in page}}
+
+    custom = SimpleNamespace(
+        tracker_saved_rows=lambda: {},
+        screener_rsi=lambda market, members, periods, now: {
+            (symbol, "1D"): (index % 100, now) for index, symbol in enumerate(symbols)
+        },
+        tracker_snapshot=snapshot,
+    )
+    monkeypatch.setattr(
+        advanced_alarm_market_data,
+        "get_advanced_market_data",
+        lambda: SimpleNamespace(custom=custom),
+    )
+    body = {
+        "view": "test-global-view-1234",
+        "market": "Kripto",
+        "symbols": symbols,
+        "periods": ["15m"],
+        "selection": {
+            "size": 10,
+            "filters": [{"period": "1D", "minimum": 90}],
+            "sort": {"period": "1D", "descending": True},
+        },
+    }
+    with TestClient(app) as client:
+        assert client.post("/market/rsi-tracker", json=body).status_code == 401
+        token = api_auth_users.create_access_token({"sub": "admin"})
+        response = client.post(
+            "/market/rsi-tracker", json=body, headers={"Authorization": "Bearer " + token}
+        )
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "private, no-store"
+    assert response.json()["selection"]["evaluated"] == 120
+    assert requested == [(symbols[90:100][::-1], ["15m", "1D"], [])]

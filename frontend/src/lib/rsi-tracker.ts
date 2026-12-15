@@ -47,6 +47,15 @@ export function storedRsiColumns(raw: string | null): RsiTimeframe[] {
 
 export interface RsiFilter { period: RsiTimeframe; min: string; max: string }
 export interface RsiSort { period: RsiTimeframe; descending: boolean }
+export const TRACKER_PAGE_SIZES = [10, 25, 50, 100] as const
+export type TrackerPageSize = typeof TRACKER_PAGE_SIZES[number]
+export interface TrackerSelection {
+    page: number; size: TrackerPageSize; search: string; descending: boolean; sort: RsiSort | null
+    filters: { period: RsiTimeframe; minimum: number; maximum: number }[]
+}
+export interface TrackerPageResult {
+    total: number; matched: number; candidates: number; evaluated: number; pages: number; page: number; symbols: string[]
+}
 
 /** Filter only the fixed subscribed page; incomplete or stale values never match. */
 export function trackerResultRows(symbols: readonly string[], snapshot: RsiSnapshot | undefined,
@@ -86,6 +95,7 @@ export interface RsiCell {
 }
 
 export interface RsiSnapshot {
+    selection?: TrackerPageResult
     snapshot_version?: number
     closed_source?: string
     source: string | null
@@ -189,7 +199,7 @@ export function toggleRsiColumn(selected: readonly RsiTimeframe[], id: RsiTimefr
     return RSI_TIMEFRAMES.filter(item => next.has(item.id)).map(item => item.id)
 }
 
-export function trackerPage(payload: readonly string[] | undefined, search: string, descending: boolean, requestedPage: number) {
+export function trackerPage(payload: readonly string[] | undefined, search: string, descending: boolean, requestedPage: number, size = TRACKER_PAGE_SIZE) {
     const source: unknown[] = Array.isArray(payload) ? payload : []
     const symbols = [...new Set(source.filter((symbol): symbol is string => typeof symbol === "string")
         .map(symbol => symbol.trim().toUpperCase()).filter(symbol => /^[A-Z0-9]{1,32}$/.test(symbol)))]
@@ -197,10 +207,10 @@ export function trackerPage(payload: readonly string[] | undefined, search: stri
     const query = search.trim().toUpperCase()
     const filtered = symbols.filter(symbol => symbol.includes(query))
     if (descending) filtered.reverse()
-    const pages = Math.max(1, Math.ceil(filtered.length / TRACKER_PAGE_SIZE))
+    const pages = Math.max(1, Math.ceil(filtered.length / size))
     const page = Math.min(pages - 1, Math.max(0, Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 0))
     return { total: symbols.length, matched: filtered.length, pages, page,
-        rows: filtered.slice(page * TRACKER_PAGE_SIZE, (page + 1) * TRACKER_PAGE_SIZE) }
+        rows: filtered.slice(page * size, (page + 1) * size) }
 }
 
 export function trackerChartHref(symbol: string, market: TrackerMarket) {
@@ -221,6 +231,7 @@ export interface TrackerUrlState {
     search: string
     descending: boolean
     page: number
+    size?: TrackerPageSize
     listId: string
     filters: RsiFilter[]
     sort: RsiSort | null
@@ -244,6 +255,8 @@ export function parseTrackerUrlState(searchString: string): Partial<TrackerUrlSt
     if (rawSearch !== null) state.search = rawSearch.slice(0, 32)
     if (params.get("desc") === "1") state.descending = true
     const rawPage = params.get("page")
+    const rawSize = Number(params.get("size")) as TrackerPageSize
+    if (TRACKER_PAGE_SIZES.includes(rawSize)) state.size = rawSize
     if (rawPage !== null && /^\d+$/.test(rawPage)) {
         const parsedPage = Number.parseInt(rawPage, 10)
         if (Number.isSafeInteger(parsedPage) && parsedPage >= 0 && parsedPage < 10_000) state.page = parsedPage
@@ -279,6 +292,7 @@ export function serializeTrackerUrlState(state: TrackerUrlState): string {
     if (state.search.trim()) params.set("q", state.search.trim().slice(0, 32))
     if (state.descending) params.set("desc", "1")
     if (state.page > 0) params.set("page", String(state.page))
+    if (state.size && state.size !== TRACKER_PAGE_SIZE) params.set("size", String(state.size))
     if (state.listId) params.set("list", state.listId)
     if (state.sort) params.set("sort", `${state.sort.period}:${state.sort.descending ? "desc" : "asc"}`)
     const activeFilters = state.filters.filter(filter => filter.min.trim() || filter.max.trim())

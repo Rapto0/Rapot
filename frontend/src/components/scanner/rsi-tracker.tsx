@@ -9,11 +9,11 @@ import { usePrivateMarket } from "@/lib/hooks/use-private-market"
 import { useMarketSnapshot } from "@/lib/hooks/use-market-snapshot"
 import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
 import {
-    ALL_RSI_COLUMNS, RSI_PRESETS, RSI_TIMEFRAMES, TRACKER_PAGE_SIZE, TRACKER_REFRESH_MS, RSI_COLUMNS_STORAGE_KEY,
+    ALL_RSI_COLUMNS, RSI_PRESETS, RSI_TIMEFRAMES, TRACKER_PAGE_SIZE, TRACKER_PAGE_SIZES, TRACKER_REFRESH_MS, RSI_COLUMNS_STORAGE_KEY,
     buildTrackerCsv, parseTrackerUrlState, serializeTrackerUrlState, storedRsiColumns, summarizeRsiCells,
-    trackerAlarmHref, trackerChartHref, trackerNumber, trackerOpeningMilestones, trackerPage, trackerPollInterval, trackerQuoteFresh, trackerResultRows,
+    trackerAlarmHref, trackerChartHref, trackerNumber, trackerOpeningMilestones, trackerPage, trackerPollInterval, trackerQuoteFresh,
     rsiDisplayStatus, rsiDisplayValue, rsiSourceTime, toggleRsiColumn,
-    type RsiPreset, type RsiSnapshot, type RsiTimeframe, type TrackerMarket, type RsiFilter, type RsiSort,
+    type RsiPreset, type RsiSnapshot, type RsiTimeframe, type TrackerMarket, type RsiFilter, type RsiSort, type TrackerPageSize, type TrackerSelection,
 } from "@/lib/rsi-tracker"
 import { Badge } from "@/components/ui/badge"
 import { KpiRibbon } from "@/components/ui/kpi-ribbon"
@@ -133,6 +133,7 @@ export function RsiTracker() {
     const [search, setSearch] = useState("")
     const [descending, setDescending] = useState(false)
     const [page, setPage] = useState(0)
+    const [size, setSize] = useState<TrackerPageSize>(TRACKER_PAGE_SIZE)
     const [columns, setColumns] = useState<RsiTimeframe[]>(() => [...ALL_RSI_COLUMNS])
     const [showColumns, setShowColumns] = useState(false)
     const [expiredRsiAt, setExpiredRsiAt] = useState(0)
@@ -161,37 +162,47 @@ export function RsiTracker() {
         const members = new Set(selectedList?.symbols.filter(item => item.market_type === market).map(item => item.symbol))
         return available.filter(symbol => members.has(symbol))
     }, [allowed, preferencesLoaded, symbols.data, listId, selectedList, market])
-    const visible = useMemo(() => trackerPage(universe, symbolQuery, descending, page),
-        [universe, symbolQuery, descending, page])
-    const tracked = visible.rows
-    const bistSymbols = useMemo(() => allowed && market === "BIST" ? visible.rows.map(symbol => `${symbol}.IS`) : [], [allowed, market, visible.rows])
-    const cryptoSymbols = useMemo(() => allowed && market === "Kripto" ? visible.rows : [], [allowed, market, visible.rows])
-    const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS, {
-        source: delayedBistPrices ? "legacy" : "default",
-    })
-    const crypto = useBinanceTickerFeed(cryptoSymbols, {
-        paused: !allowed || market !== "Kripto", flushIntervalMs: 1000, firstFlushMs: 800,
-    })
+    const fallback = useMemo(() => trackerPage(universe, symbolQuery, descending, page, size),
+        [universe, symbolQuery, descending, page, size])
+    const selection = useMemo<TrackerSelection>(() => ({
+        page, size, search: symbolQuery.slice(0, 32), descending, sort,
+        filters: filters.filter(item => item.min.trim() || item.max.trim()).map(item => ({
+            period: item.period, minimum: Number(item.min || 0), maximum: Number(item.max || 100),
+        })),
+    }), [page, size, symbolQuery, descending, sort, filters])
+    const invalidBounds = selection.filters.some(({ minimum, maximum }) =>
+        !Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum < 0 || maximum > 100 || minimum > maximum)
     const shownColumns = RSI_TIMEFRAMES.filter(item => columns.includes(item.id))
     const columnGroups = [...new Set(shownColumns.map(item => item.group))]
-    const rsiScope = JSON.stringify([market, tracked, columns])
+    const rsiScope = JSON.stringify([market, listId, selection, columns])
     const rsi = useQuery({
-        queryKey: ["rsi-tracker-values", sessionKey, view, market, tracked, columns],
+        queryKey: ["rsi-tracker-values", sessionKey, view, market, universe, columns, selection],
         queryFn: ({ signal }) => {
             if (preparation.scope !== rsiScope) {
                 preparation.scope = rsiScope
                 preparation.startedAt = Date.now()
             }
-            return fetchRsiSnapshot(view, market, tracked, columns, signal)
+            return fetchRsiSnapshot(view, market, universe, columns, signal, selection)
         },
-        enabled: allowed && Boolean(view) && preferencesLoaded && !!symbols.data && (!listId || !!watchlists.data),
-        refetchInterval: query => query.state.data?.source === null && !query.state.data?.closed_source ? false
+        enabled: allowed && Boolean(view) && preferencesLoaded && !!symbols.data && (!listId || !!watchlists.data) && !invalidBounds,
+        refetchInterval: query => query.state.data?.source === null ? TRACKER_REFRESH_MS
             : query.state.status === "error" ? TRACKER_REFRESH_MS
             : trackerPollInterval(query.state.data, preparation.startedAt, Date.now()),
         refetchIntervalInBackground: false, retry: false, staleTime: 0, gcTime: TRACKER_REFRESH_MS,
         // The view has one server lease. Returning to a cached page must register it again.
         refetchOnWindowFocus: query => query.state.dataUpdatedAt + TRACKER_REFRESH_MS <= Date.now(),
         refetchOnReconnect: true,
+    })
+    const serverPage = rsi.data?.selection
+    const hasFilters = selection.filters.length > 0
+    const visible = useMemo(() => serverPage ? { ...serverPage, rows: serverPage.symbols }
+        : hasFilters ? { ...fallback, rows: [] } : fallback, [serverPage, hasFilters, fallback])
+    const tracked = visible.rows
+    const bistSymbols = useMemo(() => allowed && market === "BIST" ? visible.rows.slice(0, TRACKER_PAGE_SIZE).map(symbol => `${symbol}.IS`) : [], [allowed, market, visible.rows])
+    const cryptoSymbols = useMemo(() => allowed && market === "Kripto" ? visible.rows : [], [allowed, market, visible.rows])
+    const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS, { source: "legacy", enabled: delayedBistPrices })
+    const crypto = useBinanceTickerFeed(cryptoSymbols, {
+        paused: !allowed || market !== "Kripto", flushIntervalMs: 1000, firstFlushMs: 800,
     })
 
     useEffect(() => {
@@ -207,6 +218,7 @@ export function RsiTracker() {
         if (urlState.search !== undefined) setSearch(urlState.search)
         if (urlState.descending) setDescending(true)
         if (urlState.page !== undefined) setPage(urlState.page)
+        if (urlState.size !== undefined) setSize(urlState.size)
         if (urlState.listId !== undefined) setListId(urlState.listId)
         if (urlState.filters?.length) {
             const needed = new Set<RsiTimeframe>(initialColumns)
@@ -227,13 +239,13 @@ export function RsiTracker() {
         if (!preferencesLoaded) return
         try {
             if (typeof window.history?.replaceState === "function" && typeof window.location?.pathname === "string") {
-                const query = serializeTrackerUrlState({ market, search, descending, page, listId, filters, sort })
+                const query = serializeTrackerUrlState({ market, search, descending, page, size, listId, filters, sort })
                 const nextUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname
                 const currentUrl = `${window.location.pathname}${window.location.search ?? ""}`
                 if (nextUrl !== currentUrl) window.history.replaceState(null, "", nextUrl)
             }
         } catch { /* History synchronization is best-effort. */ }
-    }, [preferencesLoaded, market, search, descending, page, listId, filters, sort])
+    }, [preferencesLoaded, market, search, descending, page, size, listId, filters, sort])
     useEffect(() => {
         const updatedAt = rsi.dataUpdatedAt
         if (!updatedAt) return
@@ -252,8 +264,7 @@ export function RsiTracker() {
     const rsiStale = restoringRsi || rsi.isError || rsi.isPaused || (expiredRsiAt > 0 && expiredRsiAt === rsi.dataUpdatedAt)
     const rsiTimedOut = rsi.error && "status" in rsi.error && rsi.error.status === 408
     const observedAt = useRsiClock(rsi.data, rsi.dataUpdatedAt)
-    const resultRows = useMemo(() => trackerResultRows(tracked, rsi.data, filters, sort, !rsiStale, observedAt),
-        [tracked, rsi.data, filters, sort, rsiStale, observedAt])
+    const resultRows = tracked
     const readiness = useMemo(() => summarizeRsiCells(tracked, rsi.data, columns, !rsiStale, observedAt), [tracked, rsi.data, columns, rsiStale, observedAt])
     const extremeCounts = useMemo(() => {
         let oversold = 0
@@ -278,7 +289,7 @@ export function RsiTracker() {
     [resultRows, rsi.data, columns, rsiStale, observedAt, market, quotes.data, crypto.prices])
     useTrackerTiming(JSON.stringify([sessionKey, market, listId, symbolQuery, descending, page, columns]),
         rsi.isFetchedAfterMount && rsi.isSuccess, resultRows.length > 0, opening, readiness)
-    const filtering = filters.some(filter => filter.min.trim() || filter.max.trim())
+    const filtering = hasFilters
     const skippedMembers = selectedList?.symbols.filter(item => item.market_type === market && !universe.includes(item.symbol)).length ?? 0
     const fetching = symbols.isFetching || watchlists.isFetching || rsi.isFetching || (market === "BIST" && quotes.isFetching)
     const lastUpdated = rsi.dataUpdatedAt > 0 && tracked.length > 0 ? clock.format(rsi.dataUpdatedAt) : null
@@ -297,6 +308,7 @@ export function RsiTracker() {
     }
     const updateFilter = (index: number, change: Partial<RsiFilter>) => {
         setFilters(previous => previous.map((filter, position) => position === index ? { ...filter, ...change } : filter))
+        setPage(0)
     }
     const applyPreset = (preset: RsiPreset) => {
         const needed = new Set<RsiTimeframe>(columns)
@@ -306,6 +318,7 @@ export function RsiTracker() {
         if (nextColumns.length !== columns.length) setColumns(nextColumns)
         setFilters(preset.filters.map(item => ({ ...item })))
         setSort({ ...preset.sort })
+        setPage(0)
     }
     const exportCsv = () => {
         const pricesBySymbol: Record<string, { price?: number | null; change?: number | null }> = {}
@@ -332,8 +345,8 @@ export function RsiTracker() {
     const refresh = () => {
         void symbols.refetch()
         void watchlists.refetch()
-        if (view && preferencesLoaded && symbols.data && (!listId || watchlists.data)) void rsi.refetch()
-        if (market === "BIST" && bistSymbols.length) void quotes.refetch()
+        if (view && preferencesLoaded && symbols.data && (!listId || watchlists.data) && !invalidBounds) void rsi.refetch()
+        if (market === "BIST" && delayedBistPrices && bistSymbols.length) void quotes.refetch()
         if (market === "Kripto") crypto.flush()
     }
 
@@ -422,30 +435,35 @@ export function RsiTracker() {
             {rsiStale && <p role="status">{rsiTimedOut ? "RSI isteği zaman aşımına uğradı." : "RSI yenilemesi bekleniyor."} Varsa son alınan değerler tabloda gösteriliyor.</p>}
         </div>}
 
-        <div className="space-y-3 border-b border-border px-4 py-3 text-xs" aria-label="Sayfadaki RSI koşulları">
+        <div className="space-y-3 border-b border-border px-4 py-3 text-xs" aria-label="Tüm kapsamdaki RSI koşulları">
             <div className="flex flex-wrap items-center gap-2">
                 <button type="button" className={control} disabled={filters.length >= columns.length} onClick={() => {
                     const period = columns.find(item => !filters.some(filter => filter.period === item))
                     if (period) setFilters(previous => [...previous, { period, min: "", max: "" }])
                 }}>RSI koşulu ekle</button>
                 {RSI_PRESETS.map(preset => <button key={preset.id} type="button" className={control} onClick={() => applyPreset(preset)}>{preset.label}</button>)}
-                {(filters.length > 0 || sort) && <button type="button" className={control} onClick={() => { setFilters([]); setSort(null) }}>RSI koşullarını temizle</button>}
-                <span className="text-muted-foreground">Koşul ve RSI sıralaması bu sayfaya uygulanır.</span>
+                {(filters.length > 0 || sort) && <button type="button" className={control} onClick={() => { setFilters([]); setSort(null); setPage(0) }}>RSI koşullarını temizle</button>}
+                <span className="text-muted-foreground">Sıralama ve koşullar tüm sonuçlara uygulanır. Son doğrulanmış RSI da hesaba katılır.</span>
             </div>
             {filters.map((filter, index) => <div key={index} className="flex flex-wrap items-end gap-2">
                 <label className="space-y-1"><span className="block">Zaman dilimi</span><select aria-label={`RSI koşulu ${index + 1} zaman dilimi`} className={cn(control, "bg-background")} value={filter.period} onChange={event => updateFilter(index, { period: event.target.value as RsiTimeframe })}>{shownColumns.filter(item => item.id === filter.period || !filters.some(other => other.period === item.id)).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
                 <label className="space-y-1"><span className="block">En az</span><input aria-label={`RSI koşulu ${index + 1} en az`} className="min-h-11 w-24 rounded border border-border bg-background px-3 text-base sm:text-xs" type="number" min="0" max="100" step="any" value={filter.min} onChange={event => updateFilter(index, { min: event.target.value })} placeholder="0" /></label>
                 <label className="space-y-1"><span className="block">En çok</span><input aria-label={`RSI koşulu ${index + 1} en çok`} className="min-h-11 w-24 rounded border border-border bg-background px-3 text-base sm:text-xs" type="number" min="0" max="100" step="any" value={filter.max} onChange={event => updateFilter(index, { max: event.target.value })} placeholder="100" /></label>
-                <button type="button" className={control} aria-label={`RSI koşulu ${index + 1} kaldır`} onClick={() => setFilters(previous => previous.filter((_, position) => position !== index))}>Kaldır</button>
+                <button type="button" className={control} aria-label={`RSI koşulu ${index + 1} kaldır`} onClick={() => { setFilters(previous => previous.filter((_, position) => position !== index)); setPage(0) }}>Kaldır</button>
             </div>)}
-            {filtering && <p role="status">{resultRows.length} / {tracked.length} sembol bütün RSI koşullarını karşılıyor. Diğer sayfalar değerlendirilmedi.</p>}
+            {invalidBounds && <p role="alert">RSI sınırlarını 0 ile 100 arasında, küçükten büyüğe girin.</p>}
+            {(filtering || sort) && !invalidBounds && <p role="status">{rsi.data?.selection
+                ? `${visible.matched} eşleşme · ${rsi.data.selection.evaluated} / ${rsi.data.selection.candidates} sembolde gerekli RSI var.`
+                : "Tüm kapsamdaki RSI değerleri sorgulanıyor…"}</p>}
         </div>
 
         {liveRsiUnavailable && (
             <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/8 px-4 py-2.5 text-xs text-muted-foreground">
                 <span className="text-amber-200">
-                    Canlı RSI kaynağı yapılandırılmadı.
-                    {market === "BIST" && delayedBistPrices ? " Fiyat sütununda gecikmeli günlük veri gösteriliyor." : ""}
+                    {market === "BIST"
+                        ? rsi.data?.closed_source ? "BIST kapanış kayıtları gösteriliyor." : "BIST için 15 dakika gecikmeli kaynak yapılandırılmadı."
+                        : "Canlı RSI kaynağı yapılandırılmadı."}
+                    {market === "BIST" && delayedBistPrices ? " İlk 25 satır için varsa önceki günlük kapanış gösteriliyor." : ""}
                 </span>
                 {market === "BIST" && (
                     <button
@@ -491,12 +509,11 @@ export function RsiTracker() {
                         {columnGroups.map(group => <th key={group} scope="colgroup" colSpan={shownColumns.filter(item => item.group === group).length} className="border-b border-l border-border bg-background/40 px-2 py-1.5 text-center text-[10px] font-medium tracking-wide text-muted-foreground">{group}</th>)}
                     </tr>
                     <tr>
-                        {shownColumns.map(item => <th key={item.id} scope="col" aria-label={`RSI ${item.label}`} aria-sort={sort?.period === item.id ? sort.descending ? "descending" : "ascending" : undefined} title={`RSI · ${item.label}`} className={cn("min-w-20 border-b border-l border-border px-2 text-right font-medium", sort?.period === item.id && "bg-foreground/8")}><button type="button" className="min-h-9 w-full whitespace-nowrap text-right focus-visible:outline-foreground" aria-label={`Bu sayfayı RSI ${item.label} değerine göre sırala`} onClick={() => setSort(previous => ({ period: item.id, descending: previous?.period === item.id ? !previous.descending : false }))}>{item.short}{sort?.period === item.id && (sort.descending ? " ↓" : " ↑")}</button></th>)}
+                        {shownColumns.map(item => <th key={item.id} scope="col" aria-label={`RSI ${item.label}`} aria-sort={sort?.period === item.id ? sort.descending ? "descending" : "ascending" : undefined} title={`RSI · ${item.label}`} className={cn("min-w-20 border-b border-l border-border px-2 text-right font-medium", sort?.period === item.id && "bg-foreground/8")}><button type="button" className="min-h-9 w-full whitespace-nowrap text-right focus-visible:outline-foreground" aria-label={`Tüm sonuçları RSI ${item.label} değerine göre sırala`} onClick={() => { setPage(0); setSort(previous => ({ period: item.id, descending: previous?.period === item.id ? !previous.descending : false })) }}>{item.short}{sort?.period === item.id && (sort.descending ? " ↓" : " ↑")}</button></th>)}
                     </tr>
                 </thead>
                 <tbody>
-                    {!visible.rows.length && <tr><td colSpan={3 + shownColumns.length} className="h-44 px-5 py-8 text-center text-muted-foreground"><p className="text-sm font-medium">{symbols.isPending ? "Semboller yükleniyor…" : symbols.isError ? "Sembol listesine erişilemiyor" : search ? "Aramanızla eşleşen sembol yok" : "Bu piyasa için sembol listesi alınamadı"}</p><p className="mt-2 text-xs">{search && !symbols.isError ? "Başka bir sembol arayın veya aramayı temizleyin." : !symbols.isPending && !symbols.isError ? "Kaynak boş bir liste döndürdü. Daha sonra yenileyebilirsiniz." : ""}</p></td></tr>}
-                    {visible.rows.length > 0 && !resultRows.length && <tr><td colSpan={3 + shownColumns.length} className="h-32 px-5 py-8 text-center text-muted-foreground">Bu sayfada güncel RSI koşullarını karşılayan sembol yok. Hazırlanan değerler geldikçe sonuç güncellenir.</td></tr>}
+                    {!visible.rows.length && <tr><td colSpan={3 + shownColumns.length} className="h-44 px-5 py-8 text-center text-muted-foreground"><p className="text-sm font-medium">{symbols.isPending ? "Semboller yükleniyor…" : symbols.isError ? "Sembol listesine erişilemiyor" : filtering ? invalidBounds ? "RSI sınırlarını düzeltin" : rsi.isError ? "RSI sonuçları alınamadı" : rsi.data?.selection ? "Hazır RSI kayıtları arasında eşleşme yok" : "Tüm kapsam sorgulanıyor…" : search ? "Aramanızla eşleşen sembol yok" : "Bu piyasa için sembol listesi alınamadı"}</p></td></tr>}
                     {resultRows.map(symbol => {
                         const quote = quotes.data?.[`${symbol}.IS`]
                         const tick = crypto.prices[symbol]
@@ -560,7 +577,18 @@ export function RsiTracker() {
                 </tbody>
             </table>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4"><p className="text-[11px] text-muted-foreground">{visible.matched ? `${visible.page * TRACKER_PAGE_SIZE + 1}–${Math.min((visible.page + 1) * TRACKER_PAGE_SIZE, visible.matched)} / ${visible.matched}` : "0 sembol"} · Sayfa başına {TRACKER_PAGE_SIZE} sembol</p><nav aria-label="Takipçi sayfaları" className="flex items-center gap-3"><button type="button" className={control} disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>Önceki</button><span className="font-mono text-xs">{visible.page + 1} / {visible.pages}</span><button type="button" className={control} disabled={visible.page + 1 >= visible.pages} onClick={() => setPage(visible.page + 1)}>Sonraki</button></nav></div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                <p>{tracked.length ? `${visible.page * size + 1}–${visible.page * size + tracked.length} / ${visible.matched}` : "0 sembol"}</p>
+                <label className="flex items-center gap-2">Sayfa başına sembol
+                    <select className={control} aria-label="Sayfa başına sembol" value={size} onChange={event => { setSize(Number(event.target.value) as TrackerPageSize); setPage(0) }}>
+                        {TRACKER_PAGE_SIZES.map(value => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                </label>
+            </div>
+            {market === "Kripto" && size > TRACKER_PAGE_SIZE && <p className="text-xs text-muted-foreground">Canlı RSI sırayla 25 sembollük gruplarda hazırlanır.</p>}
+            <nav aria-label="Takipçi sayfaları" className="flex items-center gap-3"><button type="button" className={control} disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>Önceki</button><span className="font-mono text-xs">{visible.page + 1} / {visible.pages}</span><button type="button" className={control} disabled={visible.page + 1 >= visible.pages} onClick={() => setPage(visible.page + 1)}>Sonraki</button></nav>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border bg-base/40 px-4 py-2 text-[11px] text-muted-foreground">
             <div className="flex flex-wrap items-center gap-3">
                 {rsi.data?.closed_source && <span>Kapanış kaynağı · {rsi.data.closed_source}</span>}

@@ -24,6 +24,7 @@ from application.services.rsi_tracker import (
     RSI_LENGTH,
     WilderRsi,
 )
+from domain.market_providers import BIST_DELAY_SECONDS
 
 logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
@@ -220,13 +221,31 @@ class TrackerHistory:
             published = self._read(db)
         self._revision, self._records = published
 
+    @staticmethod
+    def _available(record, market, now):
+        return (
+            record is not None
+            and 0 <= now - record["received_at"] <= DISPLAY_SECONDS
+            and (market != "BIST" or now - record["bar_end"] >= BIST_DELAY_SECONDS)
+        )
+
+    def ranking(self, market, periods, now):
+        return {
+            (symbol, period): record["rsi"]
+            for (kind, symbol, period), record in self._records.items()
+            if kind == market
+            and period in periods
+            and record["rsi"] is not None
+            and self._available(record, market, now)
+        }
+
     def enrich(self, snapshot, market):
         now = snapshot["observed_at"]
         records = self._records
         for symbol, row in snapshot["rows"].items():
             for period, cell in row["cells"].items():
                 record = records.get((market, symbol, period))
-                if record is None or not 0 <= now - record["received_at"] <= DISPLAY_SECONDS:
+                if not self._available(record, market, now):
                     continue
                 last = cell.get("last")
                 if (

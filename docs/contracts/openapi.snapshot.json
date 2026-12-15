@@ -1556,6 +1556,87 @@
         "title": "Reading",
         "type": "object"
       },
+      "RsiCriterion": {
+        "properties": {
+          "maximum": {
+            "default": 100,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Maximum",
+            "type": "number"
+          },
+          "minimum": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Minimum",
+            "type": "number"
+          },
+          "period": {
+            "enum": [
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "1D",
+              "2D",
+              "3D",
+              "4D",
+              "5D",
+              "6D",
+              "1W",
+              "2W",
+              "3W",
+              "1M",
+              "2M"
+            ],
+            "title": "Period",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period"
+        ],
+        "title": "RsiCriterion",
+        "type": "object"
+      },
+      "RsiOrder": {
+        "properties": {
+          "descending": {
+            "default": false,
+            "title": "Descending",
+            "type": "boolean"
+          },
+          "period": {
+            "enum": [
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "1D",
+              "2D",
+              "3D",
+              "4D",
+              "5D",
+              "6D",
+              "1W",
+              "2W",
+              "3W",
+              "1M",
+              "2M"
+            ],
+            "title": "Period",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period"
+        ],
+        "title": "RsiOrder",
+        "type": "object"
+      },
       "RsiTrackerRequest": {
         "properties": {
           "market": {
@@ -1575,12 +1656,22 @@
             "title": "Periods",
             "type": "array"
           },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackerSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "symbols": {
             "items": {
               "pattern": "^[A-Z0-9]{1,24}$",
               "type": "string"
             },
-            "maxItems": 25,
+            "maxItems": 1500,
             "title": "Symbols",
             "type": "array"
           },
@@ -2064,6 +2155,59 @@
           "expires_in"
         ],
         "title": "Token",
+        "type": "object"
+      },
+      "TrackerSelection": {
+        "properties": {
+          "descending": {
+            "default": false,
+            "title": "Descending",
+            "type": "boolean"
+          },
+          "filters": {
+            "items": {
+              "$ref": "#/components/schemas/RsiCriterion"
+            },
+            "maxItems": 16,
+            "title": "Filters",
+            "type": "array"
+          },
+          "page": {
+            "default": 0,
+            "exclusiveMaximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "search": {
+            "default": "",
+            "maxLength": 32,
+            "title": "Search",
+            "type": "string"
+          },
+          "size": {
+            "default": 25,
+            "enum": [
+              10,
+              25,
+              50,
+              100
+            ],
+            "title": "Size",
+            "type": "integer"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RsiOrder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "TrackerSelection",
         "type": "object"
       },
       "TradeAnalyticsResponse": {

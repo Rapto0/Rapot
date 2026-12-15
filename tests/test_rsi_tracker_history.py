@@ -23,7 +23,7 @@ NOW = 1_795_777_200
 SOURCE = "licensed-fixture"
 
 
-def series(symbol="THYAO", period="1D", market="BIST", count=240, end=NOW - 1, adjustment="raw"):
+def series(symbol="THYAO", period="1D", market="BIST", count=240, end=NOW - 901, adjustment="raw"):
     bars = [
         [end - (count - index) * 60, end - (count - index - 1) * 60, 90 + (index * 3) % 13]
         for index in range(count)
@@ -84,7 +84,7 @@ def test_400_cells_are_ready_on_first_read_after_restart_and_independent_restore
     assert all(cell["status"] == "waiting" and cell["value"] is None for cell in cells)
     assert cells[0]["last"]["value"] == pytest.approx(expected)
     assert all(
-        cell["last"]["kind"] == "closed" and cell["last"]["bar_end"] == NOW - 1 for cell in cells
+        cell["last"]["kind"] == "closed" and cell["last"]["bar_end"] == NOW - 901 for cell in cells
     )
 
     (tmp_path / "restore").mkdir()
@@ -110,14 +110,14 @@ def test_bad_batch_or_older_revision_cannot_replace_last_good_values(tmp_path, m
     original = cache.enrich(empty_snapshot(["THYAO", "GARAN"]), "BIST")
 
     for invalid, revision, source in [
-        ([series(end=NOW - 120)], 2, SOURCE),
-        ([series(end=NOW - 120)], 3, SOURCE),
+        ([series(end=NOW - 1200)], 2, SOURCE),
+        ([series(end=NOW - 1200)], 3, SOURCE),
         ([series(), series(end=NOW + 120)], 4, SOURCE),
         ([series(), series()], 4, SOURCE),
         ([series(), series("ASELS")], 4, SOURCE),
         ([series()], 4, "foreign-source"),
         ([], 4, SOURCE),
-        ([series(end=NOW - 120)], 4, SOURCE),
+        ([series(end=NOW - 1200)], 4, SOURCE),
     ]:
         pack(cache.inbox, invalid, revision=revision, source=source)
         cache.refresh()
@@ -135,6 +135,22 @@ def test_bad_batch_or_older_revision_cannot_replace_last_good_values(tmp_path, m
     )
     assert "last_price" not in updated["THYAO"]
     assert updated["GARAN"] == original["rows"]["GARAN"]
+
+
+def test_bist_series_cannot_be_displayed_or_ranked_inside_the_delay(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "time", lambda: NOW)
+    cache = history.TrackerHistory(tmp_path, SOURCE, history.pilot_members("BIST:THYAO"))
+    end = NOW - 1
+    pack(cache.inbox, [series(end=end)])
+    cache.refresh()
+    assert cache.ranking("BIST", {"1D"}, end + 899) == {}
+    assert (
+        "last"
+        not in cache.enrich(empty_snapshot(["THYAO"], now=end + 899), "BIST")["rows"]["THYAO"][
+            "cells"
+        ]["1D"]
+    )
+    assert ("THYAO", "1D") in cache.ranking("BIST", {"1D"}, end + 900)
 
 
 def test_closed_data_never_overwrites_live_or_crosses_market_source_or_expiry(

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
+BIST_DELAY_SECONDS = 15 * 60
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderCapabilities:

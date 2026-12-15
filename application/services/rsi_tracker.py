@@ -30,6 +30,7 @@ IDLE_SEED_SECONDS = 15 * 60
 MAX_IDLE_SEEDS = MAX_TRACKER_SYMBOLS * len(NATIVE_TIMEFRAMES)
 DISPLAY_SYMBOLS = MAX_TRACKER_SYMBOLS * MAX_TRACKER_VIEWS
 DISPLAY_SECONDS = 86400
+TRACKER_GROUP_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +110,7 @@ class RsiTrackerData:
 
     def __init__(self):
         self.views = {}
+        self._wide_views = {}
         self.seeds = {}
         self._idle_seeds = OrderedDict()
         self.rows = {}
@@ -118,6 +120,9 @@ class RsiTrackerData:
 
     def demands(self, now):
         self.views = {key: value for key, value in self.views.items() if value[0] > now}
+        self._wide_views = {
+            key: value for key, value in self._wide_views.items() if key in self.views
+        }
         demanded = {}
         for _, members, periods in self.views.values():
             for member in members:
@@ -130,7 +135,19 @@ class RsiTrackerData:
         self.demands(now)
         if not members:
             self.views.pop(view, None)
+            self._wide_views.pop(view, None)
         elif view in self.views or len(self.views) < MAX_TRACKER_VIEWS:
+            if len(members) > MAX_TRACKER_SYMBOLS:
+                signature = (frozenset(members), frozenset(periods))
+                current = self._wide_views.get(view)
+                if current is None or current[0] != signature:
+                    current = self._wide_views[view] = (signature, now, members)
+                _, started, ordered = current
+                groups = (len(ordered) + MAX_TRACKER_SYMBOLS - 1) // MAX_TRACKER_SYMBOLS
+                start = int((now - started) // TRACKER_GROUP_SECONDS) % groups * MAX_TRACKER_SYMBOLS
+                members = ordered[start : start + MAX_TRACKER_SYMBOLS]
+            else:
+                self._wide_views.pop(view, None)
             self.views[view] = (now + LEASE_SECONDS, members, periods)
         return self.demands(now)
 

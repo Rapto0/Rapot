@@ -10,7 +10,9 @@ from typing import Any
 from fastapi import HTTPException
 
 from api.providers.market_data_provider import MarketDataProvider
+from domain.market_providers import BIST_DELAY_SECONDS
 from infrastructure.binance_market_gateway import BinanceUnavailable
+from infrastructure.providers.exchange_calendar import ISTANBUL
 from infrastructure.providers.market_registry import market_providers
 
 _MARKET_OVERVIEW_SYMBOLS = {"bist": "XU100.IS", "crypto": "BTC-USD"}
@@ -36,6 +38,25 @@ _MARKET_TICKER_SYMBOLS = [
 ]
 
 
+def _delayed_bist_rows(data, duration_minutes=None, *, now=None):
+    """Legacy rows with only a date are safe once that local date is over."""
+    if data is None or data.empty:
+        return data
+    from pandas import DatetimeIndex
+
+    if not isinstance(data.index, DatetimeIndex):
+        return data.iloc[0:0]
+    now = now or datetime.now(ISTANBUL)
+    index = data.index
+    if index.tz is None:
+        index = index.tz_localize(ISTANBUL if duration_minutes is None else "UTC")
+    index = index.tz_convert(ISTANBUL)
+    if duration_minutes is None:
+        return data[index.date < now.astimezone(ISTANBUL).date()]
+    cutoff = now - timedelta(seconds=BIST_DELAY_SECONDS, minutes=duration_minutes)
+    return data[index <= cutoff]
+
+
 async def build_market_overview_payload(
     *,
     provider: MarketDataProvider,
@@ -43,6 +64,7 @@ async def build_market_overview_payload(
     data: dict[str, dict[str, Any]] = {}
 
     for key, symbol in _MARKET_OVERVIEW_SYMBOLS.items():
+        minutes = 15
         df = await asyncio.to_thread(
             provider.fetch_history_with_fallback,
             symbol,
@@ -51,6 +73,7 @@ async def build_market_overview_payload(
             interval="15m",
         )
         if df.empty:
+            minutes = 60
             df = await asyncio.to_thread(
                 provider.fetch_history_with_fallback,
                 symbol,
@@ -59,6 +82,8 @@ async def build_market_overview_payload(
                 interval="60m",
             )
 
+        if key == "bist":
+            df = _delayed_bist_rows(df, minutes)
         history = []
         if not df.empty:
             current_value = float(df["Close"].iloc[-1])
@@ -122,6 +147,8 @@ async def build_market_indices_payload(
                 fallback_period="5d",
                 interval=None,
             )
+            if ticker_symbol.endswith(".IS"):
+                hist = _delayed_bist_rows(hist)
             if not hist.empty:
                 break
 
@@ -182,6 +209,8 @@ async def build_market_ticker_payload(
             interval=None,
         )
 
+        if s_symbol.endswith(".IS"):
+            hist = _delayed_bist_rows(hist)
         if not hist.empty and len(hist) >= 1:
             current_price = float(hist["Close"].iloc[-1])
             prev_close = (
@@ -259,6 +288,8 @@ async def build_market_metrics_payload(
 
         for key_name, ticker in items:
             close_series = extract_close_series_from_download(download_df, ticker)
+            if market == "BIST":
+                close_series = _delayed_bist_rows(close_series)
             payload = calculate_market_metric_payload(close_series)
             if payload:
                 payload["source"] = "yfinance_batch"
@@ -277,6 +308,8 @@ async def build_market_metrics_payload(
                     interval="1d",
                 )
                 close_series = extract_close_series_from_download(single_hist, ticker)
+                if market == "BIST":
+                    close_series = _delayed_bist_rows(close_series)
                 payload = calculate_market_metric_payload(close_series)
                 if payload:
                     payload["source"] = "yfinance_single"
@@ -421,6 +454,7 @@ def _build_legacy_bist_candles(*, symbol, timeframe, limit, provider, logger):
                         (df.index.hour > 10) | ((df.index.hour == 10) & (df.index.minute >= 0))
                     ) & (df.index.hour < 18)
                     df = df[session_mask]
+                    df = _delayed_bist_rows(df, 15 if yf_interval == "15m" else 60)
 
                     agg_map = {
                         "Open": "first",
@@ -495,6 +529,7 @@ def _build_legacy_bist_candles(*, symbol, timeframe, limit, provider, logger):
                 raise HTTPException(status_code=404, detail=f"{symbol} için veri bulunamadı")
 
         if not is_intraday and df is not None and not df.empty:
+            df = _delayed_bist_rows(df)
             try:
                 from data_loader import resample_market_data
 

@@ -1,5 +1,6 @@
 """Administrator-only RSI tracker snapshot."""
 
+from time import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -7,23 +8,57 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from api.auth import User, get_current_admin_user
 from api.rate_limit import limiter
-from application.services.rsi_tracker import MAX_TRACKER_SYMBOLS, NATIVE_TIMEFRAMES
+from application.services.rsi_tracker import DISPLAY_SECONDS, MAX_TRACKER_SYMBOLS, NATIVE_TIMEFRAMES
 
 router = APIRouter(prefix="/market", tags=["Private market data"])
+MAX_TRACKER_UNIVERSE = 1500
+RsiBound = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+RsiPeriod = Literal[
+    "15m", "30m", "1h", "2h", "4h", "1D", "2D", "3D", "4D", "5D", "6D", "1W", "2W", "3W", "1M", "2M"
+]
+
+
+class RsiCriterion(BaseModel):
+    period: RsiPeriod
+    minimum: RsiBound = 0
+    maximum: RsiBound = 100
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.minimum > self.maximum:
+            raise ValueError("Alt RSI sınırı üst sınırı geçemez.")
+        return self
+
+
+class RsiOrder(BaseModel):
+    period: RsiPeriod
+    descending: bool = False
+
+
+class TrackerSelection(BaseModel):
+    page: int = Field(default=0, ge=0, lt=10000)
+    size: Literal[10, 25, 50, 100] = 25
+    search: str = Field(default="", max_length=32)
+    descending: bool = False
+    filters: list[RsiCriterion] = Field(default_factory=list, max_length=len(NATIVE_TIMEFRAMES))
+    sort: RsiOrder | None = None
 
 
 class RsiTrackerRequest(BaseModel):
     view: Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{16,48}$")]
     market: Literal["BIST", "Kripto"]
     symbols: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{1,24}$")]] = Field(
-        max_length=MAX_TRACKER_SYMBOLS
+        max_length=MAX_TRACKER_UNIVERSE
     )
     periods: list[str] = Field(min_length=1, max_length=len(NATIVE_TIMEFRAMES))
+    selection: TrackerSelection | None = None
 
     @model_validator(mode="after")
     def check_selection(self):
         if (
             len(set(self.symbols)) != len(self.symbols)
+            or self.selection is None
+            and len(self.symbols) > MAX_TRACKER_SYMBOLS
             or len(set(self.periods)) != len(self.periods)
             or not all(tf in NATIVE_TIMEFRAMES for tf in self.periods)
             or any(len(symbol) > 20 for symbol in self.symbols)
@@ -35,6 +70,53 @@ class RsiTrackerRequest(BaseModel):
         return self
 
 
+def select_tracker_page(symbols, selection, scores):
+    search = selection.search.strip().upper()
+    candidates = sorted(
+        (symbol for symbol in symbols if search in symbol), reverse=selection.descending
+    )
+    criteria = {item.period for item in selection.filters}
+    if selection.sort:
+        criteria.add(selection.sort.period)
+    unknown = (
+        [symbol for symbol in candidates if any((symbol, tf) not in scores for tf in criteria)]
+        if criteria
+        else []
+    )
+    matches = [
+        symbol
+        for symbol in candidates
+        if all(
+            (value := scores.get((symbol, item.period))) is not None
+            and item.minimum <= value <= item.maximum
+            for item in selection.filters
+        )
+    ]
+    if selection.sort:
+
+        def rank(symbol):
+            value = scores.get((symbol, selection.sort.period))
+            return (
+                (True, 0)
+                if value is None
+                else (False, -value if selection.sort.descending else value)
+            )
+
+        matches.sort(key=rank)
+    pages = max(1, (len(matches) + selection.size - 1) // selection.size)
+    page = min(selection.page, pages - 1)
+    start = page * selection.size
+    return {
+        "total": len(symbols),
+        "candidates": len(candidates),
+        "evaluated": len(candidates) - len(unknown),
+        "matched": len(matches),
+        "pages": pages,
+        "page": page,
+        "symbols": matches[start : start + selection.size],
+    }, unknown
+
+
 @router.post("/rsi-tracker")
 @limiter.limit("40/minute")
 def rsi_tracker(
@@ -43,15 +125,54 @@ def rsi_tracker(
     from application.services.advanced_alarm_market_data import get_advanced_market_data
     from application.services.bist_share_universe import share_universe
 
-    if payload.market == "BIST" and any(
-        symbol not in share_universe().symbols for symbol in payload.symbols
-    ):
+    if payload.market == "BIST" and not set(payload.symbols).issubset(share_universe().symbols):
         raise HTTPException(422, "Sembol BIST pay listesinde bulunmuyor.")
-    snapshot = get_advanced_market_data().custom.tracker_snapshot(
-        (user.username, payload.view),
-        payload.market,
-        payload.symbols,
-        payload.periods,
-    )
+    custom = get_advanced_market_data().custom
     history = getattr(request.app.state, "rsi_tracker_history", None)
-    return history.enrich(snapshot, payload.market) if history else snapshot
+    cache = (
+        getattr(request.app.state, "crypto_tracker_display", None)
+        if payload.market == "Kripto"
+        else None
+    )
+    view, market = (user.username, payload.view), payload.market
+    if payload.selection is None:
+        snapshot = custom.tracker_snapshot(view, market, payload.symbols, payload.periods)
+    else:
+        selection = payload.selection
+        criteria = {item.period for item in selection.filters}
+        if selection.sort:
+            criteria.add(selection.sort.period)
+        now = time()
+        scores = history.ranking(market, criteria, now) if history and criteria else {}
+        if cache and criteria:
+            scores.update(cache.ranking(criteria, now))
+        if market == "Kripto" and criteria:
+            scores.update(
+                {
+                    (symbol, period): point["value"]
+                    for symbol, row in custom.tracker_saved_rows().items()
+                    for period, point in row["cells"].items()
+                    if period in criteria and 0 <= now - point["received_at"] <= DISPLAY_SECONDS
+                }
+            )
+            scores.update(
+                {
+                    key: point[0]
+                    for key, point in custom.screener_rsi(
+                        market,
+                        set(payload.symbols),
+                        {period: NATIVE_TIMEFRAMES[period] for period in criteria},
+                        now,
+                    ).items()
+                }
+            )
+        page, unknown = select_tracker_page(payload.symbols, selection, scores)
+        periods = list(dict.fromkeys((*payload.periods, *sorted(criteria))))
+        room = max(0, MAX_TRACKER_SYMBOLS - len(page["symbols"])) if criteria else 0
+        snapshot = custom.tracker_snapshot(
+            view, market, page["symbols"], periods, warm=unknown[:room]
+        )
+        snapshot["selection"] = page
+    if cache:
+        cache.enrich(snapshot)
+    return history.enrich(snapshot, market) if history else snapshot

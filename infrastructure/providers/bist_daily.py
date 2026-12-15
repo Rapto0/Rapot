@@ -3,7 +3,7 @@
 import math
 from datetime import UTC, date, datetime, timedelta
 
-from domain.market_providers import ProviderCapabilities
+from domain.market_providers import BIST_DELAY_SECONDS, ProviderCapabilities
 from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
 
 DAILY_BIST = ProviderCapabilities("eod", None, False, False, ("1d",), None)
@@ -18,7 +18,7 @@ def last_day_for_history(before: int | None) -> date:
     day = now.date()
     kind = session_calendar.day_type("BIST", day)
     cutoff = 13 * 60 if kind == "half" else 18 * 60 + 15
-    if kind == "unknown" or now.hour * 60 + now.minute < cutoff:
+    if kind == "unknown" or now.hour * 60 + now.minute < cutoff + BIST_DELAY_SECONDS // 60:
         day -= timedelta(days=1)
     if before is not None:
         # Chart sessions are represented by their date at UTC midnight.
