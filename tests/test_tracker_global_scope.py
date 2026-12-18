@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from api.private_data_access import PrivateDataAccessMiddleware
 from api.routes import rsi_tracker_routes
-from api.routes.rsi_tracker_routes import TrackerSelection, select_tracker_page
+from api.routes.rsi_tracker_routes import RsiTrackerRequest, TrackerSelection, select_tracker_page
 from application.services import advanced_alarm_market_data
 from application.services.market_data_service import _delayed_bist_rows
 from application.services.rsi_tracker import RsiTrackerData
@@ -30,6 +30,19 @@ def test_rsi_filters_and_sort_run_before_pagination():
         scores,
     )
     assert (page["page"], page["matched"], page["symbols"]) == (1, 30, symbols[50:60])
+
+
+def test_global_request_accepts_single_character_crypto_base_symbols():
+    payload = RsiTrackerRequest.model_validate(
+        {
+            "view": "test-global-view-1234",
+            "market": "Kripto",
+            "symbols": ["AUSDT", "BTCUSDT"],
+            "periods": ["1D"],
+            "selection": {"size": 100},
+        }
+    )
+    assert payload.symbols == ["AUSDT", "BTCUSDT"]
 
 
 def test_wide_page_rotates_groups_without_adding_provider_demand():

@@ -64,7 +64,7 @@ class RsiTrackerRequest(BaseModel):
             or any(len(symbol) > 20 for symbol in self.symbols)
             and self.market == "BIST"
             or self.market == "Kripto"
-            and any(not symbol.endswith("USDT") or len(symbol) < 6 for symbol in self.symbols)
+            and any(not symbol.endswith("USDT") or len(symbol) < 5 for symbol in self.symbols)
         ):
             raise ValueError("Geçersiz RSI takipçi seçimi.")
         return self
