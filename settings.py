@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     advanced_alarm_eval_budget_seconds: float = Field(0.2, ge=0.02, le=0.5)
     advanced_alarm_eval_batch: int = Field(5000, ge=100, le=5000)
     advanced_alarm_state_cache: int = Field(15000, ge=1000, le=20000)
+    crypto_tracker_warmup_enabled: bool = Field(
+        True, description="Prepare Binance closed RSI across the catalog"
+    )
     rsi_tracker_history_source: str = Field(
         "", description="Authorized closed-candle feed identifier"
     )

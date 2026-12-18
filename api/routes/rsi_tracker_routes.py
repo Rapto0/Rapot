@@ -135,6 +135,9 @@ def rsi_tracker(
         else None
     )
     view, market = (user.username, payload.view), payload.market
+    bist_cache = (
+        getattr(request.app.state, "bist_cached_history", None) if market == "BIST" else None
+    )
     if payload.selection is None:
         snapshot = custom.tracker_snapshot(view, market, payload.symbols, payload.periods)
     else:
@@ -143,9 +146,18 @@ def rsi_tracker(
         if selection.sort:
             criteria.add(selection.sort.period)
         now = time()
-        scores = history.ranking(market, criteria, now) if history and criteria else {}
-        if cache and criteria:
-            scores.update(cache.ranking(criteria, now))
+        requested_periods = set(payload.periods) | criteria
+        stored = history.ranking(market, requested_periods, now) if history else {}
+        if cache:
+            stored.update(cache.ranking(requested_periods, now))
+        if bist_cache:
+            stored.update(bist_cache.ranking(requested_periods, now))
+        members = set(payload.symbols)
+        requested_columns = set(payload.periods)
+        prepared = sum(
+            symbol in members and period in requested_columns for symbol, period in stored
+        )
+        scores = {key: value for key, value in stored.items() if key[1] in criteria}
         if market == "Kripto" and criteria:
             scores.update(
                 {
@@ -173,6 +185,12 @@ def rsi_tracker(
             view, market, page["symbols"], periods, warm=unknown[:room]
         )
         snapshot["selection"] = page
+        snapshot["universe_coverage"] = {
+            "numeric": prepared,
+            "total": len(members) * len(requested_columns),
+        }
     if cache:
         cache.enrich(snapshot)
+    if bist_cache:
+        bist_cache.enrich(snapshot)
     return history.enrich(snapshot, market) if history else snapshot

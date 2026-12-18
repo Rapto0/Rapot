@@ -260,7 +260,7 @@ test('the shared candle route carries the market, period and limit', async () =>
   assert.equal(requested.options.signal, undefined);
 });
 
-test('useChartCandles keeps BIST disabled by default and forwards source=legacy when explicitly enabled', async () => {
+test('useChartCandles reads local daily BIST by default and forwards source=legacy only when selected', async () => {
   const calls = [];
   let queryConfig;
   let caps;
@@ -274,9 +274,9 @@ test('useChartCandles keeps BIST disabled by default and forwards source=legacy 
     '@/lib/api/core': { API_BASE_URL: '/api' },
   });
   const defaultBist = hook.useChartCandles('THYAO', 'BIST', '1d', true, 'admin', 999);
-  assert.equal(defaultBist.historySupported, false);
+  assert.equal(defaultBist.historySupported, true);
   assert.equal(defaultBist.source, 'default');
-  assert.equal(queryConfig.enabled, false);
+  assert.equal(queryConfig.enabled, true);
   assert.deepEqual(JSON.parse(JSON.stringify(queryConfig.queryKey)), ['chart-candles', 'THYAO', 'BIST', '1d', 'admin', 999, 1000]);
 
   const legacyBist = hook.useChartCandles('THYAO', 'BIST', '1d', true, 'admin', 999, true);

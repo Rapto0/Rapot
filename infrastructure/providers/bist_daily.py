@@ -13,8 +13,8 @@ class MarketSourceError(Exception):
     pass
 
 
-def last_day_for_history(before: int | None) -> date:
-    now = datetime.now(ISTANBUL)
+def last_day_for_history(before: int | None, now: datetime | None = None) -> date:
+    now = now.astimezone(ISTANBUL) if now is not None else datetime.now(ISTANBUL)
     day = now.date()
     kind = session_calendar.day_type("BIST", day)
     cutoff = 13 * 60 if kind == "half" else 18 * 60 + 15

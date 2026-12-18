@@ -1,5 +1,6 @@
 from domain.market_providers import CandleHistoryPort, ProviderCapabilities, QuoteStreamPort
 from infrastructure.binance_market_gateway import market_gateway
+from infrastructure.providers.bist_cached_history import CachedBistHistory
 from infrastructure.providers.eodhd import EodhdBistHistory
 from infrastructure.providers.finnhub_calendar import FinnhubCalendar
 from infrastructure.providers.twelve_data import TwelveDataBistHistory
@@ -36,6 +37,7 @@ class MarketProviderRegistry:
     def __init__(self, config):
         self.crypto_history: CandleHistoryPort = market_gateway
         self.crypto_quotes: QuoteStreamPort = market_gateway
+        self.bist_cache = CachedBistHistory(config.cache_database_path)
         self.bist_history = None
         if config.twelvedata_api_key:
             self.bist_history = TwelveDataBistHistory(config.twelvedata_api_key)

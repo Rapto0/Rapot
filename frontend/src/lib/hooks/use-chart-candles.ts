@@ -20,8 +20,9 @@ export function useChartCandles(
         staleTime: 300_000,
     })
     const source: MarketDataSourceMode = market === "BIST" && bistLegacyEnabled ? "legacy" : "default"
+    const cachedDailySupported = /^(?:[1-6]d|[1-3]wk|[12]mo)$/.test(timeframe)
     const historySupported = allowed && (market === "Kripto" || source === "legacy" ||
-        Boolean(capabilities.data?.BIST.native_timeframes.includes(timeframe)))
+        cachedDailySupported || Boolean(capabilities.data?.BIST.native_timeframes.includes(timeframe)))
     const selection = source === "legacy"
         ? [symbol, market, timeframe, username, expiresAt, source]
         : [symbol, market, timeframe, username, expiresAt]
@@ -30,14 +31,16 @@ export function useChartCandles(
         queryFn: ({ signal }) => fetchCandles(symbol, market, timeframe, limit, source === "legacy" ? { signal, source } : { signal }),
         enabled: historySupported,
         staleTime: limit === DEFAULT_HISTORY_LIMIT ? 0 : 60_000,
-        refetchInterval: market === "Kripto" ? 60_000 : source === "legacy" ? 120_000 : false,
+        refetchInterval: market === "Kripto" ? 60_000 : source === "legacy" ? false : cachedDailySupported ? 120_000 : false,
+        refetchOnWindowFocus: source !== "legacy",
+        refetchOnReconnect: source !== "legacy",
         retry: false,
     })
     let bistStatus = "BIST kaynağı denetleniyor"
     if (capabilities.isError) bistStatus = "BIST kaynak bilgisi alınamadı"
     else if (capabilities.data) {
         bistStatus = capabilities.data.BIST.entitlement === "unavailable"
-            ? "UNCONFIGURED · BIST mum kaynağı yapılandırılmadı"
+            ? cachedDailySupported ? "BIST · kayıtlı günlük mumlar" : "BIST · gün içi kaynak yapılandırılmadı"
             : historySupported ? "EOD · Gün sonu mumları" : "EOD · Kaynak yalnız günlük mum sunuyor"
     }
     if (source === "legacy") bistStatus = "Gecikmeli günlük veri"

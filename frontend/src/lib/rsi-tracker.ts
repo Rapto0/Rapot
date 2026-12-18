@@ -96,6 +96,7 @@ export interface RsiCell {
 
 export interface RsiSnapshot {
     selection?: TrackerPageResult
+    universe_coverage?: { numeric: number; total: number }
     snapshot_version?: number
     closed_source?: string
     source: string | null

@@ -138,8 +138,9 @@ class PriceCache:
                     # Expired entry flag
                     expired_entry = row["expires_at"]
 
-        # Expired entry varsa ayrı context'te sil (SQLite locking önleme)
-        if expired_entry:
+        # BIST daily chart may display the last sourced record after expiry.
+        # Normal cache reads still miss and a successful refresh replaces the old record.
+        if expired_entry and market_type != "BIST":
             with self._get_cursor() as cursor:
                 cursor.execute(
                     """

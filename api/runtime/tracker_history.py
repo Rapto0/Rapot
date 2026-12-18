@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from infrastructure.persistence.crypto_tracker_display import CryptoTrackerDisplay
@@ -19,11 +19,17 @@ REFRESH_SECONDS = 30
 async def crypto_tracker_display_runtime(app, settings):
     cache = CryptoTrackerDisplay(Path(settings.cache_database_path).parent)
 
-    def save():
+    write_lock = asyncio.Lock()
+
+    def save(observed=None):
         from application.services.advanced_alarm_market_data import get_advanced_market_data
 
         try:
-            cache.checkpoint(get_advanced_market_data().custom.tracker_saved_rows())
+            cache.checkpoint(
+                observed
+                if observed is not None
+                else get_advanced_market_data().custom.tracker_saved_rows()
+            )
         except (OSError, ValueError):
             logger.warning("Binance tracker display checkpoint could not be saved")
 
@@ -32,23 +38,51 @@ async def crypto_tracker_display_runtime(app, settings):
     except (OSError, ValueError):
         logger.warning("Binance tracker display checkpoint could not be read")
     app.state.crypto_tracker_display = cache
+    from infrastructure.providers.market_registry import market_providers
+
+    bist_cache = market_providers.bist_cache
+    await asyncio.to_thread(bist_cache.refresh)
+    app.state.bist_cached_history = bist_cache
     stop = asyncio.Event()
+
+    async def publish(observed=None):
+        async with write_lock:
+            task = asyncio.create_task(asyncio.to_thread(save, observed))
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
 
     async def checkpoint():
         while not stop.is_set():
             try:
                 await asyncio.wait_for(stop.wait(), timeout=REFRESH_SECONDS)
             except TimeoutError:
-                await asyncio.to_thread(save)
+                await publish()
+                await asyncio.to_thread(bist_cache.refresh)
 
     worker = asyncio.create_task(checkpoint(), name="crypto-tracker-display")
+    warmup = None
+    if settings.app_env != "test" and settings.crypto_tracker_warmup_enabled:
+        from application.services.crypto_tracker_warmup import warm_crypto_catalog
+        from infrastructure.binance_market_gateway import market_gateway
+
+        warmup = asyncio.create_task(
+            warm_crypto_catalog(market_gateway, cache, publish), name="crypto-tracker-warmup"
+        )
     try:
         yield
     finally:
         stop.set()
+        if warmup is not None:
+            warmup.cancel()
+            with suppress(asyncio.CancelledError):
+                await warmup
         await worker
-        await asyncio.to_thread(save)
+        await publish()
         app.state.crypto_tracker_display = None
+        app.state.bist_cached_history = None
 
 
 @asynccontextmanager

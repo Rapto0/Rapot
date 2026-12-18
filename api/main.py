@@ -842,15 +842,19 @@ async def get_market_indices(
     """
     Landing sayfası için global endeks özet verisi döndürür.
     """
+    local = []
     if source == "default":
+        local = market_providers.bist_cache.quotes(
+            [value for value in symbol if value.upper().endswith(".IS")]
+        )
         symbol = [value for value in symbol if not value.upper().endswith(".IS")]
         if not symbol:
-            return []
+            return local
 
     try:
         from application.services.market_data_service import build_market_indices_payload
 
-        return await build_market_indices_payload(
+        return local + await build_market_indices_payload(
             symbols=symbol,
             market_index_cache=_market_index_cache,
             market_index_cache_ttl=_MARKET_INDEX_CACHE_TTL,
@@ -861,7 +865,7 @@ async def get_market_indices(
 
     except Exception:
         logger.exception("Market indices error.")
-        return []
+        return local
 
 
 @app.get("/market/ticker", response_model=list[MarketTickerResponse], tags=["Market Data"])
@@ -1205,8 +1209,12 @@ async def get_candles(
 ):
     if market_type == "BIST" and source == "default":
         adapter = market_providers.bist_history
-        if adapter is None:
-            raise HTTPException(503, "BIST mumları için veri kaynağı yapılandırılmadı.")
+        if adapter is None or timeframe not in adapter.capabilities.native_timeframes:
+            from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES
+
+            if timeframe not in DAILY_TIMEFRAMES.values():
+                raise HTTPException(503, "BIST gün içi mum kaynağı yapılandırılmadı.")
+            adapter = market_providers.bist_cache
         from application.services.bist_share_universe import share_universe
 
         symbol = symbol.upper()

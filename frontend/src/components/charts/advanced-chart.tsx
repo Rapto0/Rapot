@@ -562,7 +562,7 @@ export function AdvancedChartPage({
     const calculationCandles = hasFullHistory ? candles : EMPTY_CANDLES
     const workerComputationState = hasFullHistory && workerResult?.scope === chartScope
         ? workerResult : EMPTY_WORKER_RESULT
-    const dataSource = chartSource === "legacy" ? "Gecikmeli günlük veri" : candlesResponse ? `${candlesResponse.source} · ${candlesResponse.entitlement ?? "UNCONFIGURED"}`
+    const dataSource = candlesResponse?.source === "bist_yahoo_local_cache" ? "BIST · kayıtlı günlük mumlar (Yahoo Finance)" : chartSource === "legacy" ? "Gecikmeli günlük veri" : candlesResponse ? `${candlesResponse.source} · ${candlesResponse.entitlement ?? "UNCONFIGURED"}`
         : isBist ? bistStatus : "Binance · Mum verisi bekleniyor"
     const candleStatus = !sessionChecked ? "Oturum kontrol ediliyor…"
         : liveCandle ? "Canlı mum · Binance"
@@ -1831,9 +1831,11 @@ export function AdvancedChartPage({
                 <button type="button" aria-pressed={bistLegacyEnabled}
                     onClick={() => setBistLegacyEnabled(value => !value)}
                     className="min-h-9 rounded-sm border border-border bg-surface px-3 text-xs hover:bg-raised">
-                    {bistLegacyEnabled ? "Gecikmeli günlük veri etkin" : "Gecikmeli günlük veri"}
+                    {bistLegacyEnabled ? "Gecikmeli geçmiş etkin" : "Gecikmeli geçmişi aç"}
                 </button>
                 {bistLegacyEnabled && <span className="text-xs text-muted-foreground">BIST · gecikmeli geçmiş</span>}
+                {!hasChartCandles && !isCandlesFetching && timeframe !== "1d" && <button type="button" onClick={() => setTimeframe("1d")} className="text-xs text-primary underline">Günlük grafiği aç</button>}
+                {!hasChartCandles && !isCandlesFetching && <a className="text-xs text-primary underline" href="https://www.yapikredi.com.tr/yatirimci-kosesi/borsa/hisse-senedi-fiyatlari" target="_blank" rel="noopener noreferrer">15 dk gecikmeli BIST ekranı</a>}
             </div>}
 
             {/* OHLCV Info Bar */}
