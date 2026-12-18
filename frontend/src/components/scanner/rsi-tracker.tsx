@@ -157,7 +157,8 @@ export function RsiTracker() {
     const selectedList = watchlists.data?.watchlists.find(list => list.id === listId)
     const universe = useMemo(() => {
         if (!allowed || !preferencesLoaded) return []
-        const available = symbols.data?.symbols ?? []
+        const supported = market === "Kripto" ? /^[A-Z0-9]{1,20}USDT$/ : /^[A-Z0-9]{1,20}$/
+        const available = [...new Set((symbols.data?.symbols ?? []).filter(symbol => supported.test(symbol)))]
         if (!listId) return available
         const members = new Set(selectedList?.symbols.filter(item => item.market_type === market).map(item => item.symbol))
         return available.filter(symbol => members.has(symbol))

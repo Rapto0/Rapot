@@ -120,6 +120,15 @@ test('active market supplies the universe and starts with a 25-symbol page', asy
   assert.equal(nodes(tree).filter(node => node.type === 'td' && node.props.title === 'Veri hazırlanıyor').length, 25 * 16);
 });
 
+test('global crypto requests exclude unsupported exchange symbol formats and duplicates', async () => {
+  const app = tracker({ responses: { Kripto: { data: { symbols: ['BTCUSDT', 'ETHUSDT', 'BTCUSDT', '币安人生USDT', '牛来USDT'] } } } });
+  let tree = app.render();
+  button(tree, 'Kripto').props.onClick(); tree = app.render();
+  await app.queries.at(-1).queryFn({ signal: undefined });
+  assert.deepEqual(Array.from(app.requests.at(-1)[3]), ['BTCUSDT', 'ETHUSDT']);
+  assert.equal(symbolRows(tree).length, 2);
+});
+
 test('switching markets resets page and search, retires BIST reads and never displays old market rows', async () => {
   const app = tracker(); let tree = app.render();
   button(tree, 'Sonraki').props.onClick(); tree = app.render();
