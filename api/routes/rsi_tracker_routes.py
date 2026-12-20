@@ -157,6 +157,10 @@ def rsi_tracker(
         prepared = sum(
             symbol in members and period in requested_columns for symbol, period in stored
         )
+        insufficient = cache.insufficient(requested_columns, now) if cache else set()
+        short = sum(
+            symbol in members and (symbol, period) not in stored for symbol, period in insufficient
+        )
         scores = {key: value for key, value in stored.items() if key[1] in criteria}
         if market == "Kripto" and criteria:
             scores.update(
@@ -187,6 +191,7 @@ def rsi_tracker(
         snapshot["selection"] = page
         snapshot["universe_coverage"] = {
             "numeric": prepared,
+            "insufficient": short,
             "total": len(members) * len(requested_columns),
         }
     if cache:

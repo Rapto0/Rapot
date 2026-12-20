@@ -129,3 +129,70 @@ def test_expired_bist_cache_remains_available_for_read_only_chart(monkeypatch, t
     assert cache.get("BTCUSDT", "Kripto") is None
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT symbol FROM price_cache").fetchall() == [("THYAO",)]
+
+
+@pytest.mark.asyncio
+async def test_catalog_all_sixteen_periods_classify_short_history_and_keep_unknown_on_failure(
+    tmp_path,
+    monkeypatch,
+):
+    from infrastructure.persistence import crypto_tracker_display as display
+
+    now = datetime(2026, 12, 20, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(warm, "time", lambda: now)
+    monkeypatch.setattr(display, "time", lambda: now)
+    monkeypatch.setattr(warm, "STARTUP_DELAY", 0)
+    monkeypatch.setattr(warm, "GROUP_SPACING", 0)
+    catalog = [f"COIN{i:02d}USDT" for i in range(31)]
+    cache = display.CryptoTrackerDisplay(tmp_path)
+    expected = len(catalog) * 16
+    done = asyncio.Event()
+
+    def source_bars(timeframe, count):
+        start = datetime(2020, 1, 1, tzinfo=UTC)
+        result = []
+        for i in range(count):
+            result.append({"time": start.isoformat(), "close": 100 + i})
+            start = warm.bar_end(start, timeframe)
+        return result
+
+    class Gateway:
+        async def symbol_catalog(self):
+            return {"symbols": catalog}
+
+        async def candles_many(self, symbol, requests):
+            return {
+                timeframe: source_bars(
+                    timeframe, 4 if symbol == catalog[0] and timeframe == "2mo" else 20
+                )
+                for timeframe in requests
+                if not (symbol == catalog[1] and timeframe == "2d")
+            }
+
+    async def publish(rows):
+        cache.checkpoint(rows)
+        known = len(cache.ranking(set(warm.NATIVE_TIMEFRAMES), now)) + len(
+            cache.insufficient(set(warm.NATIVE_TIMEFRAMES), now)
+        )
+        if known == expected - 1:
+            done.set()
+
+    task = asyncio.create_task(warm.warm_crypto_catalog(Gateway(), cache, publish))
+    try:
+        await asyncio.wait_for(done.wait(), timeout=4)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    restored = display.CryptoTrackerDisplay(tmp_path)
+    restored.load()
+    periods = set(warm.NATIVE_TIMEFRAMES)
+    assert len(restored.ranking(periods, now)) == expected - 2
+    assert restored.insufficient(periods, now) == {(catalog[0], "2M")}
+    assert (catalog[1], "2D") not in restored.ranking(periods, now)
+    cell = {"status": "capacity", "value": None}
+    snapshot = {"observed_at": now, "rows": {catalog[0]: {"cells": {"2M": cell}}}}
+    restored.enrich(snapshot)
+    assert cell["status"] == "insufficient" and cell["closed_bars"] == 4
+    assert "last" not in cell
+    assert not restored.insufficient(periods, now + 86401)

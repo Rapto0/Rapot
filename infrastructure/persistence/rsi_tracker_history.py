@@ -29,7 +29,9 @@ from domain.market_providers import BIST_DELAY_SECONDS
 logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 FORMULA = "wilder-14-closed-v1"
-MAX_SERIES = MAX_TRACKER_SYMBOLS * len(NATIVE_TIMEFRAMES)
+MAX_BATCH_SERIES = MAX_TRACKER_SYMBOLS * len(NATIVE_TIMEFRAMES)
+MAX_HISTORY_SYMBOLS = 1500
+MAX_STORED_SERIES = MAX_HISTORY_SYMBOLS * len(NATIVE_TIMEFRAMES)
 MAX_LINE = 16 * 1024
 MAX_INPUT = 6 * 1024 * 1024
 DISPLAY_SECONDS = 7 * 86400
@@ -74,6 +76,8 @@ class ClosedSeries(BaseModel):
 
 
 def pilot_members(raw: str) -> frozenset[tuple[str, str]]:
+    if raw.strip() == "BIST:*":
+        return frozenset(("BIST", symbol) for symbol in share_universe().symbols)
     entries = [tuple(value.strip().split(":")) for value in raw.split(",")]
     if not 1 <= len(entries) <= MAX_TRACKER_SYMBOLS or len(set(entries)) != len(entries):
         raise ValueError("Tracker history pilot requires 1–25 unique market/symbol entries")
@@ -96,6 +100,8 @@ class TrackerHistory:
     def __init__(self, directory: Path, source: str, members: frozenset[tuple[str, str]]):
         if not re.fullmatch(r"[a-z][a-z0-9_-]{1,47}", source):
             raise ValueError("Invalid tracker history source identifier")
+        if not 1 <= len(members) <= MAX_HISTORY_SYMBOLS:
+            raise ValueError("Invalid tracker history member count")
         self.path = directory / "rsi-tracker-closed.sqlite3"
         self.inbox = directory / "rsi-tracker-input.jsonl"
         self.source = source
@@ -109,9 +115,9 @@ class TrackerHistory:
         if meta is None or (meta[0], meta[2]) != (self.source, FORMULA):
             return 0, {}
         db.row_factory = sqlite3.Row
-        rows = db.execute("SELECT * FROM closed LIMIT ?", (MAX_SERIES + 1,)).fetchall()
-        if len(rows) > MAX_SERIES:
-            raise ValueError("Tracker history sidecar exceeds pilot bounds")
+        rows = db.execute("SELECT * FROM closed LIMIT ?", (MAX_STORED_SERIES + 1,)).fetchall()
+        if len(rows) > MAX_STORED_SERIES:
+            raise ValueError("Tracker history sidecar exceeds storage bounds")
         return meta[1], {
             (row["market"], row["symbol"], row["period"]): row
             for row in rows
@@ -161,11 +167,11 @@ class TrackerHistory:
                 raise ValueError("Tracker history source differs")
             if header.revision <= self._revision:
                 return
-            for index in range(MAX_SERIES + 1):
+            for index in range(MAX_BATCH_SERIES + 1):
                 line = stream.readline(MAX_LINE + 1)
                 if not line:
                     break
-                if len(line) > MAX_LINE or index == MAX_SERIES:
+                if len(line) > MAX_LINE or index == MAX_BATCH_SERIES:
                     raise ValueError("Tracker history input exceeds series bounds")
                 series = ClosedSeries.model_validate_json(line)
                 key = (series.market, series.symbol, series.period)

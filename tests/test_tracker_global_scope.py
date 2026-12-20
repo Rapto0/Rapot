@@ -130,3 +130,71 @@ def test_private_tracker_returns_global_scope_and_only_leases_the_result_page(
     assert response.headers["Cache-Control"] == "private, no-store"
     assert response.json()["selection"]["evaluated"] == 120
     assert requested == [(symbols[90:100][::-1], ["15m", "1D"], [])]
+
+
+def test_global_scope_distinguishes_numeric_short_and_unprepared_crypto(
+    tmp_path, monkeypatch, api_auth_users
+):
+    now = 1_800_000_000
+    monkeypatch.setattr(crypto_tracker_display, "time", lambda: now)
+    monkeypatch.setattr(rsi_tracker_routes, "time", lambda: now)
+    cache = crypto_tracker_display.CryptoTrackerDisplay(tmp_path)
+    cache.checkpoint(
+        {
+            "BTCUSDT": {
+                "cells": {
+                    "1D": {
+                        "value": 42,
+                        "kind": "closed",
+                        "bar_time": now - 86400,
+                        "received_at": now,
+                    }
+                }
+            },
+            "AUSDT": {"cells": {}, "insufficient": {"1D": {"closed_bars": 7, "received_at": now}}},
+        }
+    )
+    app = FastAPI()
+    app.add_middleware(PrivateDataAccessMiddleware)
+    app.include_router(rsi_tracker_routes.router)
+    app.state.crypto_tracker_display = cache
+
+    def snapshot(view, market, page, periods, *, warm):
+        return {
+            "observed_at": now,
+            "rows": {
+                symbol: {
+                    "price": None,
+                    "cells": {period: {"status": "waiting", "value": None} for period in periods},
+                }
+                for symbol in page
+            },
+        }
+
+    custom = SimpleNamespace(
+        tracker_saved_rows=lambda: {}, screener_rsi=lambda *args: {}, tracker_snapshot=snapshot
+    )
+    monkeypatch.setattr(
+        advanced_alarm_market_data,
+        "get_advanced_market_data",
+        lambda: SimpleNamespace(custom=custom),
+    )
+    body = {
+        "view": "test-global-short-1234",
+        "market": "Kripto",
+        "symbols": ["BTCUSDT", "AUSDT", "BUSDT"],
+        "periods": ["1D"],
+        "selection": {"size": 10, "sort": {"period": "1D"}},
+    }
+    with TestClient(app) as client:
+        token = api_auth_users.create_access_token({"sub": "admin"})
+        response = client.post(
+            "/market/rsi-tracker", json=body, headers={"Authorization": "Bearer " + token}
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["universe_coverage"] == {"numeric": 1, "insufficient": 1, "total": 3}
+    assert payload["selection"]["evaluated"] == 1
+    assert payload["rows"]["AUSDT"]["cells"]["1D"]["closed_bars"] == 7
+    assert payload["rows"]["AUSDT"]["cells"]["1D"]["status"] == "insufficient"
+    assert payload["rows"]["BUSDT"]["cells"]["1D"]["status"] == "waiting"

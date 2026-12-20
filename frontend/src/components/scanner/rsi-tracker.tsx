@@ -480,6 +480,7 @@ export function RsiTracker() {
         {rsi.data?.universe_coverage && rsi.data.universe_coverage.total > 0 && (
             <div className="border-b border-border px-4 py-2 text-xs text-muted-foreground" aria-label="Tüm kapsam hazırlığı">
                 Tüm kapsam: <strong className="text-foreground tabular-nums">{rsi.data.universe_coverage.numeric} / {rsi.data.universe_coverage.total}</strong> kayıtlı RSI hücresi
+                {rsi.data.universe_coverage.insufficient != null && <> · {rsi.data.universe_coverage.insufficient} yetersiz geçmiş · {Math.max(0, rsi.data.universe_coverage.total - rsi.data.universe_coverage.numeric - rsi.data.universe_coverage.insufficient)} hazırlanıyor</>}
             </div>
         )}
         {!liveRsiUnavailable && readiness.total > 0 && <div className="space-y-1.5 border-b border-border bg-background/30 px-4 py-2.5 text-xs" aria-label="RSI hazırlık özeti">

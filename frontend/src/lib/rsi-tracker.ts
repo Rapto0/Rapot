@@ -91,12 +91,13 @@ export interface RsiCell {
     received_at?: number
     last?: { value: number; bar_time: number; bar_end?: number; received_at: number; kind: "closed" | "candle"; source?: string }
     closed_status?: "insufficient"
+    closed_bars?: number
     closed_source?: string
 }
 
 export interface RsiSnapshot {
     selection?: TrackerPageResult
-    universe_coverage?: { numeric: number; total: number }
+    universe_coverage?: { numeric: number; total: number; insufficient?: number }
     snapshot_version?: number
     closed_source?: string
     source: string | null
@@ -166,6 +167,7 @@ export function rsiDisplayStatus(cell: RsiCell | undefined, expired: boolean): s
         const label = cell.last.kind === "closed" ? "Son kapanış" : "Son mum kaydı"
         return `${label} · ${RSI_CELL_STATUS[status]}`
     }
+    if (cell?.closed_status === "insufficient" && cell.closed_bars != null) return `Yetersiz kapanış geçmişi (${cell.closed_bars}/15 mum)`
     if (cell?.closed_status === "insufficient" && status === "waiting") return "Kapanış geçmişi yetersiz · Veri hazırlanıyor"
     return expired && status === "ready" ? "Son alınan RSI" : RSI_CELL_STATUS[status]
 }

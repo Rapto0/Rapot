@@ -30,6 +30,16 @@ def _valid(point, time_key, now, *, price=False):
     )
 
 
+def _valid_insufficient(point, now):
+    return (
+        isinstance(point, dict)
+        and type(point.get("closed_bars")) is int
+        and 0 <= point["closed_bars"] < 15
+        and _finite(point.get("received_at"))
+        and -5 <= now - point["received_at"] <= DISPLAY_SECONDS
+    )
+
+
 class CryptoTrackerDisplay:
     def __init__(self, directory: Path):
         self.path = directory / "crypto-tracker-display.json"
@@ -57,7 +67,7 @@ class CryptoTrackerDisplay:
         for symbol in dict.fromkeys((*previous, *incoming)):
             if not re.fullmatch(r"[A-Z0-9]{1,20}USDT", symbol):
                 continue
-            cells, price = {}, None
+            cells, insufficient, price = {}, {}, None
             for source in (previous.get(symbol), incoming.get(symbol)):
                 if not isinstance(source, dict):
                     continue
@@ -66,6 +76,14 @@ class CryptoTrackerDisplay:
                     price is None or next_price["source_time"] >= price["source_time"]
                 ):
                     price = next_price
+                short = source.get("insufficient")
+                if isinstance(short, dict):
+                    for period, point in short.items():
+                        if period not in NATIVE_TIMEFRAMES or not _valid_insufficient(point, now):
+                            continue
+                        prior = insufficient.get(period)
+                        if prior is None or point["received_at"] >= prior["received_at"]:
+                            insufficient[period] = point
                 values = source.get("cells")
                 if not isinstance(values, dict):
                     continue
@@ -81,12 +99,18 @@ class CryptoTrackerDisplay:
                         point["received_at"],
                     ) >= (prior["bar_time"], prior["kind"] == "closed", prior["received_at"]):
                         cells[period] = point
-            if cells:
-                merged[symbol] = {"cells": cells, "last_price": price}
+            insufficient = {
+                period: point for period, point in insufficient.items() if period not in cells
+            }
+            if cells or insufficient:
+                merged[symbol] = {"cells": cells, "insufficient": insufficient, "last_price": price}
         if len(merged) > MAX_SYMBOLS:
             newest = sorted(
                 merged,
-                key=lambda key: max(p["received_at"] for p in merged[key]["cells"].values()),
+                key=lambda key: max(
+                    p["received_at"]
+                    for p in (*merged[key]["cells"].values(), *merged[key]["insufficient"].values())
+                ),
                 reverse=True,
             )
             merged = {symbol: merged[symbol] for symbol in newest[:MAX_SYMBOLS]}
@@ -136,6 +160,25 @@ class CryptoTrackerDisplay:
                     and (not cell.get("last") or point["bar_time"] > cell["last"]["bar_time"])
                 ):
                     cell["last"] = {**point, "source": "binance_spot"}
+                short = saved.get("insufficient", {}).get(period)
+                if (
+                    cell["value"] is None
+                    and not cell.get("last")
+                    and _valid_insufficient(short, now)
+                ):
+                    cell["closed_status"] = "insufficient"
+                    cell["closed_source"] = "binance_spot"
+                    cell["closed_bars"] = short["closed_bars"]
+                    if cell["status"] in {"waiting", "capacity"}:
+                        cell["status"] = "insufficient"
+
+    def insufficient(self, periods, now):
+        return {
+            (symbol, period)
+            for symbol, row in self.rows.items()
+            for period, point in row.get("insufficient", {}).items()
+            if period in periods and _valid_insufficient(point, now)
+        }
 
     def ranking(self, periods, now):
         return {

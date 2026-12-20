@@ -46,15 +46,17 @@ def bar_end(start, timeframe):
     )
 
 
-def closed_observation(bars, timeframe, now, cutoff=None):
-    """Use only complete source bars and the existing Wilder RSI definition."""
-    cutoff = now if cutoff is None else cutoff
+def _closed_prices(bars, timeframe, cutoff):
     closed = []
     for bar in bars:
         start = datetime.fromisoformat(bar["time"]).replace(tzinfo=UTC)
         end = bar_end(start, timeframe).timestamp()
         if end <= cutoff:
             closed.append((start.timestamp(), end, bar["close"]))
+    return closed
+
+
+def _closed_rsi(closed, now):
     if len(closed) < 15:
         return None
     closed = closed[-HISTORY_BARS:]
@@ -69,6 +71,11 @@ def closed_observation(bars, timeframe, now, cutoff=None):
         {"value": value, "bar_time": stamp, "received_at": now, "kind": "closed"},
         {"value": price, "source_time": end, "received_at": now},
     )
+
+
+def closed_observation(bars, timeframe, now, cutoff=None):
+    """Use only complete source bars and the existing Wilder RSI definition."""
+    return _closed_rsi(_closed_prices(bars, timeframe, now if cutoff is None else cutoff), now)
 
 
 async def warm_crypto_catalog(gateway, cache, publish):
@@ -110,11 +117,18 @@ async def warm_crypto_catalog(gateway, cache, publish):
                 )
                 for symbol in ordered:
                     now = time()
-                    saved = cache.rows.get(symbol, {}).get("cells", {})
+                    row = cache.rows.get(symbol, {})
+                    saved = row.get("cells", {})
+                    short = row.get("insufficient", {})
                     due = {
                         period: tf
                         for period, tf in group.items()
-                        if now - saved.get(period, {}).get("received_at", 0) >= REFRESH_SECONDS
+                        if now
+                        - max(
+                            saved.get(period, {}).get("received_at", 0),
+                            short.get(period, {}).get("received_at", 0),
+                        )
+                        >= REFRESH_SECONDS
                     }
                     if not due:
                         continue
@@ -125,19 +139,29 @@ async def warm_crypto_catalog(gateway, cache, publish):
                         )
                         now = time()
                         cells = {}
+                        insufficient = {}
                         price = None
                         for period, timeframe in due.items():
-                            point = closed_observation(
-                                data.get(timeframe, []), timeframe, now, cutoff
-                            )
+                            if timeframe not in data:
+                                continue
+                            closed = _closed_prices(data[timeframe], timeframe, cutoff)
+                            point = _closed_rsi(closed, now)
+                            if len(closed) < 15:
+                                insufficient[period] = {
+                                    "closed_bars": len(closed),
+                                    "received_at": now,
+                                }
                             if point is not None:
                                 cells[period], quote = point
                                 if price is None or quote["source_time"] > price["source_time"]:
                                     price = quote
-                        if cells:
-                            row = pending.setdefault(symbol, {"cells": {}, "last_price": None})
+                        if cells or insufficient:
+                            row = pending.setdefault(
+                                symbol, {"cells": {}, "insufficient": {}, "last_price": None}
+                            )
                             row["cells"].update(cells)
-                            if (
+                            row["insufficient"].update(insufficient)
+                            if price is not None and (
                                 row["last_price"] is None
                                 or price["source_time"] > row["last_price"]["source_time"]
                             ):

@@ -58,7 +58,7 @@ class Settings(BaseSettings):
         "", description="Authorized closed-candle feed identifier"
     )
     rsi_tracker_history_symbols: str = Field(
-        "", description="Tracker history pilot market:symbol pairs"
+        "", description="Authorized history market:symbol scope or BIST:* for all approved shares"
     )
     cors_allow_origins: str = Field(
         "http://localhost:3000,http://127.0.0.1:3000",
