@@ -1668,7 +1668,7 @@
           },
           "symbols": {
             "items": {
-              "pattern": "^[A-Z0-9]{1,24}$",
+              "pattern": "^[A-Z0-9\\u4e00-\\u9fff]{1,24}$",
               "type": "string"
             },
             "maxItems": 1500,
