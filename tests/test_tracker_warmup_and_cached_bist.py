@@ -196,3 +196,29 @@ async def test_catalog_all_sixteen_periods_classify_short_history_and_keep_unkno
     assert cell["status"] == "insufficient" and cell["closed_bars"] == 4
     assert "last" not in cell
     assert not restored.insufficient(periods, now + 86401)
+
+
+@pytest.mark.asyncio
+async def test_han_symbol_rest_history_requires_spot_catalog_and_no_stream(monkeypatch):
+    from infrastructure.binance_market_gateway import BinanceMarketGateway, BinanceSymbolUnavailable
+    from websocket_manager import normalize_stream_symbol
+
+    pair = "\u725b\u6765USDT"
+    gateway = BinanceMarketGateway()
+    calls = []
+
+    async def catalog():
+        return {"metadata": {pair: {}}}
+
+    async def request(path, params):
+        calls.append(params["symbol"])
+        return []
+
+    monkeypatch.setattr(gateway, "symbol_catalog", catalog)
+    monkeypatch.setattr(gateway, "_request", request)
+    assert await gateway.native_klines(pair, "1d", 15) == []
+    with pytest.raises(BinanceSymbolUnavailable):
+        await gateway.native_klines("\u725bUSDT", "1d", 15)
+    with pytest.raises(ValueError):
+        normalize_stream_symbol(pair)
+    assert calls == [pair]

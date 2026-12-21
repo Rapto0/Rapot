@@ -2,12 +2,12 @@
 
 import asyncio
 import logging
-import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from time import monotonic, time
 
 from application.services.rsi_tracker import HISTORY_BARS, NATIVE_TIMEFRAMES, WilderRsi
+from domain.tracker_symbols import CRYPTO_PAIR
 from infrastructure.binance_market_gateway import BinanceUnavailable, candle_interval
 from infrastructure.providers.binance_native_indicators import chart_timeframe
 
@@ -17,7 +17,6 @@ GROUP_SPACING = 0.4
 RETRY_SECONDS = 60
 REFRESH_SECONDS = 6 * 3600
 PUBLISH_SECONDS = 15
-SUPPORTED_SYMBOL = re.compile(r"^[A-Z0-9]{1,20}USDT$")
 
 
 def _groups():
@@ -99,7 +98,7 @@ async def warm_crypto_catalog(gateway, cache, publish):
             except BinanceUnavailable:
                 await asyncio.sleep(RETRY_SECONDS)
                 continue
-            symbols = [item for item in catalog["symbols"] if SUPPORTED_SYMBOL.fullmatch(item)]
+            symbols = [item for item in catalog["symbols"] if CRYPTO_PAIR.fullmatch(item)]
             for group in GROUPS:
                 # Missing symbols take priority over older values within each native group.
                 ordered = sorted(

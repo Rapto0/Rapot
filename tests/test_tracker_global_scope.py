@@ -198,3 +198,45 @@ def test_global_scope_distinguishes_numeric_short_and_unprepared_crypto(
     assert payload["rows"]["AUSDT"]["cells"]["1D"]["closed_bars"] == 7
     assert payload["rows"]["AUSDT"]["cells"]["1D"]["status"] == "insufficient"
     assert payload["rows"]["BUSDT"]["cells"]["1D"]["status"] == "waiting"
+
+
+def test_history_only_spot_names_are_separate_from_bist_and_streams(tmp_path, monkeypatch):
+    import pytest
+    from pydantic import ValidationError
+
+    name = "\u725b\u6765USDT"
+    body = {
+        "view": "historical-rest-only",
+        "symbols": [name],
+        "periods": ["1D"],
+        "market": "Kripto",
+    }
+    assert RsiTrackerRequest.model_validate(body).symbols == [name]
+    for market, symbol in (("BIST", name), ("Kripto", "A/" + name), ("Kripto", "A" + name)):
+        with pytest.raises(ValidationError):
+            RsiTrackerRequest.model_validate({**body, "market": market, "symbols": [symbol]})
+    now = 1_800_000_000
+    monkeypatch.setattr(crypto_tracker_display, "time", lambda: now)
+    cache = crypto_tracker_display.CryptoTrackerDisplay(tmp_path)
+    point = {"value": 41, "kind": "closed", "bar_time": now - 90000, "received_at": now}
+    cache.checkpoint({name: {"cells": {"1D": point}}})
+    restored = crypto_tracker_display.CryptoTrackerDisplay(tmp_path)
+    restored.load()
+    assert restored.ranking({"1D"}, now) == {(name, "1D"): 41}
+
+
+def test_fresh_monthly_close_replaces_old_open_observation_without_reverting(tmp_path, monkeypatch):
+    now = 1_800_000_000
+    monkeypatch.setattr(crypto_tracker_display, "time", lambda: now)
+    cache = crypto_tracker_display.CryptoTrackerDisplay(tmp_path)
+    previous = {"value": 40, "kind": "candle", "bar_time": now - 90000, "received_at": now - 72000}
+    closed = {"value": 60, "kind": "closed", "bar_time": now - 2800000, "received_at": now - 10}
+    for point in (previous, closed, previous):
+        cache.checkpoint({"BTCUSDT": {"cells": {"1M": point}}})
+    assert cache.ranking({"1M"}, now) == {("BTCUSDT", "1M"): 60}
+    cell = {"status": "waiting", "value": None, "last": previous}
+    cache.enrich({"observed_at": now, "rows": {"BTCUSDT": {"price": None, "cells": {"1M": cell}}}})
+    assert cell["last"]["value"] == 60
+    assert not cache.prefer_observation("BTCUSDT", "1M", previous, now)
+    cache.checkpoint({"BTCUSDT": {"cells": {"1M": dict(previous, received_at=now)}}})
+    assert cache.ranking({"1M"}, now) == {("BTCUSDT", "1M"): 40}

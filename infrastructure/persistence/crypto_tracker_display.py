@@ -3,12 +3,12 @@
 import json
 import math
 import os
-import re
 import tempfile
 from pathlib import Path
 from time import time
 
 from application.services.rsi_tracker import DISPLAY_SECONDS, NATIVE_TIMEFRAMES
+from domain.tracker_symbols import CRYPTO_PAIR
 
 MAX_SYMBOLS = 1200
 MAX_BYTES = 4 * 1024 * 1024
@@ -40,6 +40,21 @@ def _valid_insufficient(point, now):
     )
 
 
+def _prefer(point, prior):
+    # An old observation of an open monthly bar can otherwise mask every
+    # subsequent refresh of the most recent completed month.
+    if point["kind"] != prior["kind"]:
+        if point["bar_time"] == prior["bar_time"]:
+            return point["kind"] == "closed"
+        if point["kind"] == "closed":
+            return (
+                point["bar_time"] > prior["bar_time"]
+                or point["received_at"] >= prior["received_at"]
+            )
+        return point["bar_time"] > prior["bar_time"] and point["received_at"] > prior["received_at"]
+    return (point["bar_time"], point["received_at"]) >= (prior["bar_time"], prior["received_at"])
+
+
 class CryptoTrackerDisplay:
     def __init__(self, directory: Path):
         self.path = directory / "crypto-tracker-display.json"
@@ -65,7 +80,7 @@ class CryptoTrackerDisplay:
     def _merge(previous, incoming, now):
         merged = {}
         for symbol in dict.fromkeys((*previous, *incoming)):
-            if not re.fullmatch(r"[A-Z0-9]{1,20}USDT", symbol):
+            if not CRYPTO_PAIR.fullmatch(symbol):
                 continue
             cells, insufficient, price = {}, {}, None
             for source in (previous.get(symbol), incoming.get(symbol)):
@@ -93,11 +108,7 @@ class CryptoTrackerDisplay:
                     if point.get("kind") not in ("closed", "candle"):
                         continue
                     prior = cells.get(period)
-                    if prior is None or (
-                        point["bar_time"],
-                        point["kind"] == "closed",
-                        point["received_at"],
-                    ) >= (prior["bar_time"], prior["kind"] == "closed", prior["received_at"]):
+                    if prior is None or _prefer(point, prior):
                         cells[period] = point
             insufficient = {
                 period: point for period, point in insufficient.items() if period not in cells
@@ -157,7 +168,7 @@ class CryptoTrackerDisplay:
                     cell["value"] is None
                     and cell["status"] != "insufficient"
                     and _valid(point, "bar_time", now)
-                    and (not cell.get("last") or point["bar_time"] > cell["last"]["bar_time"])
+                    and (not cell.get("last") or _prefer(point, cell["last"]))
                 ):
                     cell["last"] = {**point, "source": "binance_spot"}
                 short = saved.get("insufficient", {}).get(period)
@@ -171,6 +182,10 @@ class CryptoTrackerDisplay:
                     cell["closed_bars"] = short["closed_bars"]
                     if cell["status"] in {"waiting", "capacity"}:
                         cell["status"] = "insufficient"
+
+    def prefer_observation(self, symbol, period, point, now):
+        cached = self.rows.get(symbol, {}).get("cells", {}).get(period)
+        return not _valid(cached, "bar_time", now) or _prefer(point, cached)
 
     def insufficient(self, periods, now):
         return {

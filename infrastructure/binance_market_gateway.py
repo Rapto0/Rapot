@@ -10,6 +10,7 @@ from time import monotonic
 
 import httpx
 
+from domain.tracker_symbols import CRYPTO_PAIR
 from websocket_manager import normalize_stream_symbol, ws_manager
 
 
@@ -145,7 +146,11 @@ class BinanceMarketGateway:
         return output
 
     async def native_klines(self, symbol, interval, count, end=None):
-        symbol = normalize_stream_symbol(symbol)
+        if isinstance(symbol, str) and not symbol.isascii() and CRYPTO_PAIR.fullmatch(symbol):
+            if symbol not in (await self.symbol_catalog())["metadata"]:
+                raise BinanceSymbolUnavailable("Unknown Binance Spot symbol")
+        else:
+            symbol = normalize_stream_symbol(symbol)
         params = {"symbol": symbol, "interval": interval, "limit": count}
         if end is not None:
             params["endTime"] = end

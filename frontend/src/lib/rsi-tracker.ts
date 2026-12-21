@@ -202,10 +202,12 @@ export function toggleRsiColumn(selected: readonly RsiTimeframe[], id: RsiTimefr
     return RSI_TIMEFRAMES.filter(item => next.has(item.id)).map(item => item.id)
 }
 
+export const TRACKER_CRYPTO_PAIR = /^(?:[A-Z0-9]{1,20}|[\u4e00-\u9fff]{1,20})USDT$/
+
 export function trackerPage(payload: readonly string[] | undefined, search: string, descending: boolean, requestedPage: number, size = TRACKER_PAGE_SIZE) {
     const source: unknown[] = Array.isArray(payload) ? payload : []
     const symbols = [...new Set(source.filter((symbol): symbol is string => typeof symbol === "string")
-        .map(symbol => symbol.trim().toUpperCase()).filter(symbol => /^[A-Z0-9]{1,32}$/.test(symbol)))]
+        .map(symbol => symbol.trim().toUpperCase()).filter(symbol => /^[A-Z0-9]{1,32}$/.test(symbol) || TRACKER_CRYPTO_PAIR.test(symbol)))]
         .sort((a, b) => a.localeCompare(b, "en"))
     const query = search.trim().toUpperCase()
     const filtered = symbols.filter(symbol => symbol.includes(query))

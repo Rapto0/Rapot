@@ -11,7 +11,7 @@ import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
 import {
     ALL_RSI_COLUMNS, RSI_PRESETS, RSI_TIMEFRAMES, TRACKER_PAGE_SIZE, TRACKER_PAGE_SIZES, TRACKER_REFRESH_MS, RSI_COLUMNS_STORAGE_KEY,
     buildTrackerCsv, parseTrackerUrlState, serializeTrackerUrlState, storedRsiColumns, summarizeRsiCells,
-    trackerAlarmHref, trackerChartHref, trackerNumber, trackerOpeningMilestones, trackerPage, trackerPollInterval, trackerQuoteFresh,
+    TRACKER_CRYPTO_PAIR, trackerAlarmHref, trackerChartHref, trackerNumber, trackerOpeningMilestones, trackerPage, trackerPollInterval, trackerQuoteFresh,
     rsiDisplayStatus, rsiDisplayValue, rsiSourceTime, toggleRsiColumn,
     type RsiPreset, type RsiSnapshot, type RsiTimeframe, type TrackerMarket, type RsiFilter, type RsiSort, type TrackerPageSize, type TrackerSelection,
 } from "@/lib/rsi-tracker"
@@ -157,7 +157,7 @@ export function RsiTracker() {
     const selectedList = watchlists.data?.watchlists.find(list => list.id === listId)
     const universe = useMemo(() => {
         if (!allowed || !preferencesLoaded) return []
-        const supported = market === "Kripto" ? /^[A-Z0-9]{1,20}USDT$/ : /^[A-Z0-9]{1,20}$/
+        const supported = market === "Kripto" ? TRACKER_CRYPTO_PAIR : /^[A-Z0-9]{1,20}$/
         const available = [...new Set((symbols.data?.symbols ?? []).filter(symbol => supported.test(symbol)))]
         if (!listId) return available
         const members = new Set(selectedList?.symbols.filter(item => item.market_type === market).map(item => item.symbol))
@@ -200,7 +200,7 @@ export function RsiTracker() {
         : hasFilters ? { ...fallback, rows: [] } : fallback, [serverPage, hasFilters, fallback])
     const tracked = visible.rows
     const bistSymbols = useMemo(() => allowed && market === "BIST" ? visible.rows.slice(0, TRACKER_PAGE_SIZE).map(symbol => `${symbol}.IS`) : [], [allowed, market, visible.rows])
-    const cryptoSymbols = useMemo(() => allowed && market === "Kripto" ? visible.rows : [], [allowed, market, visible.rows])
+    const cryptoSymbols = useMemo(() => allowed && market === "Kripto" ? visible.rows.filter(symbol => /^[A-Z0-9]+$/.test(symbol)) : [], [allowed, market, visible.rows])
     const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS, { source: "legacy", enabled: delayedBistPrices })
     const crypto = useBinanceTickerFeed(cryptoSymbols, {
         paused: !allowed || market !== "Kripto", flushIntervalMs: 1000, firstFlushMs: 800,
@@ -542,11 +542,15 @@ export function RsiTracker() {
                         return <tr key={`${market}:${symbol}`} className="group even:bg-raised/25 hover:bg-raised/70">
                             <th scope="row" className="sticky left-0 z-10 border-b border-r border-border bg-surface px-3 text-left group-hover:bg-raised">
                                 <div className="flex items-center justify-between gap-1.5">
-                                    <Link href={trackerChartHref(symbol, market)} className="inline-flex min-h-10 items-center gap-1 font-mono text-xs font-semibold text-foreground underline-offset-4 hover:text-brand hover:underline focus-visible:underline" aria-label={`${symbol} grafiğini aç`}>{symbol}<span aria-hidden="true" className="text-muted-foreground">↗</span></Link>
-                                    <div className="flex items-center gap-1">
-                                        <Link href={trackerAlarmHref(symbol, market)} className="inline-flex min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground" aria-label={`${symbol} için alarm taslağı oluştur`} title="Sunucu alarmı taslağı">Alarm</Link>
-                                        <Link href="/ai" className="hidden min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-violet-500/50 hover:text-violet-200 sm:inline-flex" aria-label={`${symbol} için AI strateji ekranını aç`} title="AI Strateji Laboratuvarı">AI</Link>
-                                    </div>
+                                    {market === "Kripto" && !/^[A-Z0-9]+$/.test(symbol) ? (
+                                        <div className="py-1 text-xs"><strong>{symbol}</strong><span className="block text-[10px] text-muted-foreground">Yalnız kapanış verisi</span></div>
+                                    ) : <>
+                                        <Link href={trackerChartHref(symbol, market)} className="inline-flex min-h-10 items-center gap-1 font-mono text-xs font-semibold text-foreground underline-offset-4 hover:text-brand hover:underline focus-visible:underline" aria-label={`${symbol} grafiğini aç`}>{symbol}<span aria-hidden="true" className="text-muted-foreground">↗</span></Link>
+                                        <div className="flex items-center gap-1">
+                                            <Link href={trackerAlarmHref(symbol, market)} className="inline-flex min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground" aria-label={`${symbol} için alarm taslağı oluştur`} title="Sunucu alarmı taslağı">Alarm</Link>
+                                            <Link href="/ai" className="hidden min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-violet-500/50 hover:text-violet-200 sm:inline-flex" aria-label={`${symbol} için AI strateji ekranını aç`} title="AI Strateji Laboratuvarı">AI</Link>
+                                        </div>
+                                    </>}
                                 </div>
                             </th>
                             <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from api.auth import User, get_current_admin_user
 from api.rate_limit import limiter
 from application.services.rsi_tracker import DISPLAY_SECONDS, MAX_TRACKER_SYMBOLS, NATIVE_TIMEFRAMES
+from domain.tracker_symbols import CRYPTO_PAIR
 
 router = APIRouter(prefix="/market", tags=["Private market data"])
 MAX_TRACKER_UNIVERSE = 1500
@@ -47,8 +48,8 @@ class TrackerSelection(BaseModel):
 class RsiTrackerRequest(BaseModel):
     view: Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{16,48}$")]
     market: Literal["BIST", "Kripto"]
-    symbols: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{1,24}$")]] = Field(
-        max_length=MAX_TRACKER_UNIVERSE
+    symbols: list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9\u4e00-\u9fff]{1,24}$")]] = (
+        Field(max_length=MAX_TRACKER_UNIVERSE)
     )
     periods: list[str] = Field(min_length=1, max_length=len(NATIVE_TIMEFRAMES))
     selection: TrackerSelection | None = None
@@ -61,10 +62,10 @@ class RsiTrackerRequest(BaseModel):
             and len(self.symbols) > MAX_TRACKER_SYMBOLS
             or len(set(self.periods)) != len(self.periods)
             or not all(tf in NATIVE_TIMEFRAMES for tf in self.periods)
-            or any(len(symbol) > 20 for symbol in self.symbols)
+            or any(not symbol.isascii() or len(symbol) > 20 for symbol in self.symbols)
             and self.market == "BIST"
             or self.market == "Kripto"
-            and any(not symbol.endswith("USDT") or len(symbol) < 5 for symbol in self.symbols)
+            and any(not CRYPTO_PAIR.fullmatch(symbol) for symbol in self.symbols)
         ):
             raise ValueError("Geçersiz RSI takipçi seçimi.")
         return self
@@ -168,7 +169,9 @@ def rsi_tracker(
                     (symbol, period): point["value"]
                     for symbol, row in custom.tracker_saved_rows().items()
                     for period, point in row["cells"].items()
-                    if period in criteria and 0 <= now - point["received_at"] <= DISPLAY_SECONDS
+                    if period in criteria
+                    and 0 <= now - point["received_at"] <= DISPLAY_SECONDS
+                    and (not cache or cache.prefer_observation(symbol, period, point, now))
                 }
             )
             scores.update(

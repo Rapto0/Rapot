@@ -120,13 +120,13 @@ test('active market supplies the universe and starts with a 25-symbol page', asy
   assert.equal(nodes(tree).filter(node => node.type === 'td' && node.props.title === 'Veri hazırlanıyor').length, 25 * 16);
 });
 
-test('global crypto requests exclude unsupported exchange symbol formats and duplicates', async () => {
-  const app = tracker({ responses: { Kripto: { data: { symbols: ['BTCUSDT', 'ETHUSDT', 'BTCUSDT', '币安人生USDT', '牛来USDT'] } } } });
+test('global crypto requests include Han pairs but exclude malformed symbols and duplicates', async () => {
+  const app = tracker({ responses: { Kripto: { data: { symbols: ['BTCUSDT', 'ETHUSDT', 'BTCUSDT', 'X/USDT', 'XXEUR', '币安人生USDT', '牛来USDT'] } } } });
   let tree = app.render();
   button(tree, 'Kripto').props.onClick(); tree = app.render();
   await app.queries.at(-1).queryFn({ signal: undefined });
-  assert.deepEqual(Array.from(app.requests.at(-1)[3]), ['BTCUSDT', 'ETHUSDT']);
-  assert.equal(symbolRows(tree).length, 2);
+  assert.deepEqual(Array.from(app.requests.at(-1)[3]), ['BTCUSDT', 'ETHUSDT', '\u5e01\u5b89\u4eba\u751fUSDT', '\u725b\u6765USDT']);
+  assert.equal(symbolRows(tree).length, 4);
 });
 
 test('switching markets resets page and search, retires BIST reads and never displays old market rows', async () => {
@@ -399,4 +399,15 @@ test('persisted closes identify their source in the tracker and export', () => {
   const csv = model.buildTrackerCsv(['PAY00'], 'BIST', {}, snapshot, ['1D']);
   assert.match(csv, /RSI 1D Kaynak/);
   assert.ok(csv.includes(`23.00,Son kapanış · Veri hazırlanıyor,${model.rsiSourceTime(barEnd)},${source}`));
+});
+
+test('Han Spot pairs are included in tracker results without an unsupported live stream', () => {
+  const name = '\u725b\u6765USDT';
+  const app = tracker({ responses: { Kripto: { data: { symbols: [name, 'BTCUSDT', '/'+name] } } } });
+  button(app.render(), 'Kripto').props.onClick();
+  const tree = app.render();
+  assert.equal(symbolRows(tree).length, 2);
+  assert.ok(text(tree).includes(name));
+  assert.ok(text(tree).includes('Yaln\u0131z kapan\u0131\u015f verisi'));
+  assert.deepEqual(app.streams.at(-1).values, ['BTCUSDT']);
 });

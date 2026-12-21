@@ -499,7 +499,11 @@ class CustomIndicatorData:
         members = tuple((market, symbol) for symbol in symbols)
         with self._lock:
             previous = self.tracker.views.get(view)
-            requested = tuple(dict.fromkeys((market, symbol) for symbol in (*symbols, *warm)))
+            # The websocket protocol is ASCII only. Keep REST-only pairs visible
+            # in the snapshot without occupying a live subscription or alarm slot.
+            requested = tuple(
+                dict.fromkeys((market, symbol) for symbol in (*symbols, *warm) if symbol.isascii())
+            )
             demands = self.tracker.request(
                 view, () if paused else requested, {NATIVE_TIMEFRAMES[tf] for tf in periods}, now
             )
