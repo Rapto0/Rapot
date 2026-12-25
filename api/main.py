@@ -844,9 +844,12 @@ async def get_market_indices(
     """
     local = []
     if source == "default":
-        local = market_providers.bist_cache.quotes(
-            [value for value in symbol if value.upper().endswith(".IS")]
-        )
+        from time import time as wall_time
+
+        bist = [value for value in symbol if value.upper().endswith(".IS")]
+        local = market_providers.bist_archive.quotes(bist, wall_time())
+        found = {row["symbol"] for row in local}
+        local += market_providers.bist_cache.quotes([v for v in bist if v.upper() not in found])
         symbol = [value for value in symbol if not value.upper().endswith(".IS")]
         if not symbol:
             return local
@@ -1210,11 +1213,16 @@ async def get_candles(
     if market_type == "BIST" and source == "default":
         adapter = market_providers.bist_history
         if adapter is None or timeframe not in adapter.capabilities.native_timeframes:
+            from infrastructure.providers.bist_archive import PERIODS
             from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES
 
-            if timeframe not in DAILY_TIMEFRAMES.values():
+            archive = market_providers.bist_archive
+            if symbol.upper() in archive.records and timeframe in PERIODS:
+                adapter = archive
+            elif timeframe in DAILY_TIMEFRAMES.values():
+                adapter = market_providers.bist_cache
+            else:
                 raise HTTPException(503, "BIST gün içi mum kaynağı yapılandırılmadı.")
-            adapter = market_providers.bist_cache
         from application.services.bist_share_universe import share_universe
 
         symbol = symbol.upper()

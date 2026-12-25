@@ -173,8 +173,7 @@ export function RsiTracker() {
     }), [page, size, symbolQuery, descending, sort, filters])
     const invalidBounds = selection.filters.some(({ minimum, maximum }) =>
         !Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum < 0 || maximum > 100 || minimum > maximum)
-    const shownColumns = RSI_TIMEFRAMES.filter(item => columns.includes(item.id))
-    const columnGroups = [...new Set(shownColumns.map(item => item.group))]
+
     const rsiScope = JSON.stringify([market, listId, selection, columns])
     const rsi = useQuery({
         queryKey: ["rsi-tracker-values", sessionKey, view, market, universe, columns, selection],
@@ -194,6 +193,11 @@ export function RsiTracker() {
         refetchOnWindowFocus: query => query.state.dataUpdatedAt + TRACKER_REFRESH_MS <= Date.now(),
         refetchOnReconnect: true,
     })
+    const archive = market === "BIST" && rsi.data?.archive_date
+    const shownColumns = RSI_TIMEFRAMES.filter(item => columns.includes(item.id))
+    // Put supported periods first without changing stored column preferences.
+    if (archive) shownColumns.sort((a, b) => Number(/[mh]$/.test(a.id)) - Number(/[mh]$/.test(b.id)))
+    const columnGroups = [...new Set(shownColumns.map(item => item.group))]
     const serverPage = rsi.data?.selection
     const hasFilters = selection.filters.length > 0
     const visible = useMemo(() => serverPage ? { ...serverPage, rows: serverPage.symbols }
@@ -201,7 +205,7 @@ export function RsiTracker() {
     const tracked = visible.rows
     const bistSymbols = useMemo(() => allowed && market === "BIST" ? visible.rows.slice(0, TRACKER_PAGE_SIZE).map(symbol => `${symbol}.IS`) : [], [allowed, market, visible.rows])
     const cryptoSymbols = useMemo(() => allowed && market === "Kripto" ? visible.rows.filter(symbol => /^[A-Z0-9]+$/.test(symbol)) : [], [allowed, market, visible.rows])
-    const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS, { source: "legacy", enabled: delayedBistPrices })
+    const quotes = useMarketSnapshot(bistSymbols, TRACKER_REFRESH_MS, { source: "legacy", enabled: delayedBistPrices && !archive })
     const crypto = useBinanceTickerFeed(cryptoSymbols, {
         paused: !allowed || market !== "Kripto", flushIntervalMs: 1000, firstFlushMs: 800,
     })
@@ -277,7 +281,7 @@ export function RsiTracker() {
             for (const col of shownColumns) {
                 const cell = row.cells[col.id]
                 const val = cell?.status === "ready" && !rowStale && cell.value != null ? cell.value : rsiDisplayValue(cell)
-                if (val == null || !Number.isFinite(val)) continue
+                if (val == null || !Number.isFinite(val) || cell?.last?.current === false) continue
                 if (val <= 30) oversold++
                 else if (val >= 70) overbought++
             }
@@ -326,8 +330,8 @@ export function RsiTracker() {
         for (const symbol of resultRows) {
             const lastPrice = rsi.data?.rows[symbol]?.last_price?.value
             if (market === "BIST") {
-                const quote = quotes.data?.[`${symbol}.IS`]
-                pricesBySymbol[symbol] = { price: quote?.value ?? lastPrice, change: quote?.value != null ? quote.change : null }
+                const quote = archive ? undefined : quotes.data?.[`${symbol}.IS`]
+                pricesBySymbol[symbol] = { price: quote?.value ?? lastPrice, change: quote?.value != null ? quote.change : rsi.data?.rows[symbol]?.change_pct }
             } else {
                 const tick = crypto.prices[symbol]
                 pricesBySymbol[symbol] = { price: tick?.price ?? lastPrice, change: tick?.change }
@@ -347,7 +351,7 @@ export function RsiTracker() {
         void symbols.refetch()
         void watchlists.refetch()
         if (view && preferencesLoaded && symbols.data && (!listId || watchlists.data) && !invalidBounds) void rsi.refetch()
-        if (market === "BIST" && delayedBistPrices && bistSymbols.length) void quotes.refetch()
+        if (market === "BIST" && !archive && delayedBistPrices && bistSymbols.length) void quotes.refetch()
         if (market === "Kripto") crypto.flush()
     }
 
@@ -388,7 +392,7 @@ export function RsiTracker() {
                     {(["BIST", "Kripto"] as const).map(value => <button key={value} type="button" aria-pressed={market === value} onClick={() => switchMarket(value)} className={cn("min-h-9 rounded-sm px-4 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-brand", market === value ? (value === "BIST" ? "bg-amber-500/20 text-amber-200 border border-amber-500/40" : "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40") : "text-muted-foreground hover:bg-raised hover:text-foreground")}>{value === "BIST" ? "Hisseler" : "Kripto"}</button>)}
                 </div>
                 <Badge variant={market === "BIST" ? "bist" : "crypto"}>{sourceLabel}</Badge>
-                {market === "BIST" && delayedBistPrices && (
+                {market === "BIST" && !archive && delayedBistPrices && (
                     <Badge variant="warning">Gecikmeli günlük veri</Badge>
                 )}
             </div>
@@ -405,7 +409,7 @@ export function RsiTracker() {
             <label className="min-w-0 space-y-1 text-xs"><span className="label-uppercase block text-[10px]">İzleme listesi</span><select aria-label="İzleme listesi" value={listId} onChange={event => { setListId(event.target.value); setPage(0) }} className="min-h-10 w-full max-w-56 rounded-sm border border-border bg-base px-3 text-base focus-visible:border-brand focus-visible:outline-none sm:text-xs"><option value="">Tüm semboller</option>{watchlists.data?.watchlists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}</select></label>
             <button type="button" className={control} aria-label={`Sembol sıralaması: ${descending ? "Z–A" : "A–Z"}`} onClick={() => { setDescending(value => !value); setPage(0) }}>Sembol {descending ? "↓ Z–A" : "↑ A–Z"}</button>
             <button type="button" className={cn(control, showColumns && "border-brand/50 bg-raised")} aria-expanded={showColumns} aria-controls="rsi-column-picker" onClick={() => setShowColumns(value => !value)}>RSI sütunları <span className="ml-2 rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono">{columns.length}/16</span></button>
-            {market === "BIST" && (
+            {market === "BIST" && !archive && (
                 <button
                     type="button"
                     aria-pressed={delayedBistPrices}
@@ -439,7 +443,7 @@ export function RsiTracker() {
         <div className="space-y-3 border-b border-border px-4 py-3 text-xs" aria-label="Tüm kapsamdaki RSI koşulları">
             <div className="flex flex-wrap items-center gap-2">
                 <button type="button" className={control} disabled={filters.length >= columns.length} onClick={() => {
-                    const period = columns.find(item => !filters.some(filter => filter.period === item))
+                    const period = shownColumns.find(item => !filters.some(filter => filter.period === item.id))?.id
                     if (period) setFilters(previous => [...previous, { period, min: "", max: "" }])
                 }}>RSI koşulu ekle</button>
                 {RSI_PRESETS.map(preset => <button key={preset.id} type="button" className={control} onClick={() => applyPreset(preset)}>{preset.label}</button>)}
@@ -458,7 +462,18 @@ export function RsiTracker() {
                 : "Tüm kapsamdaki RSI değerleri sorgulanıyor…"}</p>}
         </div>
 
-        {liveRsiUnavailable && (
+        {archive && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-raised/50 px-4 py-2 text-xs">
+                <div className="space-y-1">
+                    <strong className={rsi.data?.archive_current ? "text-foreground" : "text-amber-300"}>
+                        {rsi.data?.archive_current ? "Gün sonu" : "Eski arşiv"} · {archive.split("-").reverse().join(".")}
+                    </strong>
+                    <p className="text-muted-foreground">Sıralama ve koşullar son tamamlanan seansın kayıtlarını kullanır. Gün içi mumlar bu arşivde yok.</p>
+                </div>
+                <a className="text-primary underline" href="https://github.com/labyrinthmomenta/labyrinth-momentum-v2" target="_blank" rel="noopener noreferrer">Labyrinth Momentum V2 ↗</a>
+            </div>
+        )}
+        {liveRsiUnavailable && !archive && (
             <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/8 px-4 py-2.5 text-xs text-muted-foreground">
                 <span className="text-amber-200">
                     {market === "BIST"
@@ -480,7 +495,7 @@ export function RsiTracker() {
         {rsi.data?.universe_coverage && rsi.data.universe_coverage.total > 0 && (
             <div className="border-b border-border px-4 py-2 text-xs text-muted-foreground" aria-label="Tüm kapsam hazırlığı">
                 Tüm kapsam: <strong className="text-foreground tabular-nums">{rsi.data.universe_coverage.numeric} / {rsi.data.universe_coverage.total}</strong> kayıtlı RSI hücresi
-                {rsi.data.universe_coverage.insufficient != null && <> · {rsi.data.universe_coverage.insufficient} yetersiz geçmiş · {Math.max(0, rsi.data.universe_coverage.total - rsi.data.universe_coverage.numeric - rsi.data.universe_coverage.insufficient)} hazırlanıyor</>}
+                {rsi.data.universe_coverage.insufficient != null && <> · {rsi.data.universe_coverage.insufficient} yetersiz geçmiş · {Math.max(0, rsi.data.universe_coverage.total - rsi.data.universe_coverage.numeric - rsi.data.universe_coverage.insufficient)} {archive ? "kapsam dışı veya eski" : "hazırlanıyor"}</>}
             </div>
         )}
         {!liveRsiUnavailable && readiness.total > 0 && <div className="space-y-1.5 border-b border-border bg-background/30 px-4 py-2.5 text-xs" aria-label="RSI hazırlık özeti">
@@ -522,14 +537,14 @@ export function RsiTracker() {
                 <tbody>
                     {!visible.rows.length && <tr><td colSpan={3 + shownColumns.length} className="h-44 px-5 py-8 text-center text-muted-foreground"><p className="text-sm font-medium">{symbols.isPending ? "Semboller yükleniyor…" : symbols.isError ? "Sembol listesine erişilemiyor" : filtering ? invalidBounds ? "RSI sınırlarını düzeltin" : rsi.isError ? "RSI sonuçları alınamadı" : rsi.data?.selection ? "Hazır RSI kayıtları arasında eşleşme yok" : "Tüm kapsam sorgulanıyor…" : search ? "Aramanızla eşleşen sembol yok" : "Bu piyasa için sembol listesi alınamadı"}</p></td></tr>}
                     {resultRows.map(symbol => {
-                        const quote = quotes.data?.[`${symbol}.IS`]
+                        const quote = archive ? undefined : quotes.data?.[`${symbol}.IS`]
                         const tick = crypto.prices[symbol]
                         const bist = market === "BIST"
                         const rsiRow = rsi.data?.rows[symbol]
                         const lastPrice = rsiRow?.last_price
                         const marketPrice = bist ? quote?.value : tick?.price
                         const price = marketPrice ?? lastPrice?.value
-                        const change = marketPrice == null ? null : bist ? quote?.change : tick?.change
+                        const change = marketPrice == null ? rsiRow?.change_pct : bist ? quote?.change : tick?.change
                         const received = crypto.receivedAtBySymbol[symbol]
                         const stale = marketPrice == null || (bist ? quotes.isError || quotes.isPaused || (quote?.state !== undefined && quote.state !== "ok")
                             : crypto.status !== "connected" || !crypto.liveBySymbol?.[symbol] || !received)
@@ -553,7 +568,7 @@ export function RsiTracker() {
                                     </>}
                                 </div>
                             </th>
-                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
+                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{rsiRow?.archive_date ? `${rsiRow.archive_current ? "Kapanış" : "Eski"} · ${rsiRow.archive_date.split("-").reverse().join(".")}` : marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
                             <td className={cn("border-b border-border px-4 py-3 text-right font-mono tabular-nums", change == null || !Number.isFinite(change) ? "text-muted-foreground" : change >= 0 ? "text-profit" : "text-loss")}>{trackerNumber(change)}{change != null && Number.isFinite(change) ? "%" : ""}</td>
                             {shownColumns.map(item => {
                                 const cell = rsiRow?.cells[item.id]
@@ -567,14 +582,15 @@ export function RsiTracker() {
                                 const priceLabel = (cell?.status === "ready" || cell?.status === "stale") && rsiRow?.price != null
                                     ? `Hesaplanan fiyat ${trackerNumber(rsiRow.price)}` : null
                                 const activeReady = cell?.status === "ready" && !lastRsi && cell.value != null
-                                const tint = activeReady && cell.value != null
-                                    ? cell.value <= 25
+                                const highlight = activeReady || (cell?.last?.source === "bist_archive" && cell.last.current && !rsiStale)
+                                const tint = highlight && numericVal != null
+                                    ? numericVal <= 25
                                         ? "bg-emerald-500/20 text-emerald-200 font-semibold"
-                                        : cell.value <= 30
+                                        : numericVal <= 30
                                             ? "bg-sky-500/15 text-sky-200 font-medium"
-                                            : cell.value >= 80
+                                            : numericVal >= 80
                                                 ? "bg-rose-500/20 text-rose-200 font-semibold"
-                                                : cell.value >= 70
+                                                : numericVal >= 70
                                                     ? "bg-amber-500/15 text-amber-200 font-medium"
                                                     : "text-foreground"
                                     : "text-muted-foreground"
@@ -602,7 +618,7 @@ export function RsiTracker() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border bg-base/40 px-4 py-2 text-[11px] text-muted-foreground">
             <div className="flex flex-wrap items-center gap-3">
-                {rsi.data?.closed_source && <span>Kapanış kaynağı · {rsi.data.closed_source}</span>}
+                {rsi.data?.closed_source && !archive && <span>Kapanış kaynağı · {rsi.data.closed_source}</span>}
                 <span className="inline-flex items-center gap-1 text-emerald-300"><span className="h-2 w-2 rounded-xs bg-emerald-500/40" />RSI ≤ 25 Güçlü aşırı satım</span>
                 <span className="inline-flex items-center gap-1 text-sky-300"><span className="h-2 w-2 rounded-xs bg-sky-500/40" />RSI ≤ 30</span>
                 <span className="inline-flex items-center gap-1 text-amber-300"><span className="h-2 w-2 rounded-xs bg-amber-500/40" />RSI ≥ 70</span>

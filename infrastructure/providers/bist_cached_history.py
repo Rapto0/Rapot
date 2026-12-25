@@ -11,7 +11,6 @@ from urllib.parse import quote
 
 import pandas as pd
 
-from application.services.rsi_tracker import DISPLAY_SECONDS, HISTORY_BARS, WilderRsi
 from infrastructure.providers.bist_daily import MarketSourceError, daily_bars, last_day_for_history
 from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
 
@@ -116,6 +115,8 @@ class CachedBistHistory:
         return await asyncio.to_thread(read)
 
     def refresh(self):
+        from application.services.rsi_tracker import HISTORY_BARS, WilderRsi
+
         if not self.path.is_file():
             return
         try:
@@ -216,6 +217,8 @@ class CachedBistHistory:
         return result
 
     def ranking(self, periods, now):
+        from application.services.rsi_tracker import DISPLAY_SECONDS
+
         return {
             (symbol, period): point["value"]
             for symbol, row in self.records.items()

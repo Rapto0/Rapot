@@ -21,6 +21,7 @@ interface ChartTopToolbarProps {
     timeframe: string
     timeZoneLabel: string
     dataSource: string
+    referenceChart?: boolean
     symbolSearch: {
         open: boolean
         query: string
@@ -60,7 +61,7 @@ interface ChartTopToolbarProps {
 }
 
 export function ChartTopToolbar({
-    symbol, marketType, timeframe, timeZoneLabel, dataSource, symbolSearch, quote, activeIndicators,
+    symbol, marketType, timeframe, timeZoneLabel, dataSource, referenceChart = false, symbolSearch, quote, activeIndicators,
     onTimeframeChange, indicatorActions, drawingOpen, watchlistOpen, fullscreen, comparison,
     onToggleDrawing, onToggleWatchlist, onToggleFullscreen,
 }: ChartTopToolbarProps) {
@@ -156,7 +157,7 @@ export function ChartTopToolbar({
                 </div>
 
                 {/* Price Info */}
-                <div className="flex flex-col">
+                <div className={referenceChart ? "hidden" : "flex flex-col"}>
                     <span className="text-2xl font-bold mono-numbers">
                         {finiteNumber(quote.price)
                             ? `${marketType === "Kripto" ? "$" : "₺"}${quote.price.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: marketType === "Kripto" ? 4 : 2 })}`
@@ -228,7 +229,7 @@ export function ChartTopToolbar({
                 </div>
 
                 {/* Tools */}
-                <div className="flex items-center gap-1 bg-muted/30 rounded-sm p-1">
+                <div className={cn("items-center gap-1 bg-muted/30 rounded-sm p-1", referenceChart ? "hidden" : "flex")}>
                     <div className="sm:relative">
                         <IconButton
                             onClick={() => setShowIndicatorSearch(!showIndicatorSearch)}
@@ -320,7 +321,7 @@ export function ChartTopToolbar({
                             {CHART_LAYOUTS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                     </label>
-                    {comparison.layout !== "single" && <button type="button" aria-pressed={comparison.syncCursor} onClick={comparison.onToggleCursor}
+                    {!referenceChart && comparison.layout !== "single" && <button type="button" aria-pressed={comparison.syncCursor} onClick={comparison.onToggleCursor}
                         className={cn("min-h-9 rounded border border-border/60 px-2 text-xs hover:bg-muted", comparison.syncCursor ? "text-primary" : "text-muted-foreground")}>
                         İmleci eşitle
                     </button>}

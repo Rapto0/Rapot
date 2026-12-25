@@ -1,5 +1,6 @@
 from domain.market_providers import CandleHistoryPort, ProviderCapabilities, QuoteStreamPort
 from infrastructure.binance_market_gateway import market_gateway
+from infrastructure.providers.bist_archive import BistArchive
 from infrastructure.providers.bist_cached_history import CachedBistHistory
 from infrastructure.providers.eodhd import EodhdBistHistory
 from infrastructure.providers.finnhub_calendar import FinnhubCalendar
@@ -38,6 +39,7 @@ class MarketProviderRegistry:
         self.crypto_history: CandleHistoryPort = market_gateway
         self.crypto_quotes: QuoteStreamPort = market_gateway
         self.bist_cache = CachedBistHistory(config.cache_database_path)
+        self.bist_archive = BistArchive(config.cache_database_path)
         self.bist_history = None
         if config.twelvedata_api_key:
             self.bist_history = TwelveDataBistHistory(config.twelvedata_api_key)
@@ -48,9 +50,18 @@ class MarketProviderRegistry:
         )
 
     def capabilities(self):
+        from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES
+
+        archive = (
+            ProviderCapabilities(
+                "eod", None, False, False, (*DAILY_TIMEFRAMES.values(), "3mo"), None
+            )
+            if self.bist_archive.records
+            else UNAVAILABLE
+        )
         return {
             "Kripto": BINANCE_SPOT,
-            "BIST": self.bist_history.capabilities if self.bist_history else UNAVAILABLE,
+            "BIST": self.bist_history.capabilities if self.bist_history else archive,
         }
 
     async def close(self):

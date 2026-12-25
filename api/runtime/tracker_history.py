@@ -43,6 +43,15 @@ async def crypto_tracker_display_runtime(app, settings):
     bist_cache = market_providers.bist_cache
     await asyncio.to_thread(bist_cache.refresh)
     app.state.bist_cached_history = bist_cache
+    archive = market_providers.bist_archive
+    try:
+        await asyncio.to_thread(archive.load)
+    except (sqlite3.Error, OSError, ValueError):
+        logger.warning("BIST archive not loaded")
+    app.state.bist_archive = archive
+    archive_worker = None
+    if settings.app_env == "production" and getattr(settings, "bist_archive_enabled", True):
+        archive_worker = asyncio.create_task(archive.poll(bist_cache), name="bist-eod-archive")
     stop = asyncio.Event()
 
     async def publish(observed=None):
@@ -75,6 +84,11 @@ async def crypto_tracker_display_runtime(app, settings):
         yield
     finally:
         stop.set()
+        if archive_worker is not None:
+            archive_worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await archive_worker
+        app.state.bist_archive = None
         if warmup is not None:
             warmup.cancel()
             with suppress(asyncio.CancelledError):

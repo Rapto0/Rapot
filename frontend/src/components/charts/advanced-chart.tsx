@@ -22,6 +22,7 @@ import { MarketDataStatus } from "@/components/market-data-status"
 import { paintPriceBars, type PriceBar } from "@/lib/chart-price-series"
 import { ChartWatchlistDrawer, type ChartWatchlistSource } from "./chart-watchlist-drawer"
 import { hasDisplayableCandles } from "./chart-data-error"
+import { BistReferenceChart, useBistReference } from "./bist-reference-chart"
 import { ChartCanvasStage } from "./chart-canvas-stage"
 import { ChartTopToolbar } from "./chart-top-toolbar"
 import { ChartComparisonGrid, comparisonHeight, MultiChartWorkspace, useChartFullscreen } from "./multi-chart-workspace"
@@ -562,13 +563,24 @@ export function AdvancedChartPage({
     const calculationCandles = hasFullHistory ? candles : EMPTY_CANDLES
     const workerComputationState = hasFullHistory && workerResult?.scope === chartScope
         ? workerResult : EMPTY_WORKER_RESULT
-    const dataSource = candlesResponse?.source === "bist_yahoo_local_cache" ? "BIST · kayıtlı günlük mumlar (Yahoo Finance)" : chartSource === "legacy" ? "Gecikmeli günlük veri" : candlesResponse ? `${candlesResponse.source} · ${candlesResponse.entitlement ?? "UNCONFIGURED"}`
+    const reference = useBistReference({
+        allowed: isBist && isAdmin && sessionChecked,
+        symbol,
+        catalog: bistSymbols?.symbols,
+        scope: chartScope,
+        hasCandles: hasChartCandles,
+        loading: isCandlesLoading,
+    })
+    const dataSource = candlesResponse?.source === "bist_archive" ? `BIST · Gün sonu · ${candlesResponse.candles.at(-1)?.time ?? "Arşiv"}`
+        : candlesResponse?.source === "bist_yahoo_local_cache" ? "BIST · kayıtlı günlük mumlar (Yahoo Finance)"
+        : chartSource === "legacy" ? "Gecikmeli günlük veri"
+        : candlesResponse ? `${candlesResponse.source} · ${candlesResponse.entitlement ?? "UNCONFIGURED"}`
         : isBist ? bistStatus : "Binance · Mum verisi bekleniyor"
     const candleStatus = !sessionChecked ? "Oturum kontrol ediliyor…"
         : liveCandle ? "Canlı mum · Binance"
         : isCandlesError ? hasChartCandles ? "Yenileme başarısız · son mumlar gösteriliyor" : "Veri alınamadı"
         : isCandlesFetching ? "Güncelleniyor"
-        : isBist ? bistStatus : nativeInterval ? "Son kayıt · canlı mum bekleniyor" : "Periyodik veri"
+        : isBist ? dataSource : nativeInterval ? "Son kayıt · canlı mum bekleniyor" : "Periyodik veri"
 
     const signalsSignature = useMemo(() => {
         if (!showSignals || signals.length === 0) return "signals-off"
@@ -1786,7 +1798,8 @@ export function AdvancedChartPage({
                 marketType={marketType}
                 timeframe={timeframe}
                 timeZoneLabel={timeFormatters.label}
-                dataSource={dataSource}
+                dataSource={reference.external ? "Endeks24 · Gecikmeli fiyat" : dataSource}
+                referenceChart={reference.external}
                 symbolSearch={{
                     open: showSymbolSearch,
                     query: searchQuery,
@@ -1796,7 +1809,7 @@ export function AdvancedChartPage({
                     onQueryChange: setSearchQuery,
                     onSelect: handleSymbolSelect,
                 }}
-                quote={{
+                quote={reference.external ? {} : {
                     price: livePrice,
                     change: priceChange,
                     percentage: priceChangePercent,
@@ -1811,7 +1824,10 @@ export function AdvancedChartPage({
                     } : undefined,
                 }}
                 activeIndicators={activeIndicators}
-                onTimeframeChange={setTimeframe}
+                onTimeframeChange={period => {
+                    if (reference.external && period === timeframe && hasChartCandles) reference.select(false)
+                    setTimeframe(period)
+                }}
                 indicatorActions={{
                     add: addIndicator,
                     remove: removeIndicator,
@@ -1828,6 +1844,25 @@ export function AdvancedChartPage({
             />
 
             {isBist && isAdmin && <div className="flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
+                {reference.available && <div role="group" aria-label="Grafik kaynağı" className="flex flex-wrap gap-1 rounded border border-border p-1 text-xs">
+                    <button type="button" aria-pressed={!reference.external}
+                        onClick={() => {
+                            if (!historySupported) {
+                                setTimeframe("1d")
+                                return
+                            }
+                            reference.select(false)
+                            if (reference.external && !hasChartCandles && !isCandlesFetching) void refetchCandles()
+                        }}
+                        className="min-h-9 rounded-sm px-3 hover:bg-muted aria-pressed:bg-primary/15 aria-pressed:text-primary">
+                        {historySupported ? "Rapot mumları" : "Rapot günlük mumları"}
+                    </button>
+                    <button type="button" aria-pressed={reference.external}
+                        onClick={() => { setDrawingPanelOpen(false); reference.select(true) }}
+                        className="min-h-9 rounded-sm px-3 hover:bg-muted aria-pressed:bg-primary/15 aria-pressed:text-primary">
+                        Endeks24
+                    </button>
+                </div>}
                 <button type="button" aria-pressed={bistLegacyEnabled}
                     onClick={() => setBistLegacyEnabled(value => !value)}
                     className="min-h-9 rounded-sm border border-border bg-surface px-3 text-xs hover:bg-raised">
@@ -1839,7 +1874,7 @@ export function AdvancedChartPage({
             </div>}
 
             {/* OHLCV Info Bar */}
-            {displayOHLCV && (
+            {!reference.external && displayOHLCV && (
                 <div className="flex shrink-0 items-center gap-6 overflow-x-auto px-4 py-2 border-b border-border/30 bg-muted/10">
                     <div className="flex items-center gap-6 text-sm">
                         <div className="flex items-center gap-2">
@@ -1877,80 +1912,84 @@ export function AdvancedChartPage({
                 catalogs={{ bist: bistSymbols?.symbols ?? EMPTY_SYMBOLS, crypto: binanceSymbols ?? EMPTY_SYMBOLS }}
                 session={isAdmin && session ? { username: session.user.username, expiresAt: session.expiresAt } : null}
                 onPromote={(instrument, period) => { handleSymbolSelect(instrument.symbol, instrument.market); setTimeframe(period) }}>
-                <ChartCanvasStage
-                    containerRef={chartContainerRef}
-                    overlays={visibleOverlayIndicators}
-                    hasIndicatorPanes={visiblePanelIndicators.length > 0}
-                    fullscreen={isFullscreen}
-                    heightClass={comparisonSize}
-                    hasCandles={hasChartCandles}
-                    loading={isCandlesLoading}
-                    fetching={isCandlesFetching}
-                    error={isCandlesError ? candlesErrorMessage : null}
-                    closesAt={liveCandle ? kline.closesAt : null}
-                    onRetry={() => void refetchCandles()}
-                    onToggleIndicator={toggleIndicatorVisibility}
-                    onOpenIndicator={openIndicatorSettings}
-                    onRemoveIndicator={removeIndicator}
-                    drawingTools={isAdmin && (
-                        <ChartDrawingTools
-                            key={`${marketType}:${symbol}:${timeframe}:${session?.user.username ?? "anonymous"}`}
-                            chartRef={chartInstance}
-                            seriesRef={seriesInstance}
-                            containerRef={chartContainerRef}
-                            ready={chartReady}
-                            market={marketType}
-                            symbol={symbol}
-                            timeframe={timeframe}
-                            step={getTimeframeStepSeconds(timeframe)}
-                            candles={candles}
-                            parseTime={parseChartTimeToUnix}
-                            projectionVersion={overlayRenderNonce}
-                            open={drawingPanelOpen}
-                            onOpenChange={setDrawingPanelOpen}
-                            onDrawingMode={onDrawingMode}
-                            onCountChange={onDrawingCountChange}
-                        />
-                    )}
-                />
-
-                {/* Indicator Panels */}
-                {hasFullHistory && visiblePanelIndicators.map((ind, index) => (
-                    <IndicatorPane
-                        key={ind.id}
-                        indicator={ind}
-                        candles={calculationCandles}
-                        precomputedSeries={workerComputationState.panes[ind.id] || null}
-                        dataScope={chartScope}
-                        onRemove={() => removeIndicator(ind.id)}
-                        mainChartRef={chartInstance}
-                        hoveredUnixTime={hoveredUnixTime}
-                        timeZone={timeFormatters.timeZone}
-                        showTimeScale={index === visiblePanelIndicators.length - 1}
-                        onChartReady={registerIndicatorChart}
+                {reference.external && <BistReferenceChart symbol={symbol} hasCandles={hasChartCandles} />}
+                {/* Keep the chart instance and indicator panes mounted at their real width. */}
+                <div inert={reference.external} className={reference.external ? "invisible h-0 overflow-hidden" : undefined}>
+                    <ChartCanvasStage
+                        containerRef={chartContainerRef}
+                        overlays={visibleOverlayIndicators}
+                        hasIndicatorPanes={visiblePanelIndicators.length > 0}
+                        fullscreen={isFullscreen}
+                        heightClass={comparisonSize}
+                        hasCandles={hasChartCandles}
+                        loading={isCandlesLoading}
+                        fetching={isCandlesFetching}
+                        error={isCandlesError ? candlesErrorMessage : null}
+                        closesAt={liveCandle ? kline.closesAt : null}
+                        onRetry={() => void refetchCandles()}
+                        onToggleIndicator={toggleIndicatorVisibility}
+                        onOpenIndicator={openIndicatorSettings}
+                        onRemoveIndicator={removeIndicator}
+                        drawingTools={isAdmin && (
+                            <ChartDrawingTools
+                                key={`${marketType}:${symbol}:${timeframe}:${session?.user.username ?? "anonymous"}`}
+                                chartRef={chartInstance}
+                                seriesRef={seriesInstance}
+                                containerRef={chartContainerRef}
+                                ready={chartReady}
+                                market={marketType}
+                                symbol={symbol}
+                                timeframe={timeframe}
+                                step={getTimeframeStepSeconds(timeframe)}
+                                candles={candles}
+                                parseTime={parseChartTimeToUnix}
+                                projectionVersion={overlayRenderNonce}
+                                open={drawingPanelOpen}
+                                onOpenChange={setDrawingPanelOpen}
+                                onDrawingMode={onDrawingMode}
+                                onCountChange={onDrawingCountChange}
+                            />
+                        )}
                     />
-                ))}
 
-                <CustomIndicatorPanel symbol={symbol} market={marketType} timeframe={timeframe} />
+                    {/* Indicator Panels */}
+                    {hasFullHistory && visiblePanelIndicators.map((ind, index) => (
+                        <IndicatorPane
+                            key={ind.id}
+                            indicator={ind}
+                            candles={calculationCandles}
+                            precomputedSeries={workerComputationState.panes[ind.id] || null}
+                            dataScope={chartScope}
+                            onRemove={() => removeIndicator(ind.id)}
+                            mainChartRef={chartInstance}
+                            hoveredUnixTime={hoveredUnixTime}
+                            timeZone={timeFormatters.timeZone}
+                            showTimeScale={index === visiblePanelIndicators.length - 1}
+                            onChartReady={registerIndicatorChart}
+                        />
+                    ))}
 
-                {/* Status Bar */}
-                <MarketDataStatus compact metadata={marketType === "Kripto" ? { ...candlesResponse, source: "Binance" } : { message: dataSource }} />
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-border/30 text-xs text-muted-foreground">
-                    <div className="flex flex-wrap items-center gap-4">
-                        <span className="flex items-center gap-1.5">{candleStatus}</span>
-                        <span>{candles.length} mum</span>
-                        <span>Periyot: {currentTimeframeLabel}</span>
-                        {activeIndicators.length > 0 && <span className="flex items-center gap-1"><LineChart className="h-3 w-3 text-primary" />{activeIndicators.length} indikatör</span>}
-                    </div>
-                    <div className="flex items-center gap-4">
-                        {hasFullHistory && (backfillStatus === "end" || backfillStatus === "limit"
-                            ? <span>{backfillStatus === "end" ? "Daha eski mum yok" : "Bu görünümün geçmiş sınırına ulaşıldı"}</span>
-                            : <button type="button" disabled={backfillStatus === "loading"} onClick={() => void loadOlder(true)}
-                                className="rounded border border-border/50 px-2 py-1.5 hover:bg-muted disabled:opacity-50">
-                                {backfillStatus === "loading" ? "Eski mumlar yükleniyor…" : backfillStatus === "error"
-                                    ? "Eski mumlar yüklenemedi · tekrar dene" : "Eski mumları yükle"}
-                            </button>)}
-                        <span>Kaynak: {dataSource}</span>
+                    <CustomIndicatorPanel symbol={symbol} market={marketType} timeframe={timeframe} />
+
+                    {/* Status Bar */}
+                    <MarketDataStatus compact metadata={marketType === "Kripto" ? { ...candlesResponse, source: "Binance" } : { message: dataSource }} />
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-border/30 text-xs text-muted-foreground">
+                        <div className="flex flex-wrap items-center gap-4">
+                            <span className="flex items-center gap-1.5">{candleStatus}</span>
+                            <span>{candles.length} mum</span>
+                            <span>Periyot: {currentTimeframeLabel}</span>
+                            {activeIndicators.length > 0 && <span className="flex items-center gap-1"><LineChart className="h-3 w-3 text-primary" />{activeIndicators.length} indikatör</span>}
+                        </div>
+                        <div className="flex items-center gap-4">
+                            {hasFullHistory && (backfillStatus === "end" || backfillStatus === "limit"
+                                ? <span>{backfillStatus === "end" ? "Daha eski mum yok" : "Bu görünümün geçmiş sınırına ulaşıldı"}</span>
+                                : <button type="button" disabled={backfillStatus === "loading"} onClick={() => void loadOlder(true)}
+                                    className="rounded border border-border/50 px-2 py-1.5 hover:bg-muted disabled:opacity-50">
+                                    {backfillStatus === "loading" ? "Eski mumlar yükleniyor…" : backfillStatus === "error"
+                                        ? "Eski mumlar yüklenemedi · tekrar dene" : "Eski mumları yükle"}
+                                </button>)}
+                            <span>Kaynak: {dataSource}</span>
+                        </div>
                     </div>
                 </div>
             </ChartComparisonGrid>

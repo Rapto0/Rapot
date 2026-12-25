@@ -411,3 +411,18 @@ test('Han Spot pairs are included in tracker results without an unsupported live
   assert.ok(text(tree).includes('Yaln\u0131z kapan\u0131\u015f verisi'));
   assert.deepEqual(app.streams.at(-1).values, ['BTCUSDT']);
 });
+
+test('BIST archive highlights the session date and distinguishes missing intraday, old and current closes', () => {
+  const point = {source:'bist_archive',current:true,value:23.25,kind:'closed'};
+  const row = {archive_date:'2026-12-25',archive_current:true,last_price:{source:'bist_archive',value:321.75,kind:'closed'},
+    change_pct:1.5,cells:{'1D':{status:'unavailable',last:point},'15m':{status:'unavailable',closed_source:'bist_daily_only'}}};
+  const page = tracker({rsiQuery:{data:{archive_date:row.archive_date,archive_current:true,source:null,rows:{PAY00:row}}}});
+  const view = text(page.render());
+  assert.match(view,/Gün sonu · 25.12.2026/);
+  assert.match(view,/321,75/);
+  assert.match(view,/23,25/);
+  assert.match(view,/Gün içi veri yok/);
+  assert.doesNotMatch(view,/gecikmeli kaynak yapılandırılmadı/);
+  assert.equal(model.rsiDisplayStatus({last:{...point,current:false}},true),'Eski kapanış');
+  assert.equal(model.rsiDisplayStatus({closed_source:'bist_no_trade'},true),'Kayıt yok');
+});

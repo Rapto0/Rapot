@@ -2,8 +2,11 @@
 
 import asyncio
 import logging
-from collections import defaultdict
+from array import array
+from collections import defaultdict, deque
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import zip_longest
 from time import monotonic, time
 
 from application.services.rsi_tracker import HISTORY_BARS, NATIVE_TIMEFRAMES, WilderRsi
@@ -17,6 +20,8 @@ GROUP_SPACING = 0.4
 RETRY_SECONDS = 60
 REFRESH_SECONDS = 6 * 3600
 PUBLISH_SECONDS = 15
+SHORT_SECONDS = {"15m": 900, "30m": 1800}
+CLOSE_GRACE = 1
 
 
 def _groups():
@@ -55,12 +60,13 @@ def _closed_prices(bars, timeframe, cutoff):
     return closed
 
 
-def _closed_rsi(closed, now):
-    if len(closed) < 15:
+def _closed_rsi(closed, now, prices=None):
+    if prices is None:
+        prices = [bar[2] for bar in closed[-HISTORY_BARS:]]
+    if len(prices) < 15:
         return None
-    closed = closed[-HISTORY_BARS:]
-    state = WilderRsi(closed[0][2])
-    for _, _, price in closed[1:-1]:
+    state = WilderRsi(prices[0])
+    for price in prices[1:-1]:
         state = state.add(price)
     stamp, end, price = closed[-1]
     value = state.value(price)
@@ -77,9 +83,116 @@ def closed_observation(bars, timeframe, now, cutoff=None):
     return _closed_rsi(_closed_prices(bars, timeframe, now if cutoff is None else cutoff), now)
 
 
+@dataclass(slots=True)
+class _Window:
+    """Small, volatile close history. Never infer missing or incomplete candles."""
+
+    end: float
+    prices: array
+    seeded: float
+
+    def limit(self, step, cutoff):
+        count = int((cutoff - self.end) // step)
+        if cutoff - self.seeded >= REFRESH_SECONDS or count < 1:
+            return HISTORY_BARS + 1
+        # The previous close is an overlap witness. Binance also returns an open bar.
+        return min(HISTORY_BARS + 1, count + 2)
+
+
+def _update_window(windows, key, closed, cutoff, limit):
+    """Keep the exact rolling 240-close formula and occasionally reconcile in full."""
+    step = SHORT_SECONDS[key[1]]
+    previous = windows.pop(key, None)
+    contiguous = all(bar[1] == closed[0][1] + i * step for i, bar in enumerate(closed))
+    if limit == HISTORY_BARS + 1:
+        if len(closed) == HISTORY_BARS and contiguous:
+            windows[key] = _Window(closed[-1][1], array("d", (c[2] for c in closed)), cutoff)
+        return None
+    if (
+        not previous
+        or not contiguous
+        or len(closed) < 2
+        or closed[0][1] != previous.end
+        or closed[0][2] != previous.prices[-1]
+        or closed[-1][1] != cutoff // step * step
+    ):
+        # A gap or provider revision must trigger a full read on the next pass.
+        raise ValueError("Binance close history is discontinuous")
+    prices = previous.prices[len(closed) - 1 :]
+    prices.extend(c[2] for c in closed[1:])
+    windows[key] = _Window(closed[-1][1], prices, previous.seeded)
+    return prices
+
+
+def _due(row, group, cutoff):
+    current = {}
+    for period, timeframe in group.items():
+        point = row.get("cells", {}).get(period) or row.get("insufficient", {}).get(period)
+        if point is None:
+            current[period] = timeframe
+        elif step := SHORT_SECONDS.get(period):
+            end = cutoff // step * step
+            observed = point["received_at"]
+            if point.get("kind") == "closed":
+                observed = point["bar_time"] + step
+            if observed < end:
+                current[period] = timeframe
+        elif cutoff - point["received_at"] >= REFRESH_SECONDS:
+            current[period] = timeframe
+    return current
+
+
+def _ordered(symbols, group, cache):
+    def age(symbol):
+        row = cache.rows.get(symbol, {})
+        return min(
+            (row.get("cells", {}).get(p) or row.get("insufficient", {}).get(p, {})).get(
+                "received_at", 0
+            )
+            for p in group
+        )
+
+    return sorted(symbols, key=age)
+
+
+def _schedule(symbols, cache):
+    """Share one sequential worker. Give longer intervals at least one turn in three."""
+    fast = [g for g in GROUPS if g.keys() <= SHORT_SECONDS.keys()]
+    regular = (g for g in GROUPS if g not in fast)
+    slow = (
+        (symbol, group)
+        for group in regular
+        for symbol in _ordered(symbols, group, cache)
+        if _due(cache.rows.get(symbol, {}), group, time() - CLOSE_GRACE)
+    )
+    urgent = deque()
+    slot = None
+    while True:
+        cutoff = time() - CLOSE_GRACE
+        # Revisit short intervals even when the initial history pass takes an hour.
+        if not urgent and slot != cutoff // 900:
+            slot = cutoff // 900
+            queues = [
+                [
+                    (s, g)
+                    for s in _ordered(symbols, g, cache)
+                    if _due(cache.rows.get(s, {}), g, cutoff)
+                ]
+                for g in fast
+            ]
+            urgent.extend(item for pair in zip_longest(*queues) for item in pair if item)
+        for _ in range(min(2, len(urgent))):
+            yield urgent.popleft()
+        if item := next(slow, None):
+            yield item
+        elif not urgent:
+            break
+
+
 async def warm_crypto_catalog(gateway, cache, publish):
     """One source interval at a time through the existing shared request budget."""
     pending = {}
+    windows = {}
     next_publish = monotonic() + PUBLISH_SECONDS
 
     async def flush():
@@ -99,82 +212,63 @@ async def warm_crypto_catalog(gateway, cache, publish):
                 await asyncio.sleep(RETRY_SECONDS)
                 continue
             symbols = [item for item in catalog["symbols"] if CRYPTO_PAIR.fullmatch(item)]
-            for group in GROUPS:
-                # Missing symbols take priority over older values within each native group.
-                ordered = sorted(
-                    symbols,
-                    key=lambda symbol: min(
-                        (
-                            cache.rows.get(symbol, {})
-                            .get("cells", {})
-                            .get(period, {})
-                            .get("received_at", 0)
-                            for period in group
-                        ),
-                        default=0,
-                    ),
-                )
-                for symbol in ordered:
+            active = set(symbols)
+            windows = {key: value for key, value in windows.items() if key[0] in active}
+            for symbol, group in _schedule(symbols, cache):
+                cutoff = time() - CLOSE_GRACE
+                due = _due(cache.rows.get(symbol, {}), group, cutoff)
+                if not due:
+                    continue
+                limits = dict.fromkeys(due.values(), HISTORY_BARS + 1)
+                for period, timeframe in due.items():
+                    if window := windows.get((symbol, period)):
+                        limits[timeframe] = window.limit(SHORT_SECONDS[period], cutoff)
+                try:
+                    data = await gateway.candles_many(symbol, limits)
                     now = time()
-                    row = cache.rows.get(symbol, {})
-                    saved = row.get("cells", {})
-                    short = row.get("insufficient", {})
-                    due = {
-                        period: tf
-                        for period, tf in group.items()
-                        if now
-                        - max(
-                            saved.get(period, {}).get("received_at", 0),
-                            short.get(period, {}).get("received_at", 0),
-                        )
-                        >= REFRESH_SECONDS
-                    }
-                    if not due:
-                        continue
-                    try:
-                        cutoff = time() - 1
-                        data = await gateway.candles_many(
-                            symbol, dict.fromkeys(due.values(), HISTORY_BARS + 1)
-                        )
-                        now = time()
-                        cells = {}
-                        insufficient = {}
-                        price = None
-                        for period, timeframe in due.items():
-                            if timeframe not in data:
-                                continue
-                            closed = _closed_prices(data[timeframe], timeframe, cutoff)
-                            point = _closed_rsi(closed, now)
-                            if len(closed) < 15:
-                                insufficient[period] = {
-                                    "closed_bars": len(closed),
-                                    "received_at": now,
-                                }
-                            if point is not None:
-                                cells[period], quote = point
-                                if price is None or quote["source_time"] > price["source_time"]:
-                                    price = quote
-                        if cells or insufficient:
-                            row = pending.setdefault(
-                                symbol, {"cells": {}, "insufficient": {}, "last_price": None}
+                    cells = {}
+                    insufficient = {}
+                    price = None
+                    for period, timeframe in due.items():
+                        if timeframe not in data:
+                            continue
+                        closed = _closed_prices(data[timeframe], timeframe, cutoff)
+                        prices = None
+                        if period in SHORT_SECONDS:
+                            prices = _update_window(
+                                windows, (symbol, period), closed, cutoff, limits[timeframe]
                             )
-                            row["cells"].update(cells)
-                            row["insufficient"].update(insufficient)
-                            if price is not None and (
-                                row["last_price"] is None
-                                or price["source_time"] > row["last_price"]["source_time"]
-                            ):
-                                row["last_price"] = price
-                        # A provider rejection can be represented by an empty batch.
-                        # Preserve a longer pause for unavailable data rather than retrying rapidly.
-                        await asyncio.sleep(GROUP_SPACING if data else 2)
-                    except (BinanceUnavailable, ValueError):
-                        logger.debug("Binance closed RSI preparation deferred for %s", symbol)
-                        await asyncio.sleep(2)
-                    if monotonic() >= next_publish:
-                        await flush()
-                await flush()
-            # Refresh the catalog and revisit missing/old observations periodically.
-            await asyncio.sleep(RETRY_SECONDS)
+                        point = _closed_rsi(closed, now, prices)
+                        if prices is None and len(closed) < 15:
+                            insufficient[period] = {
+                                "closed_bars": len(closed),
+                                "received_at": now,
+                            }
+                        if point is not None:
+                            cells[period], quote = point
+                            if price is None or quote["source_time"] > price["source_time"]:
+                                price = quote
+                    if cells or insufficient:
+                        row = pending.setdefault(
+                            symbol, {"cells": {}, "insufficient": {}, "last_price": None}
+                        )
+                        row["cells"].update(cells)
+                        row["insufficient"].update(insufficient)
+                        if price is not None and (
+                            row["last_price"] is None
+                            or price["source_time"] > row["last_price"]["source_time"]
+                        ):
+                            row["last_price"] = price
+                    # A provider rejection can be represented by an empty batch.
+                    # Preserve a longer pause for unavailable data rather than retrying rapidly.
+                    await asyncio.sleep(GROUP_SPACING if data else 2)
+                except (BinanceUnavailable, ValueError):
+                    logger.debug("Binance closed RSI preparation deferred for %s", symbol)
+                    await asyncio.sleep(2)
+                if monotonic() >= next_publish:
+                    await flush()
+            await flush()
+            # Wake promptly after the next quarter-hour close, even after an idle pass.
+            await asyncio.sleep(min(RETRY_SECONDS, 900 - (time() - CLOSE_GRACE) % 900))
     finally:
         await flush()

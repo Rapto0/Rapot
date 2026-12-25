@@ -139,6 +139,7 @@ def rsi_tracker(
     bist_cache = (
         getattr(request.app.state, "bist_cached_history", None) if market == "BIST" else None
     )
+    archive = getattr(request.app.state, "bist_archive", None) if market == "BIST" else None
     if payload.selection is None:
         snapshot = custom.tracker_snapshot(view, market, payload.symbols, payload.periods)
     else:
@@ -152,7 +153,15 @@ def rsi_tracker(
         if cache:
             stored.update(cache.ranking(requested_periods, now))
         if bist_cache:
-            stored.update(bist_cache.ranking(requested_periods, now))
+            stored.update(
+                {
+                    key: score
+                    for key, score in bist_cache.ranking(requested_periods, now).items()
+                    if not archive or key[0] not in archive.records
+                }
+            )
+        if archive:
+            stored.update(archive.ranking(requested_periods, now))
         members = set(payload.symbols)
         requested_columns = set(payload.periods)
         prepared = sum(
@@ -162,6 +171,14 @@ def rsi_tracker(
         short = sum(
             symbol in members and (symbol, period) not in stored for symbol, period in insufficient
         )
+        if archive:
+            short += sum(
+                (s, p) not in stored
+                for s, r in archive.current(now).items()
+                if s in members
+                for p in r["short"]
+                if p in requested_columns
+            )
         scores = {key: value for key, value in stored.items() if key[1] in criteria}
         if market == "Kripto" and criteria:
             scores.update(
@@ -201,4 +218,6 @@ def rsi_tracker(
         cache.enrich(snapshot)
     if bist_cache:
         bist_cache.enrich(snapshot)
+    if archive:
+        archive.enrich(snapshot)
     return history.enrich(snapshot, market) if history else snapshot
