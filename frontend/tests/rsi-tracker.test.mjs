@@ -417,9 +417,13 @@ test('BIST archive highlights the session date and distinguishes missing intrada
   const row = {archive_date:'2026-12-25',archive_current:true,last_price:{source:'bist_archive',value:321.75,kind:'closed'},
     change_pct:1.5,cells:{'1D':{status:'unavailable',last:point},'15m':{status:'unavailable',closed_source:'bist_daily_only'}}};
   const page = tracker({rsiQuery:{data:{archive_date:row.archive_date,archive_current:true,source:null,rows:{PAY00:row}}}});
-  const view = text(page.render());
+  const tree = page.render();
+  const view = text(tree);
+  const hint = nodes(tree).find(node => node.props.items?.[1]?.label === 'Sayısal Hücre').props.items[1].hint;
   assert.match(view,/Gün sonu · 25.12.2026/);
   assert.match(view,/321,75/);
+  assert.match(hint,/1 son seans · 0 eski/);
+  assert.doesNotMatch(hint,/%[0-9]+ hazır/);
   assert.match(view,/23,25/);
   assert.match(view,/Gün içi veri yok/);
   assert.doesNotMatch(view,/gecikmeli kaynak yapılandırılmadı/);

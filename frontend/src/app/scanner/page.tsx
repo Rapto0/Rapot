@@ -11,7 +11,7 @@ export default function ScannerPage() {
     <PageShell
       label="Çoklu Periyot Analiz Matrisi"
       title="Hisse ve kripto takipçisi"
-      description="25 görünür sembol × 16 RSI(14) zaman dilimi matrisini gerçek zamanlı filtreleyin, çoklu periyot koşullarına göre sıralayın ve formül korumalı CSV olarak dışa aktarın."
+      description="16 zaman diliminde RSI(14) koşullarını tüm sembollere uygulayın. Sonuçları sıralayın ve görünen sayfayı CSV olarak indirin."
       width="wide"
     >
       {allowed ? (

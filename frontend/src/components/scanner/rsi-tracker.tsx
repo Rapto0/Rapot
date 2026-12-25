@@ -272,6 +272,8 @@ export function RsiTracker() {
     const resultRows = tracked
     const readiness = useMemo(() => summarizeRsiCells(tracked, rsi.data, columns, !rsiStale, observedAt), [tracked, rsi.data, columns, rsiStale, observedAt])
     const extremeCounts = useMemo(() => {
+        let latestSession = 0
+        let olderSession = 0
         let oversold = 0
         let overbought = 0
         for (const sym of resultRows) {
@@ -281,12 +283,17 @@ export function RsiTracker() {
             for (const col of shownColumns) {
                 const cell = row.cells[col.id]
                 const val = cell?.status === "ready" && !rowStale && cell.value != null ? cell.value : rsiDisplayValue(cell)
-                if (val == null || !Number.isFinite(val) || cell?.last?.current === false) continue
+                if (val == null || !Number.isFinite(val)) continue
+                if (cell?.last?.current === false) {
+                    olderSession++
+                    continue
+                }
+                if (cell?.last?.current === true) latestSession++
                 if (val <= 30) oversold++
                 else if (val >= 70) overbought++
             }
         }
-        return { oversold, overbought }
+        return { oversold, overbought, latestSession, olderSession }
     }, [resultRows, rsi.data, rsiStale, observedAt, shownColumns])
     const sessionEnded = market === "BIST" && tracked.length > 0 && tracked.every(symbol => rsi.data?.rows[symbol]?.session_ended)
     const opening = useMemo(() => trackerOpeningMilestones(resultRows, rsi.data, columns, !rsiStale, observedAt,
@@ -367,8 +374,10 @@ export function RsiTracker() {
                 {
                     label: "Sayısal Hücre",
                     value: `${readiness.numeric} / ${readiness.total}`,
-                    tone: readiness.ready > 0 ? "profit" : "neutral",
-                    hint: `${readiness.ready} güncel · ${readiness.retained} son kayıt · %${readiness.percent} hazır`,
+                    tone: readiness.ready > 0 || extremeCounts.latestSession > 0 ? "profit" : "neutral",
+                    hint: archive
+                        ? `${extremeCounts.latestSession} son seans · ${extremeCounts.olderSession} eski · ${readiness.insufficient} yetersiz geçmiş`
+                        : `${readiness.ready} güncel · ${readiness.retained} son kayıt · ${readiness.insufficient} yetersiz geçmiş`,
                 },
                 {
                     label: "Aşırı Satım (≤ 30)",
@@ -502,7 +511,7 @@ export function RsiTracker() {
                 {rsi.data.universe_coverage.insufficient != null && <> · {rsi.data.universe_coverage.insufficient} yetersiz geçmiş · {Math.max(0, rsi.data.universe_coverage.total - rsi.data.universe_coverage.numeric - rsi.data.universe_coverage.insufficient)} {archive ? "kapsam dışı veya eski" : "hazırlanıyor"}</>}
             </div>
         )}
-        {!liveRsiUnavailable && readiness.total > 0 && <div className="space-y-1.5 border-b border-border bg-background/30 px-4 py-2.5 text-xs" aria-label="RSI hazırlık özeti">
+        {!liveRsiUnavailable && !archive && readiness.total > 0 && <div className="space-y-1.5 border-b border-border bg-background/30 px-4 py-2.5 text-xs" aria-label="RSI hazırlık özeti">
             <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
                 <span className="tabular-nums">
                     <strong className="text-foreground">{readiness.numeric} / {readiness.total}</strong> hücre sayısal
@@ -512,7 +521,7 @@ export function RsiTracker() {
                     {readiness.waiting > 0 ? ` · ${readiness.waiting} hazırlanıyor` : ""}
                     {readiness.insufficient > 0 ? ` · ${readiness.insufficient} yetersiz geçmiş` : ""}
                 </span>
-                <span className="mono-numbers text-[11px]">{readiness.percent}%</span>
+                <span className="mono-numbers text-[11px]">Canlı hazırlık %{readiness.percent}</span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-raised" role="progressbar" aria-label="Sayfa RSI hazırlık oranı" aria-valuenow={readiness.percent} aria-valuemin={0} aria-valuemax={100}>
                 <div className={cn("h-full transition-all", readiness.waiting === 0 ? "bg-profit" : "bg-neutral")} style={{ width: `${readiness.percent}%` }} />
