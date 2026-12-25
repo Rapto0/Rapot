@@ -571,7 +571,9 @@ export function AdvancedChartPage({
         hasCandles: hasChartCandles,
         loading: isCandlesLoading,
     })
-    const dataSource = candlesResponse?.source === "bist_archive" ? `BIST · Gün sonu · ${candlesResponse.candles.at(-1)?.time ?? "Arşiv"}`
+    const dataSource = candlesResponse?.source === "bist_intraday_archive" ? `BIST · Seans sonu arşivi · ${candlesResponse.candles.at(-1)?.time.slice(0, 10) ?? ""}`
+        : candlesResponse?.source === "bist_historical_trades" ? `Eski işlem · ${candlesResponse.candles.at(-1)?.time ?? "2015–2021"}`
+        : candlesResponse?.source === "bist_archive" ? `BIST · Gün sonu · ${candlesResponse.candles.at(-1)?.time ?? "Arşiv"}`
         : candlesResponse?.source === "bist_yahoo_local_cache" ? "BIST · kayıtlı günlük mumlar (Yahoo Finance)"
         : chartSource === "legacy" ? "Gecikmeli günlük veri"
         : candlesResponse ? `${candlesResponse.source} · ${candlesResponse.entitlement ?? "UNCONFIGURED"}`
@@ -1869,6 +1871,8 @@ export function AdvancedChartPage({
                     {bistLegacyEnabled ? "Gecikmeli geçmiş etkin" : "Gecikmeli geçmişi aç"}
                 </button>
                 {bistLegacyEnabled && <span className="text-xs text-muted-foreground">BIST · gecikmeli geçmiş</span>}
+                {!reference.external && candlesResponse?.source === "bist_historical_trades" && <span className="text-xs text-amber-300">Yalnız 2015–2021 arşivi · Güncel fiyat yok</span>}
+                {!reference.external && candlesResponse?.source === "bist_intraday_archive" && <span className="text-xs text-muted-foreground">Seans sonu yayını · Kapanış müzayedesi hariç</span>}
                 {!hasChartCandles && !isCandlesFetching && timeframe !== "1d" && <button type="button" onClick={() => setTimeframe("1d")} className="text-xs text-primary underline">Günlük grafiği aç</button>}
                 {!hasChartCandles && !isCandlesFetching && <a className="text-xs text-primary underline" href="https://www.yapikredi.com.tr/yatirimci-kosesi/borsa/hisse-senedi-fiyatlari" target="_blank" rel="noopener noreferrer">15 dk gecikmeli BIST ekranı</a>}
             </div>}

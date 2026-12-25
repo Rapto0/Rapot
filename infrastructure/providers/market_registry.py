@@ -1,6 +1,6 @@
 from domain.market_providers import CandleHistoryPort, ProviderCapabilities, QuoteStreamPort
 from infrastructure.binance_market_gateway import market_gateway
-from infrastructure.providers.bist_archive import BistArchive
+from infrastructure.providers.bist_archive import FAST_PERIODS, BistArchive
 from infrastructure.providers.bist_cached_history import CachedBistHistory
 from infrastructure.providers.eodhd import EodhdBistHistory
 from infrastructure.providers.finnhub_calendar import FinnhubCalendar
@@ -54,7 +54,7 @@ class MarketProviderRegistry:
 
         archive = (
             ProviderCapabilities(
-                "eod", None, False, False, (*DAILY_TIMEFRAMES.values(), "3mo"), None
+                "eod", None, False, False, (*DAILY_TIMEFRAMES.values(), "3mo", *FAST_PERIODS), None
             )
             if self.bist_archive.records
             else UNAVAILABLE

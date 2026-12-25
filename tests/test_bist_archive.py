@@ -54,7 +54,8 @@ def test_non_table_source_rejected(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_atomic_archive_restart_backfill_freshness_and_coverage(tmp_path):
+async def test_atomic_archive_restart_backfill_freshness_and_coverage(tmp_path, monkeypatch):
+    monkeypatch.setattr("infrastructure.providers.bist_archive.historical_trades", lambda: {})
     path = tmp_path / "source.sqlite"
     symbols = list(share_universe().symbols)
     with closing(sqlite3.connect(path)) as db, db:
@@ -104,3 +105,57 @@ async def test_atomic_archive_restart_backfill_freshness_and_coverage(tmp_path):
         again.install(path, "partial", NOW)
     again.load()
     assert again.records == cache.records and again.etag == "test"
+
+
+def test_historical_trades_are_only_real_dated_bars():
+    from infrastructure.providers.bist_archive import historical_trades
+
+    records = historical_trades()
+    assert {s: len(rows) for s, rows in records.items()} == {
+        "ISATR": 198,
+        "ISKUR": 425,
+        "UMPAS": 1379,
+    }
+    assert all(r["volume"] > 0 and r["time"] < "2022" for rows in records.values() for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_archived_intraday_ranking_and_before(tmp_path):
+    cache = BistArchive(tmp_path / "db.sqlite")
+    cache.latest = "2026-12-25"
+    cache.records = {
+        "THYAO": {
+            "date": cache.latest,
+            "cells": {},
+            "short": {},
+            "last_price": {"source_time": NOW},
+            "change_pct": 0,
+        }
+    }
+    bars = [
+        [
+            (datetime(2026, 12, 25, 7, tzinfo=UTC) + timedelta(minutes=15 * i)).isoformat(),
+            10,
+            15,
+            8,
+            9 + i % 5,
+            100,
+        ]
+        for i in range(32)
+    ]
+    cache.install_sessions({"THYAO": bars}, NOW)
+    ranking = cache.ranking(["15m", "30m", "4h"], NOW)
+    assert set(ranking) == {("THYAO", "15m"), ("THYAO", "30m")}
+    assert not cache.ranking(["15m"], NOW + 3 * 86400)
+    result = await cache.candles(
+        "THYAO", "30m", 2, int(datetime.fromisoformat(bars[8][0]).timestamp() * 1000)
+    )
+    assert result[-1]["time"] == bars[6][0]
+    snapshot = {
+        "observed_at": NOW,
+        "rows": {"THYAO": {"cells": {"15m": {"value": None}, "4h": {"value": None}}}},
+    }
+    cache.enrich(snapshot)
+    cells = snapshot["rows"]["THYAO"]["cells"]
+    assert cells["15m"]["last"]["value"] == ranking["THYAO", "15m"]
+    assert cells["4h"]["closed_bars"] == 2

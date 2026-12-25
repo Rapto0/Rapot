@@ -20,7 +20,7 @@ export function useChartCandles(
         staleTime: 300_000,
     })
     const source: MarketDataSourceMode = market === "BIST" && bistLegacyEnabled ? "legacy" : "default"
-    const cachedDailySupported = /^(?:[1-6]d|[1-3]wk|[12]mo)$/.test(timeframe)
+    const cachedDailySupported = /^(?:[1-6]d|[1-3]wk|[1-3]mo)$/.test(timeframe)
     const historySupported = allowed && (market === "Kripto" || source === "legacy" ||
         cachedDailySupported || Boolean(capabilities.data?.BIST.native_timeframes.includes(timeframe)))
     const selection = source === "legacy"
@@ -31,7 +31,7 @@ export function useChartCandles(
         queryFn: ({ signal }) => fetchCandles(symbol, market, timeframe, limit, source === "legacy" ? { signal, source } : { signal }),
         enabled: historySupported,
         staleTime: limit === DEFAULT_HISTORY_LIMIT ? 0 : 60_000,
-        refetchInterval: market === "Kripto" ? 60_000 : source === "legacy" ? false : cachedDailySupported ? 120_000 : false,
+        refetchInterval: market === "Kripto" ? 60_000 : source === "legacy" ? false : 120_000,
         refetchOnWindowFocus: source !== "legacy",
         refetchOnReconnect: source !== "legacy",
         retry: false,

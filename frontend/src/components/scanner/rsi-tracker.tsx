@@ -468,9 +468,13 @@ export function RsiTracker() {
                     <strong className={rsi.data?.archive_current ? "text-foreground" : "text-amber-300"}>
                         {rsi.data?.archive_current ? "Gün sonu" : "Eski arşiv"} · {archive.split("-").reverse().join(".")}
                     </strong>
-                    <p className="text-muted-foreground">Sıralama ve koşullar son tamamlanan seansın kayıtlarını kullanır. Gün içi mumlar bu arşivde yok.</p>
+                    <p className="text-muted-foreground">Sıralama ve koşullar son tamamlanan seansın kayıtlarını kullanır. Gün içi mumlar seans sonrasında yayımlanır. Son seansta {rsi.data?.intraday_count ?? 0} hisse için gün içi geçmiş var.</p>
                 </div>
-                <a className="text-primary underline" href="https://github.com/labyrinthmomenta/labyrinth-momentum-v2" target="_blank" rel="noopener noreferrer">Labyrinth Momentum V2 ↗</a>
+                <div className="flex flex-wrap gap-3 text-primary underline">
+                    <a href="https://github.com/labyrinthmomenta/labyrinth-momentum-v2" target="_blank" rel="noopener noreferrer">Günlük arşiv ↗</a>
+                    <a href="https://github.com/altuguven-lab/bist-veri/tree/main/data/arsiv/intraday15" target="_blank" rel="noopener noreferrer">Seans arşivi ↗</a>
+                    <a href="https://www.kaggle.com/datasets/gokhankesler/borsa-istanbul-turkish-stock-exchange-dataset" target="_blank" rel="noopener noreferrer">2015–2021 ↗</a>
+                </div>
             </div>
         )}
         {liveRsiUnavailable && !archive && (
@@ -582,7 +586,7 @@ export function RsiTracker() {
                                 const priceLabel = (cell?.status === "ready" || cell?.status === "stale") && rsiRow?.price != null
                                     ? `Hesaplanan fiyat ${trackerNumber(rsiRow.price)}` : null
                                 const activeReady = cell?.status === "ready" && !lastRsi && cell.value != null
-                                const highlight = activeReady || (cell?.last?.source === "bist_archive" && cell.last.current && !rsiStale)
+                                const highlight = activeReady || (cell?.last?.current && !rsiStale)
                                 const tint = highlight && numericVal != null
                                     ? numericVal <= 25
                                         ? "bg-emerald-500/20 text-emerald-200 font-semibold"

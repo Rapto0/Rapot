@@ -1211,13 +1211,19 @@ async def get_candles(
     ] = None,
 ):
     if market_type == "BIST" and source == "default":
+        from infrastructure.providers.bist_archive import FAST_PERIODS, INTRADAY, PERIODS
+
+        archive = market_providers.bist_archive
         adapter = market_providers.bist_history
         if adapter is None or timeframe not in adapter.capabilities.native_timeframes:
-            from infrastructure.providers.bist_archive import PERIODS
             from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES
 
-            archive = market_providers.bist_archive
-            if symbol.upper() in archive.records and timeframe in PERIODS:
+            if (
+                timeframe in FAST_PERIODS
+                and symbol.upper() in archive.intraday
+                or symbol.upper() in archive.records
+                and timeframe in PERIODS
+            ):
                 adapter = archive
             elif timeframe in DAILY_TIMEFRAMES.values():
                 adapter = market_providers.bist_cache
@@ -1235,7 +1241,13 @@ async def get_candles(
         except MarketSourceError as error:
             raise HTTPException(503, str(error)) from error
         return {
-            "source": adapter.source,
+            "source": (
+                INTRADAY
+                if timeframe in FAST_PERIODS
+                else archive.records[symbol]["last_price"]["source"]
+            )
+            if adapter is archive
+            else adapter.source,
             "entitlement": "EOD",
             "symbol": symbol,
             "timeframe": timeframe,
