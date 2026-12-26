@@ -1257,6 +1257,13 @@ async def get_candles(
             else adapter.source,
             "entitlement": "DELAYED_15M" if session else "EOD",
             "session_end": session["end"] if session else None,
+            "forming": bool(rows and rows[-1].get("forming")) if adapter is archive else False,
+            "incomplete_count": sum(bool(row.get("incomplete")) for row in rows)
+            if adapter is archive
+            else 0,
+            "last_session": rows[-1].get("end", rows[-1]["time"])
+            if adapter is archive and rows and timeframe in PERIODS
+            else None,
             "csv_through": archive.records.get(symbol, {}).get("csv_through")
             if adapter is archive and timeframe in PERIODS
             else None,

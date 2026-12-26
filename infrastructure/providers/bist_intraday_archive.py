@@ -181,29 +181,32 @@ def fetch_sessions(directory: Path, cutoff: date) -> dict[str, list]:
     return result
 
 
-def aggregate(rows, period: str, *, include_partial=False) -> list[dict]:
-    """Aggregate only contiguous groups anchored at 10:00 Istanbul on each day."""
+def aggregate(rows, period: str, *, observations_only=False) -> list[dict]:
+    """Charts retain sparse periods. RSI requires all contiguous quarter-hours."""
     n = PERIODS[period]
     bars = []
-    group = []
-    previous = None
+    buckets = {}
     for row in rows:
         stamp = row[0]
         start = datetime.fromisoformat(stamp).astimezone(ISTANBUL)
         minute = (start.hour - 10) * 60 + start.minute
         if not 0 <= minute < 480 or minute % 15 or start.second or start.microsecond:
             continue
-        if minute % (15 * n) == 0:
-            group = [row]
-        elif group and start - previous == timedelta(minutes=15):
-            group.append(row)
-        else:
-            group = []
-        previous = start
-        if len(group) == n or (include_partial and group and row is rows[-1]):
+        bucket = start - timedelta(minutes=minute % (15 * n))
+        buckets.setdefault(bucket, []).append(row)
+    for bucket, group in buckets.items():
+        # Inputs are validated and ordered. Never create a bar in an empty bucket.
+        complete = len(group) == n and all(
+            datetime.fromisoformat(row[0]) == bucket + timedelta(minutes=15 * i)
+            for i, row in enumerate(group)
+        )
+        if complete or observations_only:
             bars.append(
                 {
-                    "time": group[0][0],
+                    **({} if complete else {"incomplete": True}),
+                    "time": group[0][0]
+                    if complete
+                    else bucket.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "open": group[0][1],
                     "high": max(x[2] for x in group),
                     "low": min(x[3] for x in group),
@@ -213,7 +216,6 @@ def aggregate(rows, period: str, *, include_partial=False) -> list[dict]:
                     else sum(x[5] for x in group),
                 }
             )
-            group = []
     return bars
 
 

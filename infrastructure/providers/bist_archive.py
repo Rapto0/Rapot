@@ -92,7 +92,7 @@ def _groups(rows, period, *, include_partial=False):
                 else bar["volume"] + row["volume"]
             )
         bars[-1]["end"] = row["time"]
-    if bars and not include_partial:
+    if bars:
         following = _day(rows[-1]["time"]) + timedelta(days=1)
         while session_calendar.day_type("BIST", following) == "closed":
             following += timedelta(days=1)
@@ -103,7 +103,10 @@ def _groups(rows, period, *, include_partial=False):
             next_year, next_offset = _key(following, unit)
             partial = (next_year, next_offset // step) == prior
         if partial:
-            bars.pop()
+            if include_partial:
+                bars[-1]["forming"] = True
+            else:
+                bars.pop()
     return bars
 
 
@@ -274,7 +277,7 @@ class BistArchive:
                 bars = aggregate(
                     json.loads(zlib.decompress(record["packed"])),
                     timeframe,
-                    include_partial=self.active(symbol, time.time()) is not None,
+                    observations_only=True,
                 )
                 if before is not None:
                     bars = [
@@ -287,7 +290,7 @@ class BistArchive:
             session = self.active(symbol, time.time())
             if session and daily and session["date"] > daily[-1]["time"]:
                 daily.append(session["today"])
-            result = _groups(daily, PERIODS[timeframe], include_partial=session is not None)
+            result = _groups(daily, PERIODS[timeframe], include_partial=True)
             if before is not None:
                 cutoff = datetime.fromtimestamp((before - 1) / 1000, UTC).date().isoformat()
                 result = [r for r in result if r["time"] <= cutoff]

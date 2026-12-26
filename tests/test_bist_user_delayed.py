@@ -125,3 +125,31 @@ async def test_delayed_chart_updates_all_periods_without_mutating_daily_closes(
     assert not bist_delayed.restore(cache.session_path, OPEN + 2000)
     assert cache.intraday["DOAS"]["short"]["1h"] == 0
     assert cache.intraday["DOAS"]["short"]["30m"] == 1
+
+
+@pytest.mark.asyncio
+async def test_sparse_chart_does_not_fill_empty_buckets_or_seed_rsi(tmp_path, monkeypatch):
+    cache = BistArchive(tmp_path / "db")
+    now = OPEN + 12 * 3600
+    monkeypatch.setattr("infrastructure.providers.bist_archive.time.time", lambda: now)
+    cache.records = {"DOAS": {"date": "2026-12-25"}}
+    rows = [
+        [f"2026-12-25T{hour}:45:00Z", 10, 13, 9, x, None]
+        for hour, x in [("09", 11), ("10", 12), ("14", 13)]
+    ]
+    cache.install_sessions([("DOAS", rows)], now, delayed=True)
+    assert cache.intraday["DOAS"]["short"]["4h"] == 0
+    assert not cache.intraday["DOAS"]["cells"]
+    for period in ("15m", "30m", "1h", "2h", "4h"):
+        assert (await cache.candles("DOAS", period, 10))[-1]["close"] == 13
+    result = await cache.candles("DOAS", "4h", 10)
+    assert [(r["time"], r["close"], r["incomplete"]) for r in result] == [
+        ("2026-12-25T07:00:00Z", 12, True),
+        ("2026-12-25T11:00:00Z", 13, True),
+    ]
+    assert len(await cache.candles("DOAS", "30m", 10)) == 3
+    daily = [bar(f"2026-12-{d}", d) for d in (22, 23, 24, 25)]
+    monkeypatch.setattr(cache, "daily", lambda s: daily.copy())
+    chart = await cache.candles("DOAS", "3d", 10)
+    assert chart[-1]["forming"] and chart[-1]["close"] == 25
+    assert _groups(daily, "3D")[-1]["close"] == 24

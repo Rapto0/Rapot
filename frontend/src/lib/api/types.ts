@@ -183,6 +183,9 @@ export interface MarketSourceMetadata {
 }
 
 export interface CandlesResponse extends MarketSourceMetadata {
+    forming?: boolean;
+    incomplete_count?: number;
+    last_session?: string | null;
     csv_through?: string | null;
     session_end?: number | null;
     symbol: string;
