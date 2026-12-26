@@ -477,11 +477,11 @@ export function RsiTracker() {
                     <strong className={rsi.data?.archive_current ? "text-foreground" : "text-amber-300"}>
                         {rsi.data?.archive_current ? "Gün sonu" : "Eski arşiv"} · {archive.split("-").reverse().join(".")}
                     </strong>
-                    <p className="text-muted-foreground">Sıralama ve koşullar son tamamlanan seansın kayıtlarını kullanır. Gün içi mumlar seans sonrasında yayımlanır. Son seansta {rsi.data?.intraday_count ?? 0} hisse için gün içi geçmiş var.</p>
+                    <p className="text-muted-foreground">Günlük ve üstü RSI son kapanmış döneme aittir. Gün içi veriler en az 15 dk gecikmeli. Son seansta {rsi.data?.intraday_count ?? 0} hissede gün içi kayıt var.</p>
                 </div>
                 <div className="flex flex-wrap gap-3 text-primary underline">
                     <a href="https://github.com/labyrinthmomenta/labyrinth-momentum-v2" target="_blank" rel="noopener noreferrer">Günlük arşiv ↗</a>
-                    <a href="https://github.com/altuguven-lab/bist-veri/tree/main/data/arsiv/intraday15" target="_blank" rel="noopener noreferrer">Seans arşivi ↗</a>
+                    <a href="https://github.com/ceude/borsa-pano" target="_blank" rel="noopener noreferrer">Seans arşivi ↗</a>
                     <a href="https://www.kaggle.com/datasets/gokhankesler/borsa-istanbul-turkish-stock-exchange-dataset" target="_blank" rel="noopener noreferrer">2015–2021 ↗</a>
                 </div>
             </div>
@@ -581,7 +581,7 @@ export function RsiTracker() {
                                     </>}
                                 </div>
                             </th>
-                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{rsiRow?.archive_date ? `${rsiRow.archive_current ? "Kapanış" : "Eski"} · ${rsiRow.archive_date.split("-").reverse().join(".")}` : marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
+                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{lastPrice?.source === "bist_delayed" ? `Gecikmeli · ${rsiSourceTime(lastPrice.source_time)} TSİ` : rsiRow?.archive_date ? `${rsiRow.archive_current ? "Kapanış" : "Eski"} · ${rsiRow.archive_date.split("-").reverse().join(".")}` : marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
                             <td className={cn("border-b border-border px-4 py-3 text-right font-mono tabular-nums", change == null || !Number.isFinite(change) ? "text-muted-foreground" : change >= 0 ? "text-profit" : "text-loss")}>{trackerNumber(change)}{change != null && Number.isFinite(change) ? "%" : ""}</td>
                             {shownColumns.map(item => {
                                 const cell = rsiRow?.cells[item.id]

@@ -171,7 +171,7 @@ export function rsiDisplayStatus(cell: RsiCell | undefined, expired: boolean): s
     const status = cell?.status ?? "waiting"
     if (cell?.last) {
         if (cell.last.source === "bist_historical_trades") return "Tarihsel kayıt"
-        if (cell.last.source === "bist_intraday_archive") return cell.last.current ? "Seans sonu" : "Eski seans"
+        if (cell.last.source === "bist_intraday_archive") return cell.last.current ? "Kapanış" : "Eski seans"
         if (cell.last.source === "bist_archive") return cell.last.current ? "Kapanış" : "Eski kapanış"
         const label = cell.last.kind === "closed" ? "Son kapanış" : "Son mum kaydı"
         return `${label} · ${RSI_CELL_STATUS[status]}`

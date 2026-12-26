@@ -571,7 +571,9 @@ export function AdvancedChartPage({
         hasCandles: hasChartCandles,
         loading: isCandlesLoading,
     })
-    const dataSource = candlesResponse?.source === "bist_intraday_archive" ? `BIST · Seans sonu arşivi · ${candlesResponse.candles.at(-1)?.time.slice(0, 10) ?? ""}`
+    const delayedClock = candlesResponse?.session_end ? new Date(candlesResponse.session_end * 1000).toLocaleTimeString("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit" }) : null
+    const dataSource = delayedClock ? `BIST · Gecikmeli · ${delayedClock} TSİ`
+        : candlesResponse?.source === "bist_intraday_archive" ? `BIST · Seans arşivi · ${candlesResponse.candles.at(-1)?.time.slice(0, 10) ?? ""}`
         : candlesResponse?.source === "bist_historical_trades" ? `Eski işlem · ${candlesResponse.candles.at(-1)?.time ?? "2015–2021"}`
         : candlesResponse?.source === "bist_archive" ? `BIST · Gün sonu · ${candlesResponse.candles.at(-1)?.time ?? "Arşiv"}`
         : candlesResponse?.source === "bist_yahoo_local_cache" ? "BIST · kayıtlı günlük mumlar (Yahoo Finance)"
@@ -1872,7 +1874,9 @@ export function AdvancedChartPage({
                 </button>
                 {bistLegacyEnabled && <span className="text-xs text-muted-foreground">BIST · gecikmeli geçmiş</span>}
                 {!reference.external && candlesResponse?.source === "bist_historical_trades" && <span className="text-xs text-amber-300">Yalnız 2015–2021 arşivi · Güncel fiyat yok</span>}
-                {!reference.external && candlesResponse?.source === "bist_intraday_archive" && <span className="text-xs text-muted-foreground">Seans sonu yayını · Kapanış müzayedesi hariç</span>}
+                {!reference.external && delayedClock && <span className="text-xs text-amber-300">Son 15 dk mumunun bitişi {delayedClock} TSİ · En az 15 dk gecikmeli · Son dönem değişebilir</span>}
+                {!reference.external && candlesResponse?.source === "bist_intraday_archive" && <span className="text-xs text-muted-foreground">15 dk mumları · Kapanış müzayedesi hariç</span>}
+                {!reference.external && candlesResponse?.csv_through && <span className="text-xs text-muted-foreground">CSV geçmişi · {candlesResponse.csv_through.split("-").reverse().join(".")} tarihine kadar</span>}
                 {!hasChartCandles && !isCandlesFetching && timeframe !== "1d" && <button type="button" onClick={() => setTimeframe("1d")} className="text-xs text-primary underline">Günlük grafiği aç</button>}
                 {!hasChartCandles && !isCandlesFetching && <a className="text-xs text-primary underline" href="https://www.yapikredi.com.tr/yatirimci-kosesi/borsa/hisse-senedi-fiyatlari" target="_blank" rel="noopener noreferrer">15 dk gecikmeli BIST ekranı</a>}
             </div>}

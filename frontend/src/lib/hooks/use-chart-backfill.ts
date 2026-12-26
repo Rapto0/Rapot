@@ -6,7 +6,7 @@ import type { Candle } from "@/lib/api/types"
 import { candleOpen, mergeCandleHistory } from "@/lib/chart-candle-data"
 
 const OLDER_PAGE_SIZE = 500
-const OLDER_CANDLE_LIMIT = 4000
+const OLDER_CANDLE_LIMIT = 12000
 const EMPTY_HISTORY: Candle[] = []
 
 type BackfillStatus = "ready" | "loading" | "error" | "end" | "limit"

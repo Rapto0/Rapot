@@ -181,7 +181,7 @@ def fetch_sessions(directory: Path, cutoff: date) -> dict[str, list]:
     return result
 
 
-def aggregate(rows, period: str) -> list[dict]:
+def aggregate(rows, period: str, *, include_partial=False) -> list[dict]:
     """Aggregate only contiguous groups anchored at 10:00 Istanbul on each day."""
     n = PERIODS[period]
     bars = []
@@ -200,7 +200,7 @@ def aggregate(rows, period: str) -> list[dict]:
         else:
             group = []
         previous = start
-        if len(group) == n:
+        if len(group) == n or (include_partial and group and row is rows[-1]):
             bars.append(
                 {
                     "time": group[0][0],
@@ -208,7 +208,9 @@ def aggregate(rows, period: str) -> list[dict]:
                     "high": max(x[2] for x in group),
                     "low": min(x[3] for x in group),
                     "close": group[-1][4],
-                    "volume": sum(x[5] for x in group),
+                    "volume": None
+                    if any(x[5] is None for x in group)
+                    else sum(x[5] for x in group),
                 }
             )
             group = []

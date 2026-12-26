@@ -843,8 +843,15 @@
             "type": "string"
           },
           "volume": {
-            "title": "Volume",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
           }
         },
         "required": [

@@ -46,6 +46,7 @@ async def crypto_tracker_display_runtime(app, settings):
     archive = market_providers.bist_archive
     try:
         await asyncio.to_thread(archive.load)
+        await asyncio.to_thread(archive.load_sessions)
     except (sqlite3.Error, OSError, ValueError):
         logger.warning("BIST archive not loaded")
     app.state.bist_archive = archive

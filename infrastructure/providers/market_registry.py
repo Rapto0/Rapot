@@ -50,11 +50,21 @@ class MarketProviderRegistry:
         )
 
     def capabilities(self):
+        from time import time
+
         from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES
+        from infrastructure.providers.bist_delayed import in_window
+
+        delayed = bool(self.bist_archive.intraday) and in_window(time())
 
         archive = (
             ProviderCapabilities(
-                "eod", None, False, False, (*DAILY_TIMEFRAMES.values(), "3mo", *FAST_PERIODS), None
+                "delayed_15m" if delayed else "eod",
+                900 if delayed else None,
+                False,
+                False,
+                (*DAILY_TIMEFRAMES.values(), "3mo", *FAST_PERIODS),
+                None,
             )
             if self.bist_archive.records
             else UNAVAILABLE

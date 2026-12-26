@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 import time
 import zlib
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -22,9 +22,11 @@ from urllib.parse import quote
 
 import httpx
 
+from infrastructure.providers import bist_delayed
 from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES, _close_timestamp
 from infrastructure.providers.bist_daily import daily_bars, last_day_for_history
-from infrastructure.providers.exchange_calendar import session_calendar
+from infrastructure.providers.bist_user_history import FILE, join_history, read_bars
+from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
 
 logger = logging.getLogger(__name__)
 ARCHIVE = "bist_archive"
@@ -33,7 +35,6 @@ FAST_PERIODS = ("15m", "30m", "1h", "2h", "4h")
 HISTORICAL = "bist_historical_trades"
 URL = "https://raw.githubusercontent.com/labyrinthmomenta/labyrinth-momentum-v2/main/data/labyrinth.db"
 MAX_BYTES = 128 * 1024 * 1024
-WEEK_ZERO = date(1970, 1, 5)
 PERIODS = {tf: name for name, tf in DAILY_TIMEFRAMES.items()}
 PERIODS["3mo"] = "3M"
 
@@ -50,20 +51,33 @@ def _day(stamp):
     return date.fromisoformat(stamp)
 
 
+@lru_cache(maxsize=65536)
 def _key(day, unit):
     if unit == "W":
-        return (day - WEEK_ZERO).days // 7
-    return (day.year - 1970) * 12 + day.month - 1
+        # Weeks belong to the year of their Monday. Restart the count
+        # at each first Monday, including years with a 53rd Monday.
+        monday = day - timedelta(days=day.weekday())
+        return monday.year, (monday - date(monday.year, 1, 1)).days // 7
+    return day.year, day.month - 1
 
 
-def _groups(rows, period):
+def _groups(rows, period, *, include_partial=False):
     step, unit = int(period[:-1]), period[-1]
     if period == "1D":
         return rows
     bars = []
     prior = None
-    for i, row in enumerate(rows):
-        group = (i if unit == "D" else _key(_day(row["time"]), unit)) // step
+    year = None
+    for index, row in enumerate(rows):
+        day = _day(row["time"])
+        if unit == "D":
+            if day.year != year:
+                year = day.year
+                start = index
+            offset = index - start
+        else:
+            year, offset = _key(day, unit)
+        group = (year, offset // step)
         if group != prior:
             bars.append(row.copy())
             prior = group
@@ -72,23 +86,29 @@ def _groups(rows, period):
             bar["close"] = row["close"]
             bar["high"] = max(bar["high"], row["high"])
             bar["low"] = min(bar["low"], row["low"])
-            bar["volume"] += row["volume"]
+            bar["volume"] = (
+                None
+                if bar["volume"] is None or row["volume"] is None
+                else bar["volume"] + row["volume"]
+            )
         bars[-1]["end"] = row["time"]
-    if bars:
+    if bars and not include_partial:
+        following = _day(rows[-1]["time"]) + timedelta(days=1)
+        while session_calendar.day_type("BIST", following) == "closed":
+            following += timedelta(days=1)
         if unit == "D":
-            partial = len(rows) % step != 0
+            # Short final blocks close with the last trading day of a year.
+            partial = following.year == year and (offset + 1) % step != 0
         else:
-            following = _day(rows[-1]["time"]) + timedelta(days=1)
-            while session_calendar.day_type("BIST", following) == "closed":
-                following += timedelta(days=1)
-            partial = _key(following, unit) // step == prior
+            next_year, next_offset = _key(following, unit)
+            partial = (next_year, next_offset // step) == prior
         if partial:
             bars.pop()
     return bars
 
 
 def project(rows, received):
-    from application.services.rsi_tracker import HISTORY_BARS, WilderRsi
+    from application.services.rsi_tracker import WilderRsi
 
     last = rows[-1]
     day = last["time"]
@@ -98,7 +118,7 @@ def project(rows, received):
         if len(bars) < 15:
             short[period] = len(bars)
             continue
-        prices = [r["close"] for r in bars[-HISTORY_BARS:]]
+        prices = [r["close"] for r in bars]
         state = WilderRsi(prices[0])
         for price in prices[1:-1]:
             state = state.add(price)
@@ -143,7 +163,7 @@ def inspect_source(path):
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA cache_size=-2048")
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 65536)
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + 600
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10000)
         for table in ("daily_prices", "security_identifiers"):
             schema = db.execute(
@@ -209,9 +229,15 @@ class BistArchive:
     source = ARCHIVE
 
     def __init__(self, path):
-        self.path = Path(path).with_name("bist-daily-v1.sqlite3")
+        self.path = Path(path).with_name("bist-daily-v2.sqlite3")
+        self.seed = self.path.with_name(FILE)
         self.records = {}
         self.intraday = {}
+        self.session_path = self.path.with_name("bist-sessions-v2.bin")
+        self.session_etag = None
+        self.pending_bars = {}
+        self.session_refresh = 0.0
+        self.session_bootstrap = True
         self.etag = None
         self.latest = None
 
@@ -245,7 +271,11 @@ class BistArchive:
                 record = self.intraday.get(symbol)
                 if not record:
                     return []
-                bars = aggregate(json.loads(zlib.decompress(record["packed"])), timeframe)
+                bars = aggregate(
+                    json.loads(zlib.decompress(record["packed"])),
+                    timeframe,
+                    include_partial=self.active(symbol, time.time()) is not None,
+                )
                 if before is not None:
                     bars = [
                         r
@@ -253,7 +283,11 @@ class BistArchive:
                         if datetime.fromisoformat(r["time"]).timestamp() * 1000 < before
                     ]
                 return bars[-limit:]
-            result = _groups(self.daily(symbol), PERIODS[timeframe])
+            daily = self.daily(symbol)
+            session = self.active(symbol, time.time())
+            if session and daily and session["date"] > daily[-1]["time"]:
+                daily.append(session["today"])
+            result = _groups(daily, PERIODS[timeframe], include_partial=session is not None)
             if before is not None:
                 cutoff = datetime.fromtimestamp((before - 1) / 1000, UTC).date().isoformat()
                 result = [r for r in result if r["time"] <= cutoff]
@@ -270,6 +304,7 @@ class BistArchive:
         with (
             tempfile.TemporaryDirectory(dir=self.path.parent) as folder,
             closing(inspect_source(source)) as db,
+            closing(_open_readonly(self.seed)) if self.seed.is_file() else nullcontext() as seed,
         ):
             target = Path(folder) / "result.sqlite3"
             with closing(sqlite3.connect(target)) as output, output:
@@ -289,10 +324,19 @@ class BistArchive:
                 historical = historical_trades()
                 for symbol in historical.keys() & catalog:
                     names.setdefault(symbol, None)
+                if seed is not None:
+                    for (symbol,) in seed.execute("SELECT symbol FROM daily"):
+                        if symbol in catalog:
+                            names.setdefault(symbol, None)
                 days = []
                 for symbol, key in names.items():
                     rows = _series(db, key, cutoff) if key is not None else []
                     prior = self.records.get(symbol)
+                    history = read_bars(seed, symbol)
+                    if history and history[-1]["time"] > cutoff.isoformat():
+                        raise ValueError("Future daily history")
+                    if history:
+                        rows = join_history(history, rows, self.daily(symbol) if prior else None)
                     if prior and (not rows or rows[-1]["time"] < prior["date"]):
                         rows = self.daily(symbol)
                     if not rows:
@@ -300,9 +344,9 @@ class BistArchive:
                     if not rows:
                         continue
                     old = []
-                    if prior:
+                    if prior and not history:
                         old = self.daily(symbol)
-                    elif legacy and symbol in legacy.records:
+                    elif not history and legacy and symbol in legacy.records:
                         old, _ = legacy.read_daily(symbol)
                     if old and old[0]["time"] < rows[0]["time"]:
                         # Keep only a prefix of matching, unadjusted history.
@@ -311,8 +355,10 @@ class BistArchive:
                         if len(common) >= 5 and all(
                             abs(r["close"] / overlap[r["time"]] - 1) < 0.001 for r in common[-5:]
                         ):
-                            rows = ([r for r in old if r["time"] < rows[0]["time"]] + rows)[-5000:]
+                            rows = [r for r in old if r["time"] < rows[0]["time"]] + rows
                     summary = project(rows, now)
+                    if history:
+                        summary["csv_through"] = history[-1]["time"]
                     if symbol in historical and summary["date"] <= "2021-12-31":
                         summary["last_price"]["source"] = HISTORICAL
                         for cell in summary["cells"].values():
@@ -358,49 +404,136 @@ class BistArchive:
                         dest.write(block)
             self.install(path, response.headers.get("etag"), time.time(), legacy)
 
-    def install_sessions(self, sessions, now):
+    def load_sessions(self):
+        self.intraday = bist_delayed.restore(self.session_path, time.time())
+
+    def active(self, symbol, now):
+        record = self.intraday.get(symbol)
+        if not record or record["date"] != datetime.fromtimestamp(now, ISTANBUL).date().isoformat():
+            return None
+        if (
+            record["date"] <= self.records.get(symbol, {}).get("date", "")
+            or record["end"] + 900 > now
+        ):
+            return None
+        return record
+
+    def install_sessions(self, sessions, now, *, delayed=False):
         from application.services.bist_share_universe import share_universe
         from infrastructure.providers.bist_intraday_archive import project_intraday
 
+        allowed = set(share_universe().symbols)
         prepared = dict(self.intraday)
-        for symbol in sessions.keys() & set(share_universe().symbols):
-            rows = sessions[symbol]
-            if not rows or rows[-1][0][:10] > expected_session(now):
+        for symbol, rows in sessions if delayed else sessions.items():
+            if symbol not in allowed or not rows:
+                continue
+            previous = prepared.get(symbol)
+            if previous:
+                old = json.loads(zlib.decompress(previous["packed"]))
+                rows = bist_delayed.merge(old, rows)
+                if rows == old:
+                    continue
+            if not rows:
                 continue
             day = rows[-1][0][:10]
-            previous = prepared.get(symbol)
-            if previous and (
-                previous["date"] > day
-                or (previous["date"] == day and previous["count"] > len(rows))
-            ):
+            end = datetime.fromisoformat(rows[-1][0]).timestamp() + 900
+            if end + 900 > now:
+                continue
+            if not delayed and day > expected_session(now) and not previous:
                 continue
             cells, short = project_intraday(rows, now)
+            latest = [r for r in rows[-32:] if r[0][:10] == day]
+            today = {
+                "time": day,
+                "open": latest[0][1],
+                "high": max(r[2] for r in latest),
+                "low": min(r[3] for r in latest),
+                "close": latest[-1][4],
+                "volume": None,
+            }
             prepared[symbol] = {
                 "cells": cells,
                 "short": short,
                 "date": day,
                 "count": len(rows),
+                "today": today,
+                "end": end,
+                "received": now,
                 "packed": zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1),
             }
-        self.intraday = prepared
+        if prepared:
+            bist_delayed.store(self.session_path, prepared)
+            self.intraday = prepared
+
+    def refresh_feed(self, revision, now):
+        from application.services.bist_share_universe import share_universe
+
+        text, tag = bist_delayed.download(
+            self.path.parent, revision, self.session_etag if revision == "main" else None
+        )
+        if text:
+            pending = dict(self.pending_bars)
+            self.install_sessions(
+                bist_delayed.validated(text, set(share_universe().symbols), now, pending),
+                now,
+                delayed=True,
+            )
+            self.pending_bars = pending
+            if revision == "main":
+                self.session_etag = tag
 
     def update_sessions(self):
         from infrastructure.providers.bist_intraday_archive import fetch_sessions
 
         now = time.time()
-        if self.intraday_count(now) >= 95:
+        active = bist_delayed.in_window(now)
+        if self.session_bootstrap:
+            self.session_bootstrap = False
+            if len(self.intraday) < 500:
+                for stamp, revision in bist_delayed.WITNESSES:
+                    if 0 < (_day(expected_session(now)) - _day(stamp)).days <= 25:
+                        try:
+                            self.refresh_feed(revision, now)
+                        except (httpx.HTTPError, OSError, ValueError):
+                            logger.warning("Historical 15m snapshot unavailable")
+        # The publisher may send a snapshot just before our delay floor.
+        # Release eligible observations even on a subsequent HTTP 304.
+        ready = {}
+        for (symbol, eligible), row in sorted(self.pending_bars.items()):
+            if eligible <= now:
+                ready.setdefault(symbol, []).append(row)
+        if ready:
+            self.install_sessions(ready.items(), now, delayed=True)
+            self.pending_bars = {key: r for key, r in self.pending_bars.items() if key[1] > now}
+        if now < self.session_refresh:
             return
-        sessions = fetch_sessions(self.path.parent, _day(expected_session(now)))
-        self.install_sessions(sessions, now)
+        self.session_refresh = now + (300 if active else 3600)
+        if active or self.intraday_count(now) < 550:
+            try:
+                self.refresh_feed("main", now)
+            except (httpx.HTTPError, OSError, ValueError):
+                logger.warning("Delayed BIST feed unavailable; keeping prior series", exc_info=True)
+                if active:
+                    return
+        if not active and self.intraday_count(now) < 95:
+            sessions = fetch_sessions(self.path.parent, _day(expected_session(now)))
+            self.install_sessions(sessions, now)
 
     def intraday_count(self, now):
         expected = expected_session(now)
-        return sum(r["date"] == expected for r in self.intraday.values())
+        return sum(
+            r["date"] == expected or bool(self.active(s, now)) for s, r in self.intraday.items()
+        )
 
     async def poll(self, legacy):
+        next_daily = 0.0
         while True:
             try:
-                await asyncio.to_thread(self.update, legacy)
+                if time.time() >= next_daily:
+                    next_daily = time.time() + 3600
+                    await asyncio.to_thread(self.update, legacy)
+                    if self.latest == expected_session(time.time()):
+                        next_daily = time.time() + 300
             except (
                 ValueError,
                 KeyError,
@@ -420,9 +553,9 @@ class BistArchive:
                 logger.warning(
                     "BIST session refresh failed; retaining prior sessions", exc_info=True
                 )
-            now = time.time()
-            complete = self.latest == expected_session(now) and self.intraday_count(now) >= 95
-            await asyncio.sleep(900 if complete else 3600)
+            if bist_delayed.in_window(time.time()) and self.session_refresh > time.time() + 300:
+                self.session_refresh = 0
+            await asyncio.sleep(60)
 
     def quotes(self, symbols, now):
         expected = expected_session(now)
@@ -432,6 +565,30 @@ class BistArchive:
             row = self.records.get(key)
             if row:
                 price = row["last_price"]
+                if session := self.active(key, now):
+                    value = session["today"]["close"]
+                    result.append(
+                        {
+                            "symbol": symbol.upper(),
+                            "shortName": key,
+                            "regularMarketPrice": value,
+                            "regularMarketChangePercent": (value / price["value"] - 1) * 100
+                            if row["date"] == expected
+                            else None,
+                            "source": "bist_delayed",
+                            "state": "stale",
+                            "message": datetime.fromtimestamp(session["end"], ISTANBUL).strftime(
+                                "Gecikmeli · %H:%M TSİ"
+                            ),
+                            "provider_time": datetime.fromtimestamp(
+                                session["end"], UTC
+                            ).isoformat(),
+                            "received_at": datetime.fromtimestamp(
+                                session["received"], UTC
+                            ).isoformat(),
+                        }
+                    )
+                    continue
                 result.append(
                     {
                         "symbol": symbol.upper(),
@@ -457,10 +614,14 @@ class BistArchive:
         day = expected_session(now)
         result = {s: r for s, r in self.records.items() if r["date"] == day}
         for s, session in self.intraday.items():
-            if session["date"] != day or s not in result:
+            if session["date"] != day and not self.active(s, now):
                 continue
-            daily = result[s]
-            fresh = {p: point for p, point in session["cells"].items() if point["date"] == day}
+            daily = result.get(s, {"cells": {}, "short": {}})
+            fresh = {
+                p: point
+                for p, point in session["cells"].items()
+                if point["date"] in (day, session["date"])
+            }
             result[s] = {
                 **daily,
                 "cells": {**daily["cells"], **fresh},
@@ -500,6 +661,21 @@ class BistArchive:
             ):
                 row["last_price"] = saved["last_price"]
                 row["change_pct"] = saved["change_pct"]
+            active = self.active(symbol, now)
+            if active:
+                value = active["today"]["close"]
+                row["last_price"] = {
+                    "value": value,
+                    "source_time": active["end"],
+                    "received_at": active["received"],
+                    "kind": "closed",
+                    "source": "bist_delayed",
+                }
+                row["change_pct"] = (
+                    (value / saved["last_price"]["value"] - 1) * 100
+                    if saved["date"] == expected
+                    else None
+                )
             for p, cell in row["cells"].items():
                 if cell["value"] is not None:
                     continue
@@ -507,7 +683,8 @@ class BistArchive:
                     if point := session["cells"].get(p):
                         cell["last"] = {
                             **point,
-                            "current": point["date"] == expected == saved["date"],
+                            "current": point["date"] == expected
+                            or bool(active and point["date"] == active["date"]),
                         }
                     elif p in session["short"] and not cell.get("last"):
                         cell.update(

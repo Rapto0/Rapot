@@ -397,7 +397,7 @@ class CandlePointResponse(BaseModel):
     high: float
     low: float
     close: float
-    volume: float
+    volume: float | None
 
 
 class CandlesResponse(BaseModel):
@@ -1211,6 +1211,8 @@ async def get_candles(
     ] = None,
 ):
     if market_type == "BIST" and source == "default":
+        from time import time as wall_time
+
         from infrastructure.providers.bist_archive import FAST_PERIODS, INTRADAY, PERIODS
 
         archive = market_providers.bist_archive
@@ -1240,15 +1242,24 @@ async def get_candles(
             raise HTTPException(422, str(error)) from error
         except MarketSourceError as error:
             raise HTTPException(503, str(error)) from error
+        session = (
+            archive.active(symbol, wall_time()) if adapter is archive and before is None else None
+        )
         return {
-            "source": (
+            "source": "bist_delayed"
+            if session
+            else (
                 INTRADAY
                 if timeframe in FAST_PERIODS
                 else archive.records[symbol]["last_price"]["source"]
             )
             if adapter is archive
             else adapter.source,
-            "entitlement": "EOD",
+            "entitlement": "DELAYED_15M" if session else "EOD",
+            "session_end": session["end"] if session else None,
+            "csv_through": archive.records.get(symbol, {}).get("csv_through")
+            if adapter is archive and timeframe in PERIODS
+            else None,
             "symbol": symbol,
             "timeframe": timeframe,
             "market_type": market_type,

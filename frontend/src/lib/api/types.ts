@@ -183,6 +183,8 @@ export interface MarketSourceMetadata {
 }
 
 export interface CandlesResponse extends MarketSourceMetadata {
+    csv_through?: string | null;
+    session_end?: number | null;
     symbol: string;
     market_type: string;
     timeframe: string;
