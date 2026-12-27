@@ -127,7 +127,7 @@ def rsi_tracker(
     from application.services.bist_share_universe import share_universe
 
     if payload.market == "BIST" and not set(payload.symbols).issubset(share_universe().symbols):
-        raise HTTPException(422, "Sembol BIST pay listesinde bulunmuyor.")
+        raise HTTPException(422, "Sembol BIST kataloğunda bulunmuyor.")
     custom = get_advanced_market_data().custom
     history = getattr(request.app.state, "rsi_tracker_history", None)
     cache = (

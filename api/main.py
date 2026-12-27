@@ -1235,7 +1235,7 @@ async def get_candles(
 
         symbol = symbol.upper()
         if symbol not in share_universe().symbols:
-            raise HTTPException(422, "Sembol BIST pay listesinde bulunamadı.")
+            raise HTTPException(422, "Sembol BIST kataloğunda bulunamadı.")
         try:
             rows = await adapter.candles(symbol, timeframe, limit, before)
         except ValueError as error:

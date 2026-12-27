@@ -24,6 +24,7 @@ interface ChartWatchlistDrawerProps {
     symbol: string
     marketType: MarketType
     sessionKey: string
+    catalogs: { bist: readonly string[]; crypto: readonly string[] }
     delayedBistEnabled: boolean
     source: ChartWatchlistSource
     onSourceChange: (source: ChartWatchlistSource) => void
@@ -78,19 +79,17 @@ interface ChartWatchlistDrawerProps {
 }
 
 export function ChartWatchlistDrawer({
-    symbol, marketType, sessionKey, delayedBistEnabled, source, onSourceChange, onSelect, local, actions, layout,
+    symbol, marketType, sessionKey, catalogs, delayedBistEnabled, source, onSourceChange, onSelect, local, actions, layout,
 }: ChartWatchlistDrawerProps) {
     return (
-        <div className="flex w-full shrink-0 flex-col border-t border-border/30 bg-surface text-foreground lg:w-[300px] lg:border-l lg:border-t-0 xl:w-[320px]">
-            <div className="flex shrink-0 gap-1 border-b border-border p-2" aria-label="İzleme listesi kaynağı">
-                <button type="button" aria-pressed={source === "server"} onClick={() => onSourceChange("server")} className={cn("min-h-11 flex-1 rounded px-2 text-xs", source === "server" ? "bg-raised text-primary" : "text-muted-foreground")}>Sunucu listeleri</button>
-                <button type="button" aria-pressed={source === "local"} onClick={() => onSourceChange("local")} className={cn("min-h-11 flex-1 rounded px-2 text-xs", source === "local" ? "bg-raised text-primary" : "text-muted-foreground")}>Eski yerel listeler</button>
-            </div>
+        <div className="relative flex h-[min(70dvh,560px)] min-h-0 w-full shrink-0 flex-col border-t border-border bg-surface text-foreground lg:h-auto lg:w-[326px] lg:border-l lg:border-t-0 xl:w-[358px] 2xl:w-[382px]">
             {source === "server" ? (
-                <ServerWatchlistPanel key={sessionKey} symbol={symbol} market={marketType} onSelect={onSelect} delayedBistEnabled={delayedBistEnabled} />
-            ) : (
+                <ServerWatchlistPanel key={sessionKey} catalogs={catalogs} symbol={symbol} market={marketType} onSelect={onSelect}
+                    onLocal={() => onSourceChange("local")} delayedBistEnabled={delayedBistEnabled} />
+            ) : <>
+                <button type="button" onClick={() => onSourceChange("server")} className="flex h-10 items-center gap-2 border-b border-border px-3 text-xs font-semibold hover:bg-raised"><ChevronDown className="size-4 rotate-90" />Sunucu listeleri</button>
                 <LocalChartWatchlist symbol={symbol} marketType={marketType} onSelect={onSelect} local={local} actions={actions} layout={layout} />
-            )}
+            </>}
         </div>
     )
 }

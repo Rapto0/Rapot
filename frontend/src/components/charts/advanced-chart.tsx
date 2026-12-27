@@ -1707,6 +1707,7 @@ export function AdvancedChartPage({
             sessionKey={`${session?.user.username}:${session?.expiresAt}`}
             delayedBistEnabled={bistLegacyEnabled}
             source={watchlistSource}
+            catalogs={{ bist: bistSymbols?.symbols ?? EMPTY_SYMBOLS, crypto: binanceSymbols ?? EMPTY_SYMBOLS }}
             onSourceChange={setWatchlistSource}
             onSelect={handleSymbolSelect}
             local={{

@@ -25,7 +25,7 @@ def test_bist_scans_the_reviewed_universe_and_hides_private_results(authenticate
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
     result = response.json()
-    assert (result["universe"], result["matched"], result["pages"]) == (631, 631, 26)
+    assert (result["universe"], result["matched"], result["pages"]) == (632, 632, 26)
     assert result["page"] == 2
     assert len(result["rows"]) == 25
     assert result["coverage"] == {"price": 0, "change_pct": 0, "volume_24h": 0}

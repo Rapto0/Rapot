@@ -12,7 +12,7 @@ from tests.test_advanced_alarm_market_data import MemoryCache, rule
 
 
 def test_packaged_registry_has_exact_partition_and_dated_provenance():
-    snapshot = registry.share_universe()
+    snapshot = registry.share_universe(equities_only=True)
     assert len(snapshot.symbols) == len(set(snapshot.symbols)) == 631
     assert len(snapshot.separated) == 174
     assert not set(snapshot.symbols).intersection(symbol for symbol, _ in snapshot.separated)
@@ -47,20 +47,52 @@ def test_changed_or_missing_registry_cannot_fall_back_to_issuers(monkeypatch, tm
         with pytest.raises(ValueError, match="özeti eşleşmiyor"):
             registry.share_universe()
     registry.share_universe.cache_clear()
-    assert len(registry.share_universe().symbols) == 631
+    assert len(registry.share_universe().symbols) == 632
 
 
-def test_all_universe_consumers_share_membership_without_provider_calls():
+def test_catalog_adds_certificate_without_changing_equity_alarm_universe(authenticated_api_client):
+    catalog = registry.share_universe()
+    equities = registry.share_universe(equities_only=True)
+    assert catalog.symbols == (*equities.symbols, "DMLKT")
+    assert len(catalog.symbols) == len(set(catalog.symbols)) == 632
+    assert len(catalog.separated) == 173
+    assert not set(catalog.symbols).intersection(dict(catalog.separated))
+    assert BISTDataService()._symbols == list(catalog.symbols)
+    response = authenticated_api_client.get("/symbols/bist")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["count"] == 632 and result["symbols"] == list(catalog.symbols)
+    assert result["meta"]["equity_membership_verified"] is False
+    assert result["meta"]["verified_equity_count"] == 631
+    assert result["meta"]["catalog_additions"] == {"DMLKT": "Gayrimenkul sertifikası"}
+    assert result["meta"]["catalog_additions_as_of"] == "2026-12-27"
     provider = NativeMarketProvider()
     first = provider.universe()
-    assert first == list(registry.share_universe().symbols)
+    assert first == list(equities.symbols)
     first.clear()
     assert len(provider.universe()) == 631
-    assert BISTDataService()._symbols == provider.universe()
+
+
+def test_user_certificate_chart_reads_archive_without_unlocking_other_issuers(
+    authenticated_api_client, monkeypatch, tmp_path
+):
+    from infrastructure.providers.bist_archive import ARCHIVE, BistArchive
+    from infrastructure.providers.market_registry import market_providers
+
+    archive = BistArchive(tmp_path / "cache.sqlite")
+    archive.records = {"DMLKT": {"last_price": {"source": ARCHIVE}}}
+    bar = {"time": "2026-12-01", "open": 7, "high": 8, "low": 6, "close": 7.5, "volume": None}
+    monkeypatch.setattr(archive, "daily", lambda symbol: [bar] if symbol == "DMLKT" else [])
+    monkeypatch.setattr(market_providers, "bist_history", None)
+    monkeypatch.setattr(market_providers, "bist_archive", archive)
+    request = authenticated_api_client.get("/candles/dmlkt?timeframe=1d&market_type=BIST")
+    assert request.status_code == 200
+    assert request.json()["candles"] == [bar]
+    assert authenticated_api_client.get("/candles/ACP?market_type=BIST").status_code == 422
 
 
 def test_old_candidate_cache_is_filtered_without_restricting_explicit_mixed_rules(tmp_path):
-    snapshot = registry.share_universe()
+    snapshot = registry.share_universe(equities_only=True)
     provider = NativeMarketProvider()
     settings = SimpleNamespace(
         database_path=str(tmp_path / "main.sqlite3"),

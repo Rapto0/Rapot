@@ -223,15 +223,12 @@ def _get_binance_client():
     return _binance_client
 
 
-# Compatibility export; the approved share registry also serves scanner/API/all-BIST.
+# Compatibility export for the scanner and catalog API.
 ALL_BIST_TICKERS = list(share_universe().symbols)
 
 
 def get_all_bist_symbols() -> list[str]:
-    """Approved 631-share snapshot, independent of the selected price provider.
-
-    Membership follows the dated, locally stored KAP share list.
-    """
+    """BIST display catalog, including explicitly approved non-equity instruments."""
     return list(share_universe().symbols)
 
 

@@ -1,5 +1,12 @@
 # AGENTS.md — Rapot kod tabanı rehberi
 
+**27 Aralık · Grafik izleme paneli ve DMLKT.** Katalog 631 KAP payı ve
+kullanıcının eklettiği bir gayrimenkul sertifikası içerir. Mevcut hisse
+alarmları yalnız 631 paya bağlı kalır. Grafik panelindeki BIST Tüm ve
+Kripto USDT seçimleri salt okunur. Düzenlemek için kişisel kopya oluşturulur.
+Yerel liste, not ve alarm kayıtları cihaz menüsünde korunur. Veri kapsamı,
+yayın ve açık kabul kayıtları [devam planında](docs/RAPOT_DEVAM_PLANI.md).
+
 **13 Aralık · Araştırma Merkezi.** Şablonlar yöneticiye ait kayıt deposunda
 düzenleniyor. Sürüm 1 JSON ile tek şablon ve tüm liste dışa aktarılıyor.
 Dosya, önizleme onayından sonra yeni kayıtlar olarak içe aktarılıyor.

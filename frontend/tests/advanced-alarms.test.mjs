@@ -504,10 +504,11 @@ test('pagination visits all mixed symbols without silent truncation or unbounded
 function serverPanelHarness({ allowed = true, listRows = [mixedList], quotes = {}, failed = false } = {}) {
   const states = [], queries = [], requests = [], streams = [], selections = [];
   let cursor = 0, tree;
-  const hooks = { useEffect() {}, useMemo(fn) { return fn(); }, useState(initial) { const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial; return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }]; } };
+  const hooks = { useRef(value) { return {current:value} }, useEffect() {}, useMemo(fn) { return fn(); }, useState(initial) { const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial; return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }]; } };
   const panel = load('../src/components/charts/server-watchlist-panel.tsx', {
     react: { ...React, ...hooks }, 'react/jsx-runtime': jsxRuntime, 'next/link': { default: 'a' },
-    '@tanstack/react-query': { useQuery(options) { queries.push(options); return { data: { watchlists: listRows }, isLoading: false, refetch() {} }; } },
+    'lucide-react': new Proxy({}, {get: () => 'test-icon'}), './watchlist-editor': {WatchlistEditor:'editor'},
+    '@tanstack/react-query': { useQueryClient() { return {} }, useQuery(options) { queries.push(options); return { data: { watchlists: listRows }, isLoading: false, refetch() {} }; } },
     '@/lib/api/advanced-alarms-api': { fetchServerWatchlists() { throw new Error('Unexpected automatic execution'); } },
     '@/lib/hooks/use-market-snapshot': { useMarketSnapshot(symbols) {
       queries.push({ enabled: symbols.length > 0, queryFn({ signal }) { requests.push({ symbols, signal }); } });
@@ -516,8 +517,8 @@ function serverPanelHarness({ allowed = true, listRows = [mixedList], quotes = {
     '@/lib/hooks/use-binance-ticker': { useBinanceTickerFeed(symbols, options) { streams.push({ symbols: plain(symbols), options }); return { prices: {}, receivedAtBySymbol: {}, status: 'connecting', reconnect() {} }; } },
     '@/lib/hooks/use-session': { useSession: () => allowed ? { user: { username: 'admin', is_admin: true }, expiresAt: 1000 } : null },
     '@/lib/server-watchlists': listHelpers, '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
-  });
-  function render() { cursor = 0; tree = panel.ServerWatchlistPanel({ symbol: 'THYAO', market: 'BIST', onSelect: (...args) => selections.push(args) }); }
+  }, { URL, window: { location:{href:'https://example.test/chart'}, localStorage:{setItem(){}} } });
+  function render() { cursor = 0; tree = panel.ServerWatchlistPanel({ catalogs: {bist:['THYAO','DMLKT'],crypto:['BTCUSDT']}, symbol: 'THYAO', market: 'BIST', onSelect: (...args) => selections.push(args) }); }
   render();
   return { render, queries, requests, streams, selections, elements: () => allElements(tree), text: () => text(tree) };
 }
@@ -535,6 +536,8 @@ test('chart server panel queries only the visible page and links the selected se
   query = view.queries.at(-1); await query.queryFn({ signal });
   assert.equal(view.requests[1].symbols.length, 11);
   assert.equal(view.requests[1].symbols[0], 'B50.IS');
+  assert.ok(!view.elements().some(e => e.type === 'a' && e.props.href === listHelpers.serverWatchlistHref(list.id)));
+  view.elements().find(e => e.props.title === 'Liste işlemleri').props.onClick(); view.render();
   assert.ok(view.elements().some(e => e.type === 'a' && e.props.href === listHelpers.serverWatchlistHref(list.id)));
   view.elements().find(e => e.type === 'button' && e.props.title?.startsWith('B50 ·')).props.onClick();
   assert.deepEqual(view.selections, [['B50', 'BIST']]);
@@ -563,7 +566,7 @@ test('adding a fetched universe is explicit and draft-only; empty or failed resp
   const local = { id: 'old', name: 'Liste', rows: [{ kind: 'symbol', rawSymbol: 'THYAO', marketType: 'BIST' }, { kind: 'symbol', rawSymbol: 'BTCUSDT', marketType: 'Kripto' }] };
   const view = harness({ localLists: [local], searchParams: '?watchlist=old', symbolLoader: async name => ({ symbols: name === 'fetchBistSymbols' ? ['THYAO', 'GARAN'] : ['BTCUSDT', 'ETHUSDT'] }) });
   assert.equal(view.requests.length, 0);
-  await view.elements().find(e => e.type === 'button' && text(e) === 'BIST hisselerini ekle').props.onClick(); view.render();
+  await view.elements().find(e => e.type === 'button' && text(e) === 'BIST kataloğunu ekle').props.onClick(); view.render();
   assert.equal(view.elements().find(e => e.type === 'alarm-symbol-picker' && e.props.market === 'BIST').props.value, 'THYAO, GARAN');
   await view.elements().find(e => e.type === 'button' && text(e) === 'Binance USDT çiftlerini ekle').props.onClick(); view.render();
   assert.ok(view.elements().some(e => e.type === 'alarm-symbol-picker' && e.props.market === 'Kripto' && e.props.value === 'BTCUSDT, ETHUSDT'));
@@ -571,7 +574,7 @@ test('adding a fetched universe is explicit and draft-only; empty or failed resp
   assert.match(view.text(), /anlık bir liste kopyası/);
   for (const loader of [async () => ({ symbols: [] }), async () => { throw new Error('private provider message'); }]) {
     const failed = harness({ localLists: [local], searchParams: '?watchlist=old', symbolLoader: loader });
-    await failed.elements().find(e => e.type === 'button' && text(e) === 'BIST hisselerini ekle').props.onClick(); failed.render();
+    await failed.elements().find(e => e.type === 'button' && text(e) === 'BIST kataloğunu ekle').props.onClick(); failed.render();
     assert.equal(failed.elements().find(e => e.type === 'alarm-symbol-picker' && e.props.market === 'BIST').props.value, 'THYAO');
     assert.match(failed.text(), /Mevcut girişler korundu/);
     assert.doesNotMatch(failed.text(), /private provider message/);
@@ -633,4 +636,32 @@ test('mixed source notice distinguishes ordinary technical operands on either si
   assert.equal(form.hasMixedCustomTechnical(pair({ ...custom, indicator: 'smi_votes' })), false);
   assert.equal(form.hasMixedCustomTechnical(pair({ field: 'rsi' })), true);
   assert.equal(form.hasMixedCustomTechnical({ op: 'and', children: [pair(1), { op: 'gte', left: { field: 'close' }, right: 100 }] }), true);
+});
+
+test('compact list searches all members, opens the 632-symbol catalogue separately and keeps edits explicit', () => {
+  const symbols = Array.from({length: 60}, (_,i) => ({symbol:'Z'+i,market_type:'BIST'}));
+  const view = serverPanelHarness({listRows:[{...mixedList,symbols}]});
+  const click = title => {view.elements().find(e => e.props.title === title).props.onClick();view.render()};
+  click('Listede ara');
+  view.elements().find(e => e.type === 'input').props.onChange({target:{value:'z59'}});view.render();
+  assert.match(view.text(), /Z59/);
+  assert.doesNotMatch(view.text(), /Z12/);
+  click('Liste seç');
+  view.elements().find(e => e.type === 'button' && text(e).includes('BIST Tüm')).props.onClick();view.render();
+  assert.match(view.text(), /DMLKT/);
+  assert.doesNotMatch(view.text(), /Z59/);
+  click('Liste işlemleri');
+  assert.ok(!view.elements().some(e => e.props.href === listHelpers.serverWatchlistHref(mixedList.id)));
+  assert.equal(symbols.length,60);
+});
+
+test('watchlist amount and import guard against unknown prices, duplicate and malformed members', () => {
+  assert.equal(listHelpers.absoluteChange(110,10),10);
+  assert.equal(listHelpers.absoluteChange(90,-10),-10);
+  assert.equal(listHelpers.absoluteChange(12,null),null);
+  assert.equal(listHelpers.absoluteChange(0,-100),null);
+  const file = symbols => JSON.stringify({name:'Test',version:1,revision:9,id:'private',symbols});
+  const row = {market_type:'BIST', symbol:'DMLKT'};
+  assert.deepEqual(plain(listHelpers.listFile(file([row]))),{name:'Test',symbols:[row]});
+  for (const invalid of [[], [row,row], [{...row, market_type:'Kripto'}], [null]]) assert.throws(()=>listHelpers.listFile(file(invalid)));
 });

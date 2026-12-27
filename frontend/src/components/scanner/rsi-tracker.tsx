@@ -533,7 +533,7 @@ export function RsiTracker() {
 
         <div className="relative max-h-[min(64vh,42rem)] min-h-48 overflow-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground" role="region" aria-label="Semboller ve RSI zaman dilimleri tablosu" tabIndex={0}>
             <table className="w-full border-separate border-spacing-0 text-xs">
-                <caption className="sr-only">{market === "BIST" ? "BIST hisseleri" : "Binance USDT çiftleri"}. Fiyat ve {shownColumns.length} RSI zaman dilimi.</caption>
+                <caption className="sr-only">{market === "BIST" ? "BIST sembolleri" : "Binance USDT çiftleri"}. Fiyat ve {shownColumns.length} RSI zaman dilimi.</caption>
                 <colgroup span={3} />
                 {columnGroups.map(group => <colgroup key={group} span={shownColumns.filter(item => item.group === group).length} />)}
                 <thead className="sticky top-0 z-20 bg-raised">

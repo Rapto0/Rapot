@@ -1,5 +1,25 @@
 # Rapot Dashboard 📈
 
+**27 Aralık · Grafik izleme paneli**
+
+- Başlıktan kişisel sunucu listesi, BIST Tüm veya Kripto USDT seçilir.
+  Son seçim kullanıcıya göre bu cihazda tutulur. Arama ve sembol sıralama
+  bütün listeye uygulanır. Fiyat istekleri görünen 50 üyeyle sınırlıdır.
+- Satırdaki tutar değişimi BIST için yüzde değişimden önceki kapanışa göre
+  hesaplanır. Kriptoda Binance 24 saatlik farkı kullanılır. Alt çubuk ortak
+  veri zamanını, sarı nokta farklı tarihli veya bekleyen veriyi gösterir.
+  Satır üzerine gelince ayrıntılar açılır.
+- Kişisel listede **+** ile üyeler düzenlenir. Kaydetmeden üyelik değişmez.
+  Bağlı liste alarmları da kaydedilen üyeleri kullanır. Hazır katalogları
+  değiştirmek için üç noktadan **Kopyasını oluştur** seçilir.
+- Üç nokta menüsünde alarm, yeniden adlandırma, yeni liste, JSON indirme
+  ve içe aktarma vardır. JSON sürüm 1 yalnız adı ve üyeleri taşır, yeni liste
+  oluşturur. **Bu cihazdaki listeler** eski notları ve yerel alarmları açar.
+  Tarayıcı içerikleri kendiliğinden sunucuya yüklenmez.
+- DMLKT bir gayrimenkul sertifikasıdır. Grafik ve Takipçi kataloğu 632 kod,
+  otomatik hisse alarm evreni 631 pay içerir. CSV arşivi geçmiş sağlar.
+  Son fiyatın tarihini kontrol edin. Gün içi verinin bulunması garanti edilmez.
+
 **12 Aralık · Tam evren taraması.** `/scanner` içinde **Tam evren taraması**
 görünümünü açın. Piyasayı, sıralamayı ve isteğe bağlı koşulları seçip
 **Tara** düğmesine basın. Filtreler ve sayfalama sunucuda çalışır. Her sütun

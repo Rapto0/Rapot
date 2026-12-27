@@ -85,7 +85,7 @@ export function SymbolSearch() {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-          {market === "BIST" ? "BIST hisse sembolü" : "Kripto işlem çifti"} yazın. Örnek: {example}.
+          {market === "BIST" ? "BIST sembolü" : "Kripto işlem çifti"} yazın. Örnek: {example}.
         </p>
         <div className="flex flex-wrap items-center gap-1" aria-label="Hızlı sembol seçimi">
           {QUICK_SYMBOLS[market].map((preset) => (

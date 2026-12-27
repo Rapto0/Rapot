@@ -27,7 +27,7 @@ class NativeMarketProvider:
         self._loop = loop
         self._clients: dict[threading.Thread, Any] = {}
         self._clients_lock = threading.Lock()
-        self._share_universe = share_universe()
+        self._share_universe = share_universe(equities_only=True)
         self._share_symbols = frozenset(self._share_universe.symbols)
 
     @staticmethod

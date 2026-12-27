@@ -217,16 +217,17 @@ async def test_worker_applies_pack_without_any_http_view_and_loads_it_before_sta
     assert parent.state.rsi_tracker_history is None
 
 
+@pytest.mark.parametrize("symbol", ["THYAO", "DMLKT"])
 def test_private_tracker_route_includes_closed_result_only_on_authenticated_read(
-    tmp_path, monkeypatch, api_auth_users
+    tmp_path, monkeypatch, api_auth_users, symbol
 ):
     monkeypatch.setattr(history, "time", lambda: NOW)
     app = FastAPI()
     app.add_middleware(PrivateDataAccessMiddleware)
     app.include_router(router)
-    members = history.pilot_members("BIST:THYAO")
+    members = history.pilot_members(f"BIST:{symbol}")
     cache = history.TrackerHistory(tmp_path, SOURCE, members)
-    pack(cache.inbox, [series()])
+    pack(cache.inbox, [series(symbol)])
     cache.refresh()
     cache.inbox.unlink()
     reopened = history.TrackerHistory(tmp_path, SOURCE, members)
@@ -243,7 +244,7 @@ def test_private_tracker_route_includes_closed_result_only_on_authenticated_read
     body = {
         "view": "tracker-history-test",
         "market": "BIST",
-        "symbols": ["THYAO"],
+        "symbols": [symbol],
         "periods": ["1D"],
     }
     route = "/market/rsi-tracker"
@@ -254,14 +255,14 @@ def test_private_tracker_route_includes_closed_result_only_on_authenticated_read
         )
         response = client.post(route, json=body)
         assert response.status_code == 200 and "no-store" in response.headers["Cache-Control"]
-        assert response.json()["rows"]["THYAO"]["cells"]["1D"]["last"]["source"] == SOURCE
+        assert response.json()["rows"][symbol]["cells"]["1D"]["last"]["source"] == SOURCE
 
 
 def test_full_bist_scope_accepts_all_sixteen_close_series_in_bounded_batches(tmp_path, monkeypatch):
     monkeypatch.setattr(history, "time", lambda: NOW)
     symbols = share_universe().symbols
     members = history.pilot_members("BIST:*")
-    assert len(members) == 631
+    assert len(members) == 632 and ("BIST", "DMLKT") in members
     worker = history.TrackerHistory(tmp_path, SOURCE, members)
     for revision, start in enumerate(range(0, len(symbols), 25), 1):
         pack(
@@ -277,7 +278,7 @@ def test_full_bist_scope_accepts_all_sixteen_close_series_in_bounded_batches(tmp
     restored = history.TrackerHistory(tmp_path, SOURCE, members)
     restored.load()
     assert restored._revision == 26
-    assert len(restored.ranking("BIST", set(NATIVE_TIMEFRAMES), NOW)) == 631 * 16
+    assert len(restored.ranking("BIST", set(NATIVE_TIMEFRAMES), NOW)) == 632 * 16
     assert restored.path.stat().st_size < 2 * 1024 * 1024
     snapshot = restored.enrich(empty_snapshot([symbols[-1]], NATIVE_TIMEFRAMES, now=NOW), "BIST")
     assert (
