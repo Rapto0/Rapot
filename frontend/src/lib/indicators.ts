@@ -753,7 +753,30 @@ export interface IndicatorMeta {
     paramSchema?: IndicatorParamSchema[]
 }
 
+function priceOverlay(id: string, name: string, shortName: string, period = 20, multiplier?: number): IndicatorMeta {
+    const defaultParams: Record<string, number> = { period }
+    const paramSchema: IndicatorParamSchema[] = [{ key: "period", label: "Periyot", min: 2, max: 500, step: 1 }]
+    if (multiplier) {
+        defaultParams.multiplier = multiplier
+        paramSchema.push({ key: "multiplier", label: "Çarpan", min: 0.1, max: 10, step: 0.1 })
+    }
+    return { id, name, shortName, category: "trend", isOverlay: true,
+        description: id === "vwap" ? "Hareketli VWAP · Hacimli mumlar gerekir" : "Fiyat grafiği", defaultParams, paramSchema }
+}
+
 export const AVAILABLE_INDICATORS: IndicatorMeta[] = [
+    priceOverlay("ema", "Üstel Hareketli Ortalama", "EMA"),
+    priceOverlay("sma", "Basit Hareketli Ortalama", "SMA"),
+    priceOverlay("wma", "Ağırlıklı Hareketli Ortalama", "WMA"),
+    priceOverlay("vwap", "Hacim Ağırlıklı Ortalama Fiyat", "VWAP"),
+    priceOverlay("bb", "Bollinger Bantları", "BB", 20, 2),
+    priceOverlay("keltner", "Keltner Kanalı", "KC", 20, 2),
+    priceOverlay("supertrend", "SuperTrend", "SuperTrend", 10, 3),
+    { id: "sar", name: "Parabolic SAR", shortName: "SAR", description: "Parabolik dur ve dön", category: "trend",
+        isOverlay: true, defaultParams: { step: 0.02, maximum: 0.2 }, paramSchema: [
+            { key: "step", label: "Adım", min: 0.001, max: 0.1, step: 0.001 },
+            { key: "maximum", label: "Üst sınır", min: 0.1, max: 1, step: 0.01 },
+        ] },
     {
         id: 'rsi',
         name: 'Relative Strength Index',

@@ -658,7 +658,7 @@
           "key": "tf7",
           "label": "TF",
           "type": "timeframe",
-          "default": "7D",
+          "default": "1W",
           "group": "07 • ZAMAN DİLİMİ 7"
         },
         {

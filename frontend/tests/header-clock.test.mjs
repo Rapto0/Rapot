@@ -19,8 +19,9 @@ function loadHeader(hooks, globals) {
     react: hooks, 'react/jsx-runtime': jsxRuntime, 'lucide-react': icons,
     'next/link': { default: ({ children, ...props }) => React.createElement('a', props, children) },
     'next/navigation': { usePathname: () => '/' },
+    './quick-search': { QuickSearch: () => null, AlarmCount: () => null },
     './navigation': { pageName: () => 'Ana Sayfa' },
-    '@/lib/bist-session': { bistSessionLabel: () => 'BIST planlı seans açık · 09:40–18:10' },
+    '@/lib/bist-session': { bistSessionLabel: () => 'Planlı seans saatleri' },
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/lib/hooks/use-health': { useApiHealth: () => ({ apiState: 'loading' }) },
     '@/components/auth/session-controls': { SessionControls: () => null },
@@ -110,10 +111,11 @@ test('mounted Header initializes both date/time immediately, ticks each second a
   effects = [];
   function expectedClock() {
     const date = new Date(now);
-    return `${date.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' })}|${
-      date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+    return `${date.toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: 'short', year: 'numeric' })}|${
+      date.toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
   }
   assert.equal(clockText(rerender()), expectedClock());
+  assert.match(rerender(), /text-profit/);
   assert.equal(timers.size, 1);
   assert.equal(timers.get(1).delay, 1_000);
   now = '2026-09-11T00:00:03Z';

@@ -12,6 +12,7 @@ function health(allowed, response = {}) {
     '@/lib/hooks/use-session': { useSession: () => allowed ? { user: { username: 'admin', is_admin: true }, expiresAt: 123 } : null },
     '@tanstack/react-query': { useQuery: options => {
       queries.push(options);
+      if (options.queryKey[0] === "ops-telemetry") return { data: { ram_available_mb: 123, providers: [{name: "Binance", latency_ms: 42, status:"Açık", quota:"3/10"}] } };
       return { data: { entries: [], nextCursor: null }, ...response };
     } },
     '@/lib/api/client': { fetchLogPage: options => requests.push(options) },
@@ -25,13 +26,17 @@ function health(allowed, response = {}) {
 
 test('health exposes data availability and user alarm runtime without any scan query or history', async () => {
   const h = health(true);
-  assert.match(h.html, /Veri kaynağı yapılandırılmadı/);
+  assert.match(h.html, /gecikmeli grafik ve son kapanışlar/);
   assert.match(h.html, /Binance/);
-  assert.equal(h.queries.length, 1);
+  assert.match(h.html, /42 ms/);
+  assert.match(h.html, /123 MB/);
+  assert.match(h.html, /3\/10/);
+  assert.equal(h.queries.length, 2);
+  assert.equal(h.queries[0].queryKey[0], "ops-telemetry");
   assert.match(h.html, /Sunucu alarm motoru/); assert.match(h.html, /Telegram yalnız kendi alarmınızda/);
   assert.doesNotMatch(h.html, /Tarama geçmişi|Tarama arşivi|COMBO|HUNTER|Sinyal/);
   const signal = new AbortController().signal;
-  await h.queries[0].queryFn({ signal });
+  await h.queries[1].queryFn({ signal });
   assert.equal(h.requests[0].limit, 120);
   assert.equal(h.requests[0].signal, signal);
   assert.ok(h.queries.every(q => q.refetchIntervalInBackground === false));

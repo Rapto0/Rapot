@@ -1,5 +1,21 @@
 # Rapot Dashboard 📈
 
+**28 Aralık · Piyasa ekranları ve kişisel ayarlar**
+
+- RSI Snapshot yedinci satırında haftalık 1W kullanılır. BIST grafiği,
+  tarama ve gösterge önizlemesi gecikmeli veriyi veya tarihli kapanışı
+  kullanır. BIST simülasyonu bildirim üretmez. COMBO ve HUNTER hesabında
+  en çok 52 mum işlenir. Diğer koşullarda sonuç penceresi 200 mumdur.
+- Grafik türü, hacim ve ölçek seçenekleri, gösterge katmanları, çizim
+  favorileri ve hızlı alarm grafik üzerindedir. Takipçi çekmecesinde
+  mini grafik ve liste işlemleri bulunur. Sembol ve periyot adresle eşleşir.
+- Ayarlar sayfası çizim JSON yedeğini kullanıcı adına göre ayırır. Eski
+  cihaz kayıtları kullanıcı seçimiyle kopyalanır. Araştırma şablonu silme
+  işleminde sürüm ve kullanıcı kontrol edilir.
+- Yönetici sağlık bilgileri `/ops/telemetry` üzerinden gelir. İşlemci
+  kullanımı iki örnek arasında hesaplanır. Yeni WebSocket bağlantısı
+  yeni bilet gerektirir. Biletin bellekte saklanması tek API süreci içindir.
+
 **27 Aralık · Grafik izleme paneli**
 
 - Başlıktan kişisel sunucu listesi, BIST Tüm veya Kripto USDT seçilir.

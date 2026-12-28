@@ -1,6 +1,12 @@
 ﻿"use client"
 
 import { useEffect, useEffectEvent, useRef, useState, useCallback, useMemo } from "react"
+import { readTerminalPreferences } from "@/lib/terminal-preferences"
+import { usePriceTitle } from "@/lib/hooks/use-price-title"
+import { chartLinkTimeframe } from "@/lib/chart-route"
+import { heikinAshi } from "@/lib/chart-studies"
+import { chartKinds, chartLayers, createPriceSeries, type ChartStyle } from "./chart-layers"
+import { QuickPriceAlarm } from "./quick-price-alarm"
 import dynamic from "next/dynamic"
 import { useQuery } from "@tanstack/react-query"
 import type { IChartApi, ISeriesApi, LogicalRange, Time } from "lightweight-charts"
@@ -98,7 +104,7 @@ const EMPTY_CANDLES: Candle[] = []
 const EMPTY_SYMBOLS: readonly string[] = []
 type TimedPriceBar = PriceBar & { openAt: number }
 const EMPTY_WORKER_RESULT: WorkerComputationState = {
-    requestId: 0, computeMs: 0, panes: {}, overlays: { combo: [], hunter: [] },
+    requestId: 0, computeMs: 0, studies: {}, panes: {}, overlays: { combo: [], hunter: [] },
 }
 
 interface ChartPageProps {
@@ -163,7 +169,47 @@ export function AdvancedChartPage({
     const [hoveredUnixTime, setHoveredUnixTime] = useState<number | null>(null)
 
     // Chart ready state
-    const [chartReady, setChartReady] = useState(false)
+    const [chartReady, setChartReady] = useState<ReturnType<typeof chartLayers> | null>(null)
+    const [style, setStyle] = useState<ChartStyle>({ kind: "candle", mode: 0, volume: true })
+    const [styleReady, setStyleReady] = useState(false)
+    const [draftColor, setDraftColor] = useState("#38bdf8")
+    const axisPrice = useRef<number | null>(null)
+    const axisButton = useRef<HTMLButtonElement>(null)
+    const [alarm, setAlarm] = useState<{ scope: string; price: number } | null>(null)
+    const { kind, mode, volume } = style
+
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search)
+        const prefs = readTerminalPreferences()
+        const market = !params.has("market") && !params.has("symbol") ? prefs.market : initialMarket
+        if (!params.has("market") && !params.has("symbol")) {
+            setMarketType(market)
+            setSymbol(market === "Kripto" ? "BTCUSDT" : "THYAO")
+        }
+        setTimeframe(chartLinkTimeframe(params.get("tf") ?? params.get("timeframe") ?? prefs.timeframe, market) ?? "1d")
+        try {
+            const saved = JSON.parse(localStorage.getItem("rapot.chart.style.v1") || "null")
+            if (saved && Object.hasOwn(chartKinds, saved.kind) && [0, 1, 2].includes(saved.mode)) {
+                setStyle({ kind: saved.kind, mode: saved.mode, volume: saved.volume !== false })
+            }
+        } catch { /* A blocked storage area must not disable chart controls. */ }
+        setStyleReady(true)
+    // Preferences are defaults for a new workspace, not navigation overrides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+    useEffect(() => {
+        if (!styleReady) return
+        try { localStorage.setItem("rapot.chart.style.v1", JSON.stringify(style)) } catch { /* memory only */ }
+    }, [styleReady, style])
+    useEffect(() => {
+        if (!styleReady || window.location.pathname !== "/chart") return
+        const url = new URL(window.location.href)
+        url.searchParams.set("symbol", symbol)
+        url.searchParams.set("market", marketType)
+        url.searchParams.set("tf", timeframe)
+        url.searchParams.delete("timeframe")
+        if (url.href !== window.location.href) window.history.replaceState(null, "", url)
+    }, [styleReady, symbol, marketType, timeframe])
 
     // Crosshair data
     const [crosshairData, setCrosshairData] = useState<{
@@ -185,6 +231,7 @@ export function AdvancedChartPage({
     const lastCrosshairUnixRef = useRef<number | null>(null)
     const activeToolRef = useRef<'none' | 'drawing'>('none')
     const lastMarkersHashRef = useRef<string>("")
+    const styleRange = useRef<{ scope: string; range: LogicalRange } | null>(null)
     const plottedPriceRef = useRef<{
         series: ISeriesApi<"Candlestick">; scope: string; timeframe: string; bars: TimedPriceBar[]; volumes: Map<number, number | null>
     } | null>(null)
@@ -408,18 +455,18 @@ export function AdvancedChartPage({
                 return
             }
 
-            const restoredIndicators: ActiveIndicator[] = parsedState
+            const restoredIndicators: ActiveIndicator[] = parsedState.slice(0, 24)
                 .map((entry): ActiveIndicator | null => {
                     if (!entry || typeof entry !== "object") {
                         return null
                     }
 
                     const candidate = entry as Partial<PersistedActiveIndicator>
-                    if (typeof candidate.id !== "string") {
+                    if (typeof candidate.id !== "string" || !/^[a-z]+(?::[0-9]+)?$/.test(candidate.id)) {
                         return null
                     }
 
-                    const meta = AVAILABLE_INDICATORS.find((indicator) => indicator.id === candidate.id)
+                    const meta = AVAILABLE_INDICATORS.find((indicator) => indicator.id === candidate.id?.split(":")[0])
                     if (!meta) {
                         return null
                     }
@@ -427,14 +474,16 @@ export function AdvancedChartPage({
                     const params: Record<string, number> = { ...meta.defaultParams }
                     if (candidate.params && typeof candidate.params === "object") {
                         for (const [key, value] of Object.entries(candidate.params as Record<string, unknown>)) {
-                            if (typeof value === "number" && Number.isFinite(value)) {
-                                params[key] = value
+                            const schema = meta.paramSchema?.find(item => item.key === key)
+                            if (schema && typeof value === "number" && Number.isFinite(value)) {
+                                params[key] = Math.min(schema.max, Math.max(schema.min, (schema.step ?? 1) >= 1 ? Math.round(value) : value))
                             }
                         }
                     }
 
                     return {
                         id: candidate.id,
+                        color: /^#[a-f0-9]{6}$/i.test(candidate.color || "") ? candidate.color : undefined,
                         meta,
                         params,
                         visible: candidate.visible !== false,
@@ -460,6 +509,7 @@ export function AdvancedChartPage({
         try {
             const stateToPersist: PersistedActiveIndicator[] = activeIndicators.map((indicator) => ({
                 id: indicator.id,
+                color: indicator.color,
                 params: indicator.params,
                 visible: indicator.visible,
             }))
@@ -595,7 +645,7 @@ export function AdvancedChartPage({
 
     const markerIndicatorSignature = useMemo(() => {
         const tracked = activeIndicators
-            .filter((indicator) => indicator.id === "combo" || indicator.id === "hunter")
+            .filter((indicator) => indicator.meta.id === "combo" || indicator.meta.id === "hunter")
             .map((indicator) => {
                 const params = Object.entries(indicator.params)
                     .sort(([a], [b]) => a.localeCompare(b))
@@ -610,7 +660,8 @@ export function AdvancedChartPage({
     const workerIndicators = useMemo<WorkerIndicatorDescriptor[]>(() => (
         activeIndicators
             .map((indicator) => ({
-                id: indicator.id,
+                id: indicator.meta.id,
+                instance: indicator.id,
                 params: indicator.params,
                 visible: indicator.visible,
                 isOverlay: indicator.meta.isOverlay,
@@ -669,6 +720,7 @@ export function AdvancedChartPage({
                 requestId: message.requestId,
                 computeMs: message.computeMs,
                 panes: message.panes,
+                studies: message.studies,
                 overlays: message.overlays,
             })
             logPerf("indicator-worker", {
@@ -744,6 +796,11 @@ export function AdvancedChartPage({
     const priceChangePercent = priceChange != null && prevPrice
         ? (priceChange / prevPrice) * 100 : lastBistPrice?.change
 
+    const ticker = !isBist ? cryptoPrices[cryptoSymbol] : null
+    const hasVolume = useMemo(() => candles.some(c => c.volume != null && Number.isFinite(c.volume)), [candles])
+    const showVolume = volume && hasVolume
+    usePriceTitle(symbol, livePrice, ticker?.change ?? priceChangePercent)
+
     // OHLCV display data
     const currentCrosshair = crosshairData?.scope === chartScope ? crosshairData : null
     const displayOHLCV = currentCrosshair ?? candles.at(-1)
@@ -766,9 +823,9 @@ export function AdvancedChartPage({
         showMainTimeScaleRef.current = showMainTimeScale
         chartInstance.current?.applyOptions({
             timeScale: { visible: showMainTimeScale },
-            rightPriceScale: { scaleMargins: { top: 0.05, bottom: showMainTimeScale ? 0.05 : 0.2 } },
+            rightPriceScale: { scaleMargins: { top: 0.05, bottom: showVolume ? 0.23 : showMainTimeScale ? 0.05 : 0.2 } },
         })
-    }, [showMainTimeScale])
+    }, [showMainTimeScale, showVolume, chartReady])
 
     useEffect(() => {
         timeFormattersRef.current = timeFormatters
@@ -785,7 +842,8 @@ export function AdvancedChartPage({
         let disposed = false
         let cleanup: (() => void) | undefined
 
-        import("lightweight-charts").then(({ createChart, ColorType, CrosshairMode, CandlestickSeries }) => {
+        import("lightweight-charts").then(library => {
+            const { createChart, ColorType, CrosshairMode } = library
             if (disposed) return
             const chart = createChart(container, {
                 layout: {
@@ -849,15 +907,7 @@ export function AdvancedChartPage({
                 },
             })
 
-            // Candlestick series
-            const candlestickSeries = chart.addSeries(CandlestickSeries, {
-                upColor: chartColors.bullish,
-                downColor: chartColors.bearish,
-                borderDownColor: chartColors.bearish,
-                borderUpColor: chartColors.bullish,
-                wickDownColor: chartColors.bearish,
-                wickUpColor: chartColors.bullish,
-            })
+            const candlestickSeries = createPriceSeries(chart, library, kind)
 
             // Crosshair move handler
             chart.subscribeCrosshairMove((param) => {
@@ -866,6 +916,11 @@ export function AdvancedChartPage({
                     return
                 }
 
+                if (param.point && param.sourceEvent) {
+                    const price = candlestickSeries.coordinateToPrice(param.point.y)
+                    axisPrice.current = price && price > 0 ? price : null
+                    if (axisButton.current) axisButton.current.style.top = Math.max(0, Math.min(container.clientHeight - 32, param.point.y - 14)) + "px"
+                }
                 const hoverUnix = normalizeHorzTimeToUnix(param.time)
                 if (param.sourceEvent) cursor.publish(1, hoverUnix)
 
@@ -884,8 +939,8 @@ export function AdvancedChartPage({
                 lastCrosshairUnixRef.current = hoverUnix
                 setHoveredUnixTime((prev) => (prev === hoverUnix ? prev : hoverUnix))
 
-                const candleData = param.seriesData.get(candlestickSeries)
                 const plotted = plottedPriceRef.current
+                const candleData = plotted ? candleAtCursor(plotted.bars, hoverUnix, plotted.timeframe) : null
                 if (plotted && candleData && 'open' in candleData) {
                     setCrosshairData({
                         scope: plotted.scope,
@@ -903,7 +958,7 @@ export function AdvancedChartPage({
 
             chartInstance.current = chart
             seriesInstance.current = candlestickSeries
-            setChartReady(true)
+            setChartReady(chartLayers(chart, library))
 
             const leave = () => cursor.publish(1, null)
             container.addEventListener("pointerleave", leave)
@@ -956,6 +1011,9 @@ export function AdvancedChartPage({
                     }
                     markersInstance.current = null
                 }
+                const range = chart.timeScale().getVisibleLogicalRange()
+                if (range && plottedPriceRef.current) styleRange.current = { scope: plottedPriceRef.current.scope, range }
+                setChartReady(null)
                 chart.remove()
                 chartInstance.current = null
                 seriesInstance.current = null
@@ -966,7 +1024,7 @@ export function AdvancedChartPage({
             disposed = true
             cleanup?.()
         }
-    }, [cursor, requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
+    }, [cursor, kind, requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
 
     // Paint prices independently of marker and indicator preparation.
     const paintingPrices = useRef(false)
@@ -982,14 +1040,18 @@ export function AdvancedChartPage({
             markersInstance.current?.detach()
             markersInstance.current = null
             lastMarkersHashRef.current = ""
+            axisPrice.current = null
             lastCrosshairUnixRef.current = null
         }
-        const bars: TimedPriceBar[] = candles.map(({ time, open, high, low, close }) => ({
+        const raw: TimedPriceBar[] = candles.map(({ time, open, high, low, close }) => ({
             time: formatTime(time) as Time, openAt: candleOpen(time) / 1000, open, high, low, close,
         }))
+        const bars = kind === "heikin" ? heikinAshi(raw) : kind === "line" || kind === "area" ? raw.map(bar => ({ ...bar, value: bar.close })) : raw
         paintingPrices.current = true
         try { paintPriceBars(series, chart.timeScale(), previous?.bars ?? [], bars, sameSelection) }
         finally { paintingPrices.current = false }
+        if (styleRange.current?.scope === chartScope && bars.length) chart.timeScale().setVisibleLogicalRange(styleRange.current.range)
+        styleRange.current = null
         plottedPriceRef.current = { series, scope: chartScope, timeframe, bars,
             volumes: new Map(candles.map(candle => [candleOpen(candle.time) / 1000, candle.volume])) }
         syncIndicatorPanesToMainRange()
@@ -998,7 +1060,33 @@ export function AdvancedChartPage({
             ms: Number((performance.now() - updateStart).toFixed(2)),
             candles: bars.length,
         })
-    }, [chartReady, chartScope, candles, cursor, timeframe, logPerf, requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
+    }, [chartReady, chartScope, candles, cursor, timeframe, kind, logPerf, requestOverlayProjectionRefresh, syncIndicatorPanesToMainRange])
+
+    useEffect(() => {
+        if (chartInstance.current) chartReady?.paintVolume(candles, showVolume)
+    }, [chartReady, candles, showVolume])
+    useEffect(() => {
+        if (chartInstance.current) chartReady?.paintStudies(visibleOverlayIndicators, workerComputationState.studies)
+    }, [chartReady, visibleOverlayIndicators, workerComputationState.studies])
+    useEffect(() => {
+        chartInstance.current?.priceScale("right").applyOptions({ mode, autoScale: true })
+        requestOverlayProjectionRefresh()
+    }, [mode, chartReady, chartScope, requestOverlayProjectionRefresh])
+
+    const onPaneCursor = useCallback((time: number | null) => {
+        const plot = plottedPriceRef.current
+        const bar = plot && time !== null ? candleAtCursor(plot.bars, time, plot.timeframe) : null
+        if (plot && bar) {
+            chartInstance.current?.setCrosshairPosition(bar.close, bar.time, plot.series)
+            setCrosshairData({ ...bar, scope: plot.scope, volume: plot.volumes.get(bar.openAt) ?? null })
+        } else {
+            chartInstance.current?.clearCrosshairPosition()
+            setCrosshairData(null)
+        }
+        lastCrosshairUnixRef.current = time
+        setHoveredUnixTime(time)
+        cursor.publish(1, time)
+    }, [cursor])
 
     const requestChartHistory = useEffectEvent(() => { void loadOlder() })
     useEffect(() => {
@@ -1070,15 +1158,17 @@ export function AdvancedChartPage({
                     }
 
                     // Combo overlay markers
-                    const comboIndicator = activeIndicators.find(i => i.id === 'combo' && i.visible)
+                    const comboIndicator = activeIndicators.find(i => i.meta.id === 'combo' && i.visible)
                     if (comboIndicator) {
                         const comboSignals = workerComputationState.overlays.combo
                         comboSignals.forEach((sig) => {
+                            const instance = activeIndicators.find(ind => ind.id === sig.instance && ind.visible)
+                            if (!instance) return
                             markers.push({
                                 time: formatTime(sig.time),
                                 position: sig.signal === 'AL' ? 'belowBar' : 'aboveBar',
                                 shape: sig.signal === 'AL' ? 'arrowUp' : 'arrowDown',
-                                color: sig.signal === 'AL' ? '#00e676' : '#ff5252',
+                                color: instance.color ?? (sig.signal === 'AL' ? '#00e676' : '#ff5252'),
                                 text: sig.signal === 'AL' ? 'DİP' : 'SAT',
                                 size: 2,
                             })
@@ -1086,15 +1176,17 @@ export function AdvancedChartPage({
                     }
 
                     // Hunter overlay markers
-                    const hunterIndicator = activeIndicators.find(i => i.id === 'hunter' && i.visible)
+                    const hunterIndicator = activeIndicators.find(i => i.meta.id === 'hunter' && i.visible)
                     if (hunterIndicator) {
                         const hunterSignals = workerComputationState.overlays.hunter
                         hunterSignals.forEach((sig) => {
+                            const instance = activeIndicators.find(ind => ind.id === sig.instance && ind.visible)
+                            if (!instance) return
                             markers.push({
                                 time: formatTime(sig.time),
                                 position: sig.signal === 'AL' ? 'belowBar' : 'aboveBar',
                                 shape: sig.signal === 'AL' ? 'arrowUp' : 'arrowDown',
-                                color: sig.signal === 'AL' ? '#76ff03' : '#ff1744',
+                                color: instance.color ?? (sig.signal === 'AL' ? '#76ff03' : '#ff1744'),
                                 text: sig.signal === 'AL' ? 'DİP' : 'TEPE',
                                 size: 2,
                             })
@@ -1145,15 +1237,14 @@ export function AdvancedChartPage({
     const addIndicator = useCallback((indicatorId: string) => {
         const meta = AVAILABLE_INDICATORS.find(i => i.id === indicatorId)
         if (!meta) return
-        if (activeIndicators.some(i => i.id === indicatorId)) return
-
-        setActiveIndicators(prev => [...prev, {
-            id: indicatorId,
-            meta,
-            params: { ...meta.defaultParams },
-            visible: true,
-        }])
-    }, [activeIndicators])
+        setActiveIndicators(prev => {
+            if (prev.length >= 24) return prev
+            let id = indicatorId, index = 1
+            while (prev.some(indicator => indicator.id === id)) id = indicatorId + ":" + (++index)
+            const color = ["#38bdf8", "#f59e0b", "#c084fc", "#34d399", "#fb7185"][prev.length % 5]
+            return [...prev, { id, meta, color, params: { ...meta.defaultParams }, visible: true }]
+        })
+    }, [])
 
     // Remove indicator
     const removeIndicator = useCallback((indicatorId: string) => {
@@ -1176,6 +1267,7 @@ export function AdvancedChartPage({
             return
         }
         setEditingIndicatorId(indicatorId)
+        setDraftColor(indicator.color ?? "#38bdf8")
         setDraftIndicatorParams({ ...indicator.params })
     }, [activeIndicators])
 
@@ -1210,11 +1302,12 @@ export function AdvancedChartPage({
             return {
                 ...indicator,
                 params: { ...indicator.meta.defaultParams, ...draftIndicatorParams },
+                color: draftColor,
             }
         }))
         setEditingIndicatorId(null)
         setDraftIndicatorParams({})
-    }, [draftIndicatorParams, editingIndicatorId])
+    }, [draftIndicatorParams, editingIndicatorId, draftColor])
 
     // Symbol selection
     const handleSymbolSelect = (sym: string, market: MarketType) => {
@@ -1778,6 +1871,7 @@ export function AdvancedChartPage({
                 <IndicatorSettingsDialog
                     indicator={editingIndicator}
                     params={draftIndicatorParams}
+                    color={draftColor} onColor={setDraftColor}
                     onClose={closeIndicatorSettings}
                     onChange={updateDraftIndicatorParam}
                     onReset={resetDraftIndicatorParams}
@@ -1785,6 +1879,8 @@ export function AdvancedChartPage({
                 />
             )}
 
+            {isAdmin && alarm?.scope === chartScope && <QuickPriceAlarm symbol={symbol} market={marketType}
+                price={alarm.price} timeframe={timeframe} onClose={() => setAlarm(null)} />}
             <ChartWatchlistDialog
                 dialog={watchlistDialog}
                 onValueChange={(value) =>
@@ -1799,6 +1895,16 @@ export function AdvancedChartPage({
     return (
         <MultiChartWorkspace workspaceRef={workspaceRef} fullscreen={isFullscreen} drawer={drawer} dialogs={dialogs}>
             <ChartTopToolbar
+                chartControls={!reference.external && <>
+                    <select aria-label="Grafik türü" className="h-9 rounded border border-border bg-surface px-2 text-xs"
+                        value={kind} onChange={event => setStyle({ ...style, kind: event.target.value as ChartStyle["kind"] })}>
+                        {Object.entries(chartKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                    <button type="button" className="h-9 rounded border border-border px-2 text-xs aria-pressed:text-primary disabled:opacity-50"
+                        aria-pressed={showVolume} disabled={!hasVolume} onClick={() => setStyle({ ...style, volume: !volume })}>
+                        {hasVolume ? "Hacim · MA20" : "Hacim yok"}
+                    </button>
+                </>}
                 symbol={symbol}
                 marketType={marketType}
                 timeframe={timeframe}
@@ -1816,8 +1922,8 @@ export function AdvancedChartPage({
                 }}
                 quote={reference.external ? {} : {
                     price: livePrice,
-                    change: priceChange,
-                    percentage: priceChangePercent,
+                    change: ticker?.priceChange ?? priceChange,
+                    percentage: ticker?.change ?? priceChangePercent,
                     bist: lastBistPrice ? {
                         title: [lastBistPrice.source, lastBistPrice.message].filter(Boolean).join(" · "),
                         time: lastBistPriceTime,
@@ -1884,6 +1990,15 @@ export function AdvancedChartPage({
                 {!hasChartCandles && !isCandlesFetching && <a className="text-xs text-primary underline" href="https://www.yapikredi.com.tr/yatirimci-kosesi/borsa/hisse-senedi-fiyatlari" target="_blank" rel="noopener noreferrer">15 dk gecikmeli BIST ekranı</a>}
             </div>}
 
+            {ticker && <div className="flex flex-wrap items-center gap-x-4 border-b border-border px-4 py-1 font-mono text-xs tabular-nums">
+                <span className="text-muted-foreground">24 saat · {cryptoFeed.liveBySymbol[cryptoSymbol] ? "Binance" : "Son kayıt"}</span>
+                <span>Değişim %{ticker.change?.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) ?? "—"}</span>
+                <span>Yüksek {ticker.high24h?.toLocaleString("tr-TR", { maximumFractionDigits: 8 }) ?? "—"}</span>
+                <span>Düşük {ticker.low24h?.toLocaleString("tr-TR", { maximumFractionDigits: 8 }) ?? "—"}</span>
+                <span>Hacim {ticker.volume24h?.toLocaleString("tr-TR", { maximumFractionDigits: 4 }) ?? "—"} {symbol.replace(/USDT$/, "")}</span>
+            </div>}
+            {!reference.external && kind === "heikin" && <p className="px-4 py-1 text-xs text-amber-300">Heikin Ashi mumları hesaplanmış değerlerdir. Göstergeler ve alarmlar gerçek fiyatları kullanır.</p>}
+            {!hasVolume && visibleOverlayIndicators.some(ind => ind.meta.id === "vwap") && <p className="px-4 py-1 text-xs text-amber-300">VWAP için hacim verisi gerekli.</p>}
             {/* OHLCV Info Bar */}
             {!reference.external && displayOHLCV && (
                 <div className="flex shrink-0 items-center gap-6 overflow-x-auto px-4 py-2 border-b border-border/30 bg-muted/10">
@@ -1941,13 +2056,31 @@ export function AdvancedChartPage({
                         onToggleIndicator={toggleIndicatorVisibility}
                         onOpenIndicator={openIndicatorSettings}
                         onRemoveIndicator={removeIndicator}
+                        controls={hasChartCandles && <>
+                            <div role="group" aria-label="Fiyat ölçeği" className="absolute bottom-1 right-1 z-[23] flex rounded border border-border bg-card/95 text-xs">
+                                {([1, 2, 0] as const).map(value => <button key={value} aria-pressed={value === mode}
+                                    className="min-h-7 min-w-8 px-1 hover:bg-raised aria-pressed:text-primary"
+                                    onClick={() => {
+                                        setStyle({ ...style, mode: mode === value ? 0 : value })
+                                        chartInstance.current?.priceScale("right").applyOptions({ autoScale: true })
+                                    }}>{["Oto", "Log", "%"][value]}</button>)}
+                            </div>
+                            {isAdmin && activeTool === "none" && <button ref={axisButton}
+                                className="absolute right-[66px] top-1/2 z-[23] grid size-7 place-items-center rounded-full border border-primary/60 bg-card text-lg text-primary hover:bg-raised"
+                                aria-label="Bu fiyata alarm kur" title="+ Bu fiyata alarm kur"
+                                onClick={() => {
+                                    const price = axisPrice.current ?? livePrice
+                                    if (price && price > 0) setAlarm({ scope: chartScope, price: Number(price.toFixed(isBist ? 2 : 8)) })
+                                }}>+</button>}
+                        </>}
                         drawingTools={isAdmin && (
                             <ChartDrawingTools
                                 key={`${marketType}:${symbol}:${timeframe}:${session?.user.username ?? "anonymous"}`}
                                 chartRef={chartInstance}
                                 seriesRef={seriesInstance}
                                 containerRef={chartContainerRef}
-                                ready={chartReady}
+                                ready={!!chartReady}
+                                username={session!.user.username}
                                 market={marketType}
                                 symbol={symbol}
                                 timeframe={timeframe}
@@ -1972,6 +2105,9 @@ export function AdvancedChartPage({
                             precomputedSeries={workerComputationState.panes[ind.id] || null}
                             dataScope={chartScope}
                             onRemove={() => removeIndicator(ind.id)}
+                            onSettings={() => openIndicatorSettings(ind.id)}
+                            onHide={() => toggleIndicatorVisibility(ind.id)}
+                            onCursor={onPaneCursor}
                             mainChartRef={chartInstance}
                             hoveredUnixTime={hoveredUnixTime}
                             timeZone={timeFormatters.timeZone}

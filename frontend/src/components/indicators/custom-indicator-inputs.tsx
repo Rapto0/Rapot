@@ -6,10 +6,14 @@ import type { CustomIndicatorSpec, CustomInputs, CustomPoint } from "@/lib/api/c
 
 export const customDefaults = (spec: CustomIndicatorSpec): CustomInputs => Object.fromEntries(spec.inputs.map(field => [field.key, field.default]))
 
+function snapshotPeriod(spec: CustomIndicatorSpec, key: string, value: CustomInputs[string]) {
+    return spec.id === "rsi_snapshot" && key === "tf7" && value === "7D" ? "1W" : value
+}
+
 export function validateCustomInputs(spec: CustomIndicatorSpec, draft: CustomInputs): CustomInputs {
     const result: CustomInputs = {}
     for (const field of spec.inputs) {
-        const value = Object.hasOwn(draft, field.key) ? draft[field.key] : field.default
+        const value = snapshotPeriod(spec, field.key, Object.hasOwn(draft, field.key) ? draft[field.key] : field.default)
         if (field.type === "bool") {
             if (typeof value !== "boolean") throw new Error(`${field.label}: açık veya kapalı seçin.`)
             result[field.key] = value
@@ -34,7 +38,7 @@ export function CustomIndicatorInputs({ spec, value, onChange, prefix = "Göster
     const sections = groups.map((group, index) => <details key={`${spec.id}:${group}`} open={index === 0} className="rounded border border-border p-2">
             <summary className="cursor-pointer text-xs font-medium">{layered && index === 0 ? "Temel Parametreler" : group}</summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{spec.inputs.filter(field => field.group === group).map(field => {
-                const current = Object.hasOwn(value, field.key) ? value[field.key] : field.default
+                const current = snapshotPeriod(spec, field.key, Object.hasOwn(value, field.key) ? value[field.key] : field.default)
                 const label = `${prefix}: ${field.group}: ${field.label}`
                 return <label key={field.key} className="min-w-0 space-y-1 text-xs" title={field.tooltip}>
                     <span className="block">{field.label}{field.visual && <span className="ml-1 text-muted-foreground">(görünüm)</span>}</span>

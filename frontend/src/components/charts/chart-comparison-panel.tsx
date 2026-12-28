@@ -10,7 +10,7 @@ import { chartTimeZone, createChartTimeFormatters } from "@/lib/chart-time"
 import { useChartCandles } from "@/lib/hooks/use-chart-candles"
 import { cn } from "@/lib/utils"
 import { ChartDataError } from "./chart-data-error"
-import { chartColors, formatTime, normalizeHorzTimeToUnix, TIMEFRAME_CATEGORIES, type MarketType } from "./chart-constants"
+import { BIST_ALLOWED_TIMEFRAMES, chartColors, formatTime, normalizeHorzTimeToUnix, TIMEFRAME_CATEGORIES, type MarketType } from "./chart-constants"
 
 export interface ComparisonInstrument { symbol: string; market: MarketType }
 export interface ChartComparisonPanelProps {
@@ -158,10 +158,12 @@ export function ChartComparisonPanel({
     const lastBar = bars.at(-1)
     const status = !session ? "Grafik için yönetici oturumu açın."
         : chartFailed ? "Grafik bileşeni yüklenemedi."
-        : market === "BIST" ? bistStatus
+        : market === "BIST" ? history.data?.session_end ? "BIST · En az 15 dk gecikmeli"
+            : history.data?.source === "bist_intraday_archive" ? "BIST · Seans arşivi"
+            : history.data?.source === "bist_archive" ? "BIST · Gün sonu" : bistStatus
         : lastBar ? "Binance · Periyodik" : history.isPending ? "Mumlar yükleniyor…" : "Mum verisi yok."
-    const periodOptions = market === "BIST" ? [{ value: "1d", description: "1 Gün" }]
-        : TIMEFRAME_CATEGORIES.flatMap(category => category.items)
+    const periodOptions = TIMEFRAME_CATEGORIES.flatMap(category => category.items)
+        .filter(item => market !== "BIST" || BIST_ALLOWED_TIMEFRAMES.has(item.value))
 
     return (
         <section aria-label={`${panel}. grafik`} className="min-w-0 rounded border border-border/60 bg-background">

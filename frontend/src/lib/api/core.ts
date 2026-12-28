@@ -49,7 +49,7 @@ function readBrowserCookie(name: string): string | null {
 export class ApiError extends Error {
     status: number;
 
-    constructor(message: string, status: number) {
+    constructor(message: string, status: number, readonly retryAfterSeconds?: number) {
         super(message);
         this.status = status;
         this.name = 'ApiError';
@@ -155,7 +155,10 @@ export async function fetchApi<T>(
                     if (signal?.aborted) throw error;
                 }
             }
-            throw new ApiError(message, response.status);
+            const retryAfter = response.status === 429 ? response.headers?.get('Retry-After') : null;
+            const wait = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter)
+                : retryAfter ? Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000) : NaN;
+            throw new ApiError(message, response.status, Number.isFinite(wait) && wait > 0 ? wait : undefined);
         }
         try {
             const data = await response.json() as T;

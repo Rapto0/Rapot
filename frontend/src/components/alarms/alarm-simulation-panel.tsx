@@ -59,6 +59,7 @@ export function AlarmSimulationPanel({ draft, members = NO_MEMBERS }: { draft: A
         <summary className="cursor-pointer text-sm font-medium">Son 200 Mumda Simüle Et</summary>
         {expanded && <div className="space-y-3">
             <p className="text-xs text-muted-foreground">Bir sembolün tamamlanmış mumlarında kuralın kaç kez tetikleneceğini hesaplar. Mum içi fiyat hareketleri bu ölçümün dışında kalır.</p>
+            {selected?.market_type === "BIST" && <p className="text-xs text-warning">BIST simülasyonu en az 15 dakika gecikmiş, tamamlanmış mumları kullanır. Bildirim göndermez. Canlı alarm veri bekliyor.</p>}
             <label className="block max-w-sm space-y-1 text-xs"><span>Simülasyon sembolü</span>
                 <Select value={selected ? symbolKey(selected) : ""} onChange={event => setSelection(event.target.value)}>
                     <option value="">Sembol seçin</option>
@@ -71,6 +72,7 @@ export function AlarmSimulationPanel({ draft, members = NO_MEMBERS }: { draft: A
             {current?.data?.state === "waiting" && <p role="status" className="text-xs text-muted-foreground">{current.data.reason}</p>}
             {current?.data?.state === "ready" && <div role="status" className="space-y-1 text-xs">
                 <p><strong>{current.data.triggers.length} tetik</strong> · {current.data.evaluated} / {current.data.bars} mum değerlendirildi</p>
+                {current.data.last_close && <p>BIST arşivi · Son kapanış {formatTime.format(new Date(current.data.last_close))} (TSİ)</p>}
                 {current.data.triggers.length > 0 && <p>Son tetik {formatTime.format(new Date(current.data.triggers.at(-1)!))} (TSİ)</p>}
             </div>}
         </div>}

@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
+import { FlashPrice, SymbolSummary } from "./symbol-summary"
+import { readTerminalPreferences } from "@/lib/terminal-preferences"
 import { useQuery } from "@tanstack/react-query"
 import { fetchServerWatchlists } from "@/lib/api/advanced-alarms-api"
 import { fetchBistSymbols, fetchCryptoSymbols, fetchRsiSnapshot } from "@/lib/api/ops-api"
@@ -129,6 +131,7 @@ function useRsiClock(snapshot: RsiSnapshot | undefined, updatedAt: number) {
 
 export function RsiTracker() {
     const { allowed, sessionKey } = usePrivateMarket()
+    const [detail, setDetail] = useState("")
     const [market, setMarket] = useState<TrackerMarket>("BIST")
     const [search, setSearch] = useState("")
     const [descending, setDescending] = useState(false)
@@ -219,7 +222,7 @@ export function RsiTracker() {
                 urlState = parseTrackerUrlState(window.location.search)
             }
         } catch { /* Ignore unavailable location search in non-browser harnesses. */ }
-        if (urlState.market) setMarket(urlState.market)
+        setMarket(urlState.market ?? readTerminalPreferences().market)
         if (urlState.search !== undefined) setSearch(urlState.search)
         if (urlState.descending) setDescending(true)
         if (urlState.page !== undefined) setPage(urlState.page)
@@ -363,6 +366,7 @@ export function RsiTracker() {
     }
 
     return <div className="min-w-0 space-y-3">
+        {detail && allowed && <SymbolSummary symbol={detail} market={market} onDismiss={() => setDetail("")}/>}
         <KpiRibbon
             items={[
                 {
@@ -567,21 +571,25 @@ export function RsiTracker() {
                             : bist ? [quote?.provider_time, quote?.message].filter(Boolean).join(" · ")
                             : [crypto.sourceTimeBySymbol?.[symbol] && `Kaynak ${clock.format(crypto.sourceTimeBySymbol[symbol])} TSİ`,
                                 received && `Akış alımı ${clock.format(received)} TSİ`].filter(Boolean).join(" · ")
-                        return <tr key={`${market}:${symbol}`} className="group even:bg-raised/25 hover:bg-raised/70">
+                        return <tr key={`${market}:${symbol}`} className="group cursor-pointer even:bg-raised/25 hover:bg-raised/70"
+                            onClick={event => { if (!(event.target as HTMLElement).closest("a,button")) setDetail(symbol) }}>
                             <th scope="row" className="sticky left-0 z-10 border-b border-r border-border bg-surface px-3 text-left group-hover:bg-raised">
                                 <div className="flex items-center justify-between gap-1.5">
                                     {market === "Kripto" && !/^[A-Z0-9]+$/.test(symbol) ? (
                                         <div className="py-1 text-xs"><strong>{symbol}</strong><span className="block text-[10px] text-muted-foreground">Yalnız kapanış verisi</span></div>
                                     ) : <>
-                                        <Link href={trackerChartHref(symbol, market)} className="inline-flex min-h-10 items-center gap-1 font-mono text-xs font-semibold text-foreground underline-offset-4 hover:text-brand hover:underline focus-visible:underline" aria-label={`${symbol} grafiğini aç`}>{symbol}<span aria-hidden="true" className="text-muted-foreground">↗</span></Link>
+                                        <div className="inline-flex items-center gap-1">
+                                            <button type="button" className="min-h-10 font-mono text-xs font-semibold hover:underline" aria-label={symbol + " özetini aç"} onClick={() => setDetail(symbol)}>{symbol}</button>
+                                            <Link href={trackerChartHref(symbol, market)} className="inline-flex min-h-9 min-w-5 items-center justify-center text-muted-foreground hover:text-brand" aria-label={symbol + " grafiğini aç"}>↗</Link>
+                                        </div>
                                         <div className="flex items-center gap-1">
                                             <Link href={trackerAlarmHref(symbol, market)} className="inline-flex min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground" aria-label={`${symbol} için alarm taslağı oluştur`} title="Sunucu alarmı taslağı">Alarm</Link>
-                                            <Link href="/ai" className="hidden min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-violet-500/50 hover:text-violet-200 sm:inline-flex" aria-label={`${symbol} için AI strateji ekranını aç`} title="AI Strateji Laboratuvarı">AI</Link>
+                                            <Link href={"/ai?" + new URLSearchParams({symbol,market})} className="hidden min-h-7 items-center rounded-sm border border-border bg-base px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-violet-500/50 hover:text-violet-200 sm:inline-flex" aria-label={`${symbol} için AI strateji ekranını aç`} title="AI Strateji Laboratuvarı">AI</Link>
                                         </div>
                                     </>}
                                 </div>
                             </th>
-                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><span className="block font-mono text-sm tabular-nums">{trackerNumber(price)}</span>{price != null && stale && <span className="block text-[10px] text-neutral">{lastPrice?.source === "bist_delayed" ? `Gecikmeli · ${rsiSourceTime(lastPrice.source_time)} TSİ` : rsiRow?.archive_date ? `${rsiRow.archive_current ? "Kapanış" : "Eski"} · ${rsiRow.archive_date.split("-").reverse().join(".")}` : marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
+                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><FlashPrice price={price}>{trackerNumber(price)}</FlashPrice>{price != null && stale && <span className="block text-[10px] text-neutral">{lastPrice?.source === "bist_delayed" ? `Gecikmeli · ${rsiSourceTime(lastPrice.source_time)} TSİ` : rsiRow?.archive_date ? `${rsiRow.archive_current ? "Kapanış" : "Eski"} · ${rsiRow.archive_date.split("-").reverse().join(".")}` : marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
                             <td className={cn("border-b border-border px-4 py-3 text-right font-mono tabular-nums", change == null || !Number.isFinite(change) ? "text-muted-foreground" : change >= 0 ? "text-profit" : "text-loss")}>{trackerNumber(change)}{change != null && Number.isFinite(change) ? "%" : ""}</td>
                             {shownColumns.map(item => {
                                 const cell = rsiRow?.cells[item.id]

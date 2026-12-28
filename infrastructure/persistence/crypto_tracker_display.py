@@ -195,6 +195,15 @@ class CryptoTrackerDisplay:
             if period in periods and _valid_insufficient(point, now)
         }
 
+    def closed_readings(self, symbols, periods, now):
+        rows = self.rows
+        for symbol in symbols:
+            cells = rows.get(symbol, {}).get("cells", {})
+            for period in periods:
+                point = cells.get(period)
+                if _valid(point, "bar_time", now) and point.get("kind") == "closed":
+                    yield symbol, period, point
+
     def ranking(self, periods, now):
         return {
             (symbol, period): point["value"]

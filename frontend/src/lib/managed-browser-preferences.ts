@@ -1,7 +1,9 @@
+import { TERMINAL_KEY, terminalPreferences } from "./terminal-preferences"
 import { ALARM_SOUND_KEY } from "@/lib/alarm-sound"
 import { RSI_COLUMNS_STORAGE_KEY } from "@/lib/rsi-tracker"
 
 export const MANAGED_BROWSER_KEYS = [
+  { key: TERMINAL_KEY, label: "Terminal tercihleri", description: "Piyasa, grafik periyodu, tablo yoğunluğu ve alarm sesi." },
   { key: ALARM_SOUND_KEY, label: "Alarm sesi", description: "Yeni sunucu alarmı için bu tarayıcıdaki ses tercihi." },
   { key: RSI_COLUMNS_STORAGE_KEY, label: "RSI takipçisi sütunları", description: "Takipçi tablosunda seçili zaman dilimleri." },
   { key: "rapot.dashboard.indicators.v1", label: "Grafik göstergeleri", description: "Açık göstergeler, görünürlük ve parametreler." },
@@ -49,7 +51,9 @@ export async function exportBrowserPreferences(storage: PreferenceStorage) {
     if (raw === null) continue
     try {
       const parsed: unknown = JSON.parse(raw)
-      if (key === ALARM_SOUND_KEY && typeof parsed === "boolean") {
+      if (key === TERMINAL_KEY && record(parsed)) {
+        preferences[key] = terminalPreferences(parsed)
+      } else if (key === ALARM_SOUND_KEY && typeof parsed === "boolean") {
         preferences[key] = parsed
       } else if (key === RSI_COLUMNS_STORAGE_KEY && Array.isArray(parsed)) {
         const periods = ALL_RSI_COLUMNS.filter(period => parsed.includes(period))

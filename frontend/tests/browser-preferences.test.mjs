@@ -41,6 +41,37 @@ function fakeStorage(initial = {}) {
   };
 }
 
+test('drawing backup enforces ownership, supports symbol reset and rolls back partial restores', () => {
+  const drawing = load('../src/lib/chart-drawings.ts');
+  const backup = load('../src/lib/drawing-backup.ts', {
+    './chart-drawings': drawing, './chart-route': load('../src/lib/chart-route.ts'),
+  });
+  const key = (symbol, owner) => drawing.drawingStorageKey('BIST', symbol, '1d', owner);
+  const raw = drawing.serializeDrawings([{
+    id: 'line', tool: 'trend', points: [{ time: 10, price: 1 }, { time: 20, price: 2 }],
+    style: { color: '#ffffff', width: 2, dashed: false, fill: 0 }, text: '', locked: false, hidden: false,
+  }]);
+  const store = fakeStorage({ [key('DOAS', 'a')]: raw, [key('THYAO', 'a')]: raw, [key('DOAS', 'b')]: raw });
+  store.key = i => [...store.data.keys()][i];
+  store.length = store.data.size;
+  const { entries } = backup.drawingInventory(store, 'a');
+  assert.equal(entries.length, 2);
+  const file = JSON.parse(JSON.stringify(backup.drawingBackup(entries, 'a')));
+  assert.throws(() => backup.restorePlan(file, 'b'));
+  const plan = backup.restorePlan(file, 'a');
+  backup.applyDrawingPlan(store, [plan[0]], 'a', true);
+  assert.equal(store.getItem(key('DOAS', 'a')), null);
+  assert.equal(store.getItem(key('THYAO', 'a')), raw);
+  assert.equal(store.getItem(key('DOAS', 'b')), raw);
+  const save = store.setItem;
+  store.setItem = (name, value) => { if (name === plan[1].key) throw Error('quota'); save(name, value); };
+  assert.throws(() => backup.applyDrawingPlan(store, plan, 'a'));
+  assert.equal(store.getItem(plan[0].key), null);
+  store.setItem = save;
+  backup.applyDrawingPlan(store, plan, 'a');
+  assert.equal(store.getItem(plan[0].key), raw);
+});
+
 test('protected pages wait for the cookie session check while public pages render', () => {
   let path = '/alarms';
   let checked = false;
@@ -75,7 +106,9 @@ test('protected pages wait for the cookie session check while public pages rende
 const { cleanupLegacyBrowserSettings } = load('../src/lib/browser-preferences.ts');
 const rsiModel = load('../src/lib/rsi-tracker.ts', {}, { URLSearchParams });
 const indicators = load('../src/lib/indicators.ts');
+const terminalPreferences = load('../src/lib/terminal-preferences.ts', { './chart-route': load('../src/lib/chart-route.ts') });
 const managedPreferences = load('../src/lib/managed-browser-preferences.ts', {
+  './terminal-preferences': terminalPreferences,
   '@/lib/alarm-sound': { ALARM_SOUND_KEY: 'rapot.alarm-sound.v1' },
   '@/lib/rsi-tracker': rsiModel,
   '@/lib/indicators': indicators,
@@ -231,6 +264,9 @@ function renderSettings(cleanupResult = null) {
     '@/components/alarms/alarm-sound-setting': { AlarmSoundSetting: () => null },
     '@/lib/hooks/use-session': { useSession: () => null },
     '@/lib/managed-browser-preferences': managedPreferences,
+    '@/components/terminal-settings': { TerminalSettings: () => null },
+    '@/lib/drawing-backup': {},
+    '@/lib/terminal-preferences': terminalPreferences,
   });
   return renderToStaticMarkup(React.createElement(page.default));
 }

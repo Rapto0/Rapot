@@ -1,3 +1,4 @@
+import { priceStudy } from "@/lib/chart-studies"
 import {
     calculateRSI,
     calculateMACD,
@@ -87,6 +88,7 @@ workerScope.onmessage = (event: MessageEvent<IndicatorWorkerComputeRequest>) => 
     }
 
     const start = performance.now()
+    const studies: IndicatorWorkerComputeResponse["studies"] = {}
     const panes: Record<string, WorkerPaneSeriesResult> = {}
     const overlays: IndicatorWorkerComputeResponse["overlays"] = {
         combo: [],
@@ -100,26 +102,30 @@ workerScope.onmessage = (event: MessageEvent<IndicatorWorkerComputeRequest>) => 
 
         if (indicator.isOverlay) {
             if (indicator.id === "combo") {
-                overlays.combo = calculateCombo(message.candles, indicator.params)
+                overlays.combo = overlays.combo.concat(calculateCombo(message.candles, indicator.params)
                     .filter((point) => point.signal === "AL" || point.signal === "SAT")
                     .map((point) => ({
+                        instance: indicator.instance,
                         time: point.time,
                         signal: point.signal as "AL" | "SAT",
-                    }))
+                    })))
             } else if (indicator.id === "hunter") {
-                overlays.hunter = calculateHunter(message.candles, indicator.params)
+                overlays.hunter = overlays.hunter.concat(calculateHunter(message.candles, indicator.params)
                     .filter((point) => point.signal === "AL" || point.signal === "SAT")
                     .map((point) => ({
+                        instance: indicator.instance,
                         time: point.time,
                         signal: point.signal as "AL" | "SAT",
-                    }))
+                    })))
+            } else {
+                studies[indicator.instance] = priceStudy(indicator.id, message.candles, indicator.params)
             }
             continue
         }
 
         const series = computePaneSeries(message.candles, indicator)
         if (series) {
-            panes[indicator.id] = series
+            panes[indicator.instance] = series
         }
     }
 
@@ -128,6 +134,7 @@ workerScope.onmessage = (event: MessageEvent<IndicatorWorkerComputeRequest>) => 
         requestId: message.requestId,
         computeMs: performance.now() - start,
         panes,
+        studies,
         overlays,
     }
     workerScope.postMessage(response)

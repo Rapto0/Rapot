@@ -73,8 +73,9 @@ HTF RSI Score da canlı eşik bölgesine girişte sinyal üretir. İlk hazır g�
 başlangıç durumunu kurar; bağlantı boşluğunun arkasından sahte giriş üretilmez.
 İki yönde gereken oy sayısı bağımsızdır; eksik satır için gerekli N düşürülmez.
 Aynı periyodu kullanan iki satır ayrı oy/puan sayılır, veri isteğini paylaşır.
-Snapshot'ın yedinci satırı **7D**, diğer göstergelerin ilgili satırı **1W**'dir.
-Eşit süreli bu iki periyot aynı mum dizisi kabul edilmez.
+Snapshot'ın yedinci satırı diğer göstergelerle aynı **1W** haftalık mumu kullanır.
+Eski Snapshot ayarındaki tf7 alanı 7D olarak gelirse hesaplamada 1W olarak okunur.
+BIST'te tatiller işlem haftasının başlangıcını kaydırmaz.
 
 Bu beş kaynak Python'a ayrı hesaplayıcılar olarak taşınır. Sunucuda keyfi Pine
 metni çalıştıran bir yorumlayıcı yoktur. Genel RSI/SMI/RMI adı taşıyan başka bir

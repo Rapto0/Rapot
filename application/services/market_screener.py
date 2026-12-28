@@ -1,5 +1,6 @@
 """Filter and page existing market observations without requesting indicator work."""
 
+from datetime import UTC, datetime
 from math import ceil, isfinite
 from typing import Literal
 
@@ -16,6 +17,7 @@ FieldName = Literal[
     "volume_24h",
     "rsi",
     "ema20",
+    "ema_trend",
     "combo_buy",
     "combo_sell",
     "hunter_dip",
@@ -63,7 +65,7 @@ class Metric(BaseModel):
         if self.field in STRATEGIES:
             name, side = STRATEGIES[self.field]
             ref = {"field": name, "side": side}
-        elif self.field == "ema20":
+        elif self.field in {"ema20", "ema_trend"}:
             ref = {"field": "ema", "period": 20}
         else:
             ref = {"field": "rsi", "period": 14}
@@ -177,7 +179,16 @@ def _matches(values, filters):
     return True
 
 
-def scan_market(query: ScreenerQuery, universe, tickers, read_inputs, now: float) -> ScreenerResult:
+def scan_market(
+    query: ScreenerQuery,
+    universe,
+    tickers,
+    read_inputs,
+    now: float,
+    *,
+    archive=None,
+    crypto_display=None,
+) -> ScreenerResult:
     search = query.search.strip().upper()
     members = {symbol for symbol in universe if search in symbol}
     fields = {item.metric.key: item.metric for item in query.filters}
@@ -186,19 +197,55 @@ def scan_market(query: ScreenerQuery, universe, tickers, read_inputs, now: float
     metrics = [metric for metric in fields.values() if metric.period is not None]
     timeframes = {metric.alarm_period for metric in metrics if metric.alarm_period in DURATIONS}
     metric_keys = [(metric, metric.alarm_period, metric.series_key()) for metric in metrics]
-    series, quotes, custom = read_inputs(query.market, members, timeframes)
+    if query.market == "BIST":
+        # Keep this snapshot independent of the live alarm engine.
+        from application.services.bist_screener import archive_readings
+
+        closed = archive_readings(archive, members, metrics, now) if archive else {}
+        series, quotes, custom = {}, {}, None
+    else:
+        series, quotes, custom = read_inputs(query.market, members, timeframes)
     rsi_periods = {
         metric.period: NATIVE_TIMEFRAMES[metric.period]
         for metric in metrics
         if metric.field == "rsi"
     }
     live_rsi = custom.screener_rsi(query.market, members, rsi_periods, now) if custom else {}
+    fallback = {}
+    if query.market == "Kripto" and crypto_display and rsi_periods:
+        # The checkpoint can contain observations of still-open candles. Only
+        # verified, completed Binance candles can fill a missing current RSI.
+        from application.services.crypto_tracker_warmup import bar_end
+        from infrastructure.providers.binance_native_indicators import chart_timeframe
+
+        for symbol, period, point in crypto_display.closed_readings(members, rsi_periods, now):
+            end = bar_end(
+                datetime.fromtimestamp(point["bar_time"], UTC), chart_timeframe(rsi_periods[period])
+            ).timestamp()
+            if end <= now and end <= point["received_at"]:
+                fallback.setdefault(symbol, {})[f"rsi:{period}"] = Reading(
+                    value=point["value"], as_of=end, source="binance_checkpoint", kind="closed"
+                )
     coverage = dict.fromkeys((*PRICE_FIELDS, *fields), 0)
     matched = []
     for symbol in sorted(members):
-        values = _readings(
-            symbol, tickers.get(symbol), quotes.get(symbol), metric_keys, series, live_rsi, now
+        values = (
+            closed.get(symbol, {})
+            if query.market == "BIST"
+            else _readings(
+                symbol, tickers.get(symbol), quotes.get(symbol), metric_keys, series, live_rsi, now
+            )
         )
+        for key, reading in fallback.get(symbol, {}).items():
+            values.setdefault(key, reading)
+        for metric in metrics:
+            if (
+                metric.field == "ema_trend"
+                and (ema := values.pop(metric.key, None))
+                and (price := values.get("price"))
+            ):
+                sign = (price.value > ema.value) - (price.value < ema.value)
+                values[metric.key] = ema.model_copy(update={"value": float(sign)})
         for key in values:
             coverage[key] += 1
         if _matches(values, query.filters):

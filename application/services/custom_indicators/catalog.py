@@ -85,6 +85,9 @@ def validate_config(indicator_id: str, inputs: dict | None, chart_timeframe: str
             valid = isinstance(value, bool)
         elif kind == "timeframe":
             value = canonical_timeframe(value, base)
+            # Older Snapshot presets serialized the old default for the weekly row.
+            if indicator_id == "rsi_snapshot" and key == "tf7" and value == "7D":
+                value = "1W"
             valid = True
         else:
             valid = not isinstance(value, bool) and isinstance(value, (int, float))

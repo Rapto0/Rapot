@@ -185,7 +185,7 @@
         },
         {
           "slot": 7,
-          "timeframe": "7D",
+          "timeframe": "1W",
           "enabled": true,
           "rsi": 42.7418609245303,
           "dip_streak": 0,

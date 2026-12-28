@@ -2,6 +2,7 @@ export interface ChartSearchParams {
   symbol?: string | string[]
   market?: string | string[]
   timeframe?: string | string[]
+  tf?: string | string[]
 }
 
 const firstValue = (value: string | string[] | undefined): string | undefined => {
@@ -35,7 +36,7 @@ export function resolveChartSelection(params: ChartSearchParams = {}): {
 } {
   const market = firstValue(params.market)?.toLowerCase() === "kripto" ? "Kripto" : "BIST"
   const symbol = firstValue(params.symbol)?.toUpperCase() ?? ""
-  const timeframe = chartLinkTimeframe(firstValue(params.timeframe), market)
+  const timeframe = chartLinkTimeframe(firstValue(params.tf), market) ?? chartLinkTimeframe(firstValue(params.timeframe), market)
 
   return {
     // This validates URL syntax, not whether a symbol is listed by the provider.

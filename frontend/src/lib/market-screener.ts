@@ -2,7 +2,7 @@ import { RSI_TIMEFRAMES, type TrackerMarket } from "./rsi-tracker"
 
 export const SCREENER_LABELS = {
     price: "Fiyat", change_pct: "24 sa. değişim", volume_24h: "24 sa. hacim",
-    rsi: "RSI (14)", ema20: "EMA (20)", combo_buy: "COMBO al", combo_sell: "COMBO sat",
+    rsi: "RSI (14)", ema20: "EMA (20)", ema_trend: "EMA20 trendi", combo_buy: "COMBO al", combo_sell: "COMBO sat",
     hunter_dip: "HUNTER dip", hunter_top: "HUNTER tepe",
 } as const
 export type ScreenerField = keyof typeof SCREENER_LABELS
@@ -26,9 +26,9 @@ export interface ScreenerResult {
     rows: { symbol: string; values: Record<string, ScreenerReading> }[]
 }
 
-export function screenerPeriods(field: ScreenerField): readonly string[] {
+export function screenerPeriods(field: ScreenerField, market?: TrackerMarket): readonly string[] {
     if (field === "rsi") return RSI_TIMEFRAMES.map(item => item.id)
-    return QUOTE_FIELDS.some(key => key === field) ? [] : ordinaryPeriods
+    return QUOTE_FIELDS.some(key => key === field) ? [] : market === "BIST" ? ["1D", "1W", "1M"] : ordinaryPeriods
 }
 
 export function screenerMetric(field: ScreenerField): ScreenerMetric {

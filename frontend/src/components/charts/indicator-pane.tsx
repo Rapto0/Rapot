@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { IChartApi } from "lightweight-charts"
-import { X } from "lucide-react"
+import { EyeOff, Settings2, X } from "lucide-react"
 import { IconButton } from "@/components/ui/icon-button"
 import { createChartTimeFormatters, type ChartTimeZone } from "@/lib/chart-time"
 import type { Candle } from "@/lib/indicators"
 import type { WorkerPaneSeriesResult } from "@/lib/types/indicator-worker"
-import { chartColors, findNearestSeriesPointByTime, type ActiveIndicator } from "./chart-constants"
+import { normalizeHorzTimeToUnix, chartColors, findNearestSeriesPointByTime, type ActiveIndicator } from "./chart-constants"
 import { buildPaneData, paintPaneSeries, syncPaneTimeRange, type PaneData, type PaneSeries } from "./indicator-pane-data"
 
 export interface IndicatorPaneProps {
@@ -16,6 +16,9 @@ export interface IndicatorPaneProps {
     precomputedSeries: WorkerPaneSeriesResult | null
     dataScope: string
     onRemove: () => void
+    onHide: () => void
+    onSettings: () => void
+    onCursor: (time: number | null) => void
     mainChartRef: React.RefObject<IChartApi | null>
     hoveredUnixTime: number | null
     timeZone: ChartTimeZone
@@ -33,7 +36,7 @@ export function IndicatorPane({
     candles,
     precomputedSeries,
     dataScope,
-    onRemove,
+    onRemove, onHide, onSettings, onCursor,
     mainChartRef,
     hoveredUnixTime,
     timeZone,
@@ -49,7 +52,7 @@ export function IndicatorPane({
     const drag = useRef<{ pointer: number; y: number; height: number } | null>(null)
     const timeFormatters = useMemo(() => createChartTimeFormatters(timeZone), [timeZone])
     const timeFormattersRef = useRef(timeFormatters)
-    const indicatorId = indicator.id
+    const indicatorId = indicator.meta.id
     const data = useMemo(() => buildPaneData(candles, indicatorId, precomputedSeries), [candles, indicatorId, precomputedSeries])
     const hovered = hoveredUnixTime === null ? null : findNearestSeriesPointByTime(data.primary, hoveredUnixTime)
 
@@ -142,6 +145,10 @@ export function IndicatorPane({
         } else if (indicatorId === "rsi" || indicatorId === "wr" || indicatorId === "cci") {
             series.push(chart.addSeries(LineSeries, { color: colors[indicatorId], lineWidth: 2, priceScaleId: "right" }))
         }
+        const levels = indicatorId === "rsi" ? [30, 70] : indicatorId === "wr" ? [-80, -20] : indicatorId === "cci" ? [-100, 100] : []
+        levels.forEach(price => series[0]?.createPriceLine({
+            price, color: "#94a3b8aa", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "",
+        }))
         seriesRef.current = series
         paintedRef.current = null
         return () => {
@@ -172,9 +179,27 @@ export function IndicatorPane({
 
     useEffect(() => {
         if (!pane || chartRef.current !== pane.chart) return
-        onChartReady?.(indicatorId, pane.chart)
-        return () => onChartReady?.(indicatorId, null)
-    }, [pane, indicatorId, onChartReady])
+        onChartReady?.(indicator.id, pane.chart)
+        return () => onChartReady?.(indicator.id, null)
+    }, [pane, indicator.id, onChartReady])
+
+    useEffect(() => {
+        if (indicator.color && pane && seriesRef.current[0]) seriesRef.current[0].applyOptions({ color: indicator.color })
+    }, [pane, indicatorId, indicator.color])
+    useEffect(() => {
+        if (!pane || chartRef.current !== pane.chart) return
+        const move: Parameters<IChartApi["subscribeCrosshairMove"]>[0] = event => {
+            if (event.sourceEvent) onCursor(normalizeHorzTimeToUnix(event.time))
+        }
+        const container = containerRef.current
+        const leave = () => onCursor(null)
+        container?.addEventListener("pointerleave", leave)
+        pane.chart.subscribeCrosshairMove(move)
+        return () => {
+            container?.removeEventListener("pointerleave", leave)
+            if (chartRef.current === pane.chart) pane.chart.unsubscribeCrosshairMove(move)
+        }
+    }, [pane, onCursor])
 
     useEffect(() => {
         if (!pane || !seriesRef.current[0]) return
@@ -210,16 +235,20 @@ export function IndicatorPane({
             </div>
             <div className="flex items-center justify-between px-4 py-1 bg-muted/10">
                 <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">{indicator.meta.shortName}</span>
+                    <span className="text-xs font-medium text-muted-foreground">{indicator.meta.shortName} {indicator.params.period}</span>
                     {hovered && (
                         <span className="text-xs font-semibold text-foreground/90 mono-numbers">
                             {hovered.value.toFixed(2)}
                         </span>
                     )}
                 </div>
+                <div className="flex items-center gap-1">
+                <IconButton onClick={onSettings} label={indicator.meta.shortName + " ayarlarını aç"}><Settings2 size={14} /></IconButton>
+                <IconButton onClick={onHide} label={indicator.meta.shortName + " panelini gizle"}><EyeOff size={14} /></IconButton>
                 <IconButton onClick={onRemove} className="text-muted-foreground hover:text-loss" label={`${indicator.meta.shortName} panelini kaldır`}>
                     <X className="h-3 w-3" />
                 </IconButton>
+                </div>
             </div>
             <div ref={containerRef} className="w-full overflow-hidden" style={{ height: `${paneHeight}px` }} />
         </div>

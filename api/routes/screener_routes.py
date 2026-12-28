@@ -31,5 +31,12 @@ async def market_screener(request: Request, payload: ScreenerQuery) -> ScreenerR
         universe = (await asyncio.to_thread(share_universe)).symbols
         tickers = {}
     return await asyncio.to_thread(
-        scan_market, payload, universe, tickers, read_screener_inputs, time()
+        scan_market,
+        payload,
+        universe,
+        tickers,
+        read_screener_inputs,
+        time(),
+        archive=getattr(request.app.state, "bist_archive", None),
+        crypto_display=getattr(request.app.state, "crypto_tracker_display", None),
     )

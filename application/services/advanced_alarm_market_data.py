@@ -575,7 +575,7 @@ class AdvancedMarketData:
                 self._connection = None
                 self._subscriptions = ()
                 self._state = "provider_paused"
-                self._message = "BIST veri kaynağı yapılandırılmadı. Alarm veri bekliyor."
+                self._message = "BIST canlı alarmı veri bekliyor. Gecikmeli kapanışlar simülasyonda kullanılabilir."
             connection = None
             wanted = ()
         if connection and (not connection.connected or wanted != self._subscriptions):
@@ -910,7 +910,7 @@ class AdvancedMarketData:
             "warming": "Koşul için yeterli ve kapanışı doğrulanmış veri bekleniyor.",
             "capacity": "Bu periyodun verisi sınırlı iş kuyruğunda bekliyor.",
             "provider": "Sağlayıcı verisi şu anda kullanılamıyor.",
-            "provider_paused": "BIST veri kaynağı yapılandırılmadı. Alarm veri bekliyor.",
+            "provider_paused": "BIST canlı alarmı veri bekliyor. Gecikmeli kapanışlar simülasyonda kullanılabilir.",
             "invalid_data": "Sağlayıcının mum verisi doğrulanamadı.",
         }
         return {
@@ -1479,7 +1479,7 @@ class AdvancedMarketData:
                 "state": state,
                 "message": "Piyasa geçmişi diske kaydedilemiyor; kapasite ve disk rezervi kontrol edilmeli."
                 if self._storage_error
-                else "BIST veri kaynağı yapılandırılmadı."
+                else "BIST canlı alarmı veri bekliyor. Gecikmeli kapanışlar simülasyonda kullanılabilir."
                 if paused
                 else "Taze gözlemler alınıyor; gecikmesiz piyasa kabulü yapılmadı."
                 if fresh

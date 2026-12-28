@@ -111,13 +111,17 @@ def _groups(rows, period, *, include_partial=False):
 
 
 def project(rows, received):
+    from application.services.bist_screener import project_daily
     from application.services.rsi_tracker import WilderRsi
 
     last = rows[-1]
     day = last["time"]
     cells, short = {}, {}
+    completed = {}
     for period in DAILY_TIMEFRAMES:
         bars = _groups(rows, period)
+        if period in {"1D", "1W", "1M"}:
+            completed[period] = bars[-500:]
         if len(bars) < 15:
             short[period] = len(bars)
             continue
@@ -139,6 +143,12 @@ def project(rows, received):
         }
     change = (last["close"] / rows[-2]["close"] - 1) * 100 if len(rows) > 1 else None
     return {
+        **project_daily(rows, completed),
+        "strip": {
+            "regularMarketDayLow": last["low"],
+            "regularMarketDayHigh": last["high"],
+            "history": [r["close"] for r in rows[-24:]],
+        },
         "cells": cells,
         "short": short,
         "date": day,
@@ -460,6 +470,7 @@ class BistArchive:
                 "date": day,
                 "count": len(rows),
                 "today": today,
+                "history": [r[4] for r in latest],
                 "end": end,
                 "received": now,
                 "packed": zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1),
@@ -529,6 +540,8 @@ class BistArchive:
         )
 
     async def poll(self, legacy):
+        from application.services.bist_screener import warm_legacy_summaries
+
         next_daily = 0.0
         while True:
             try:
@@ -556,6 +569,11 @@ class BistArchive:
                 logger.warning(
                     "BIST session refresh failed; retaining prior sessions", exc_info=True
                 )
+            if self.records and any("indicators" not in r for r in self.records.values()):
+                try:
+                    await asyncio.to_thread(warm_legacy_summaries, self)
+                except Exception:
+                    logger.warning("BIST screener upgrade deferred", exc_info=True)
             if bist_delayed.in_window(time.time()) and self.session_refresh > time.time() + 300:
                 self.session_refresh = 0
             await asyncio.sleep(60)
@@ -575,6 +593,9 @@ class BistArchive:
                             "symbol": symbol.upper(),
                             "shortName": key,
                             "regularMarketPrice": value,
+                            "regularMarketDayLow": session["today"].get("low"),
+                            "regularMarketDayHigh": session["today"].get("high"),
+                            "history": session.get("history"),
                             "regularMarketChangePercent": (value / price["value"] - 1) * 100
                             if row["date"] == expected
                             else None,
@@ -597,6 +618,7 @@ class BistArchive:
                         "symbol": symbol.upper(),
                         "shortName": key,
                         "regularMarketPrice": price["value"],
+                        **row.get("strip", {}),
                         "regularMarketChangePercent": row["change_pct"],
                         "source": price["source"],
                         "state": "stale",

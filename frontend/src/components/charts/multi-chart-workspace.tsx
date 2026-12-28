@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import dynamic from "next/dynamic"
+import { BIST_ALLOWED_TIMEFRAMES } from "@/lib/chart-route"
 import { comparisonCount, type ChartCursorSync, type ChartLayout } from "@/lib/chart-comparison"
 import { cn } from "@/lib/utils"
 import type { ChartComparisonPanelProps, ComparisonInstrument } from "./chart-comparison-panel"
@@ -52,7 +53,7 @@ export function ChartComparisonGrid({ layout, primary, heightClass, cursor, sess
             {heightClass && slots.slice(0, compare).map((slot, index) => {
                 const instrument = slot.instrument ?? primary
                 return <ChartComparisonPanel key={index} panel={index + 2} instrument={instrument} linked={slot.instrument === null}
-                    timeframe={instrument.market === "BIST" ? "1d" : slot.timeframe}
+                    timeframe={instrument.market === "BIST" && !BIST_ALLOWED_TIMEFRAMES.has(slot.timeframe) ? "1d" : slot.timeframe}
                     onInstrumentChange={value => updateSlot(index, { instrument: value })}
                     onTimeframeChange={value => updateSlot(index, { timeframe: value })}
                     onPromote={onPromote} catalogs={catalogs} session={session} cursor={cursor} heightClass={heightClass} />

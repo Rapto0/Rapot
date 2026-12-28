@@ -1,4 +1,7 @@
 import os
+import shutil
+import threading
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -14,6 +17,73 @@ LOG_PATH = Path("logs/trading_bot.log")
 LOG_BLOCK_BYTES = 128 * 1024
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 _LEVELS = {"WARNING": {"WARNING", "WARN"}, "ERROR": {"ERROR", "CRITICAL"}}
+
+
+_cpu_lock = threading.Lock()
+_previous_cpu = None
+
+
+def _resources(proc=Path("/proc")):
+    global _previous_cpu
+    data = {}
+    try:
+        data["disk_free_mb"] = shutil.disk_usage(Path.cwd()).free // 2**20
+        data["load_1m"] = float((proc / "loadavg").read_text().split()[0])
+        memory = {
+            row.split(":")[0]: int(row.split()[1])
+            for row in (proc / "meminfo").read_text().splitlines()
+            if row.startswith(("MemAvailable:", "SwapTotal:", "SwapFree:"))
+        }
+        data["ram_available_mb"] = memory["MemAvailable"] // 1024
+        data["swap_used_mb"] = (memory["SwapTotal"] - memory["SwapFree"]) // 1024
+        with _cpu_lock:
+            parts = [int(v) for v in (proc / "stat").read_text().splitlines()[0].split()[1:9]]
+            total, idle = sum(parts), sum(parts[3:5])
+            if _previous_cpu and total > _previous_cpu[0]:
+                used = 1 - (idle - _previous_cpu[1]) / (total - _previous_cpu[0])
+                data["cpu_percent"] = round(max(0, min(100, used * 100)), 1)
+            _previous_cpu = total, idle
+    except (OSError, ValueError, IndexError, KeyError):
+        pass
+    return data
+
+
+@router.get("/ops/telemetry", dependencies=[Depends(get_current_admin_user)])
+@limiter.limit("30/minute")
+def telemetry(request: Request) -> dict:
+    from infrastructure.binance_market_gateway import market_gateway
+
+    stream = market_gateway.stream
+    archive = getattr(request.app.state, "bist_archive", None)
+    now = time.time()
+    sessions = archive.intraday if archive else {}
+    daily = archive.records if archive else {}
+    active = [r for s, r in sessions.items() if archive.active(s, now)]
+    end = max((r["end"] for r in active), default=None)
+    return {
+        **_resources(),
+        "cache_entries": stream.ticker_count + len(daily) + len(sessions),
+        "providers": [
+            market_gateway.diagnostics(),
+            {
+                "name": "Binance WebSocket",
+                "status": "Bağlı" if stream.connected else "Kesik",
+                "quota": f"{stream.ticker_count} fiyat kaydı",
+            },
+            {
+                "name": "BIST gün içi",
+                "status": "Gecikmeli" if active else "Seans arşivi" if sessions else "Bekliyor",
+                "quota": f"{len(active)} sembol · son mum {int((now - end) / 60)} dk önce"
+                if end
+                else f"{len(sessions)} kayıt",
+            },
+            {
+                "name": "BIST kapanış",
+                "status": str(archive.latest) if daily else "Bekliyor",
+                "quota": f"{len(daily)} kayıt",
+            },
+        ],
+    }
 
 
 def _log_entry(raw: bytes) -> dict[str, str]:

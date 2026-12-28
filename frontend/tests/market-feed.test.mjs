@@ -234,6 +234,7 @@ const sessionCalendar = load('../src/lib/bist-session.ts', {
   './exchange-days.json': {default: JSON.parse(readFileSync(new URL('../src/lib/exchange-days.json', import.meta.url), 'utf8'))},
 });
 const category = load('../src/components/dashboard/market-category.tsx', {
+  react: React, '@/components/ui/skeleton': { Skeleton: () => null },
   'react/jsx-runtime': jsxRuntime,
   'next/link': { default: props => React.createElement('a', props) },
   'lucide-react': { RefreshCw: () => null, AlertCircle: () => null, ArrowUpRight: () => null, Clock: () => null },

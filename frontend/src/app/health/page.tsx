@@ -1,9 +1,9 @@
-﻿"use client"
+"use client"
 
 import { useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import Link from "next/link"
-import { fetchLogPage } from "@/lib/api/client"
+import { fetchLogPage, fetchTelemetry } from "@/lib/api/client"
 import { useApiHealth, useAlarmRuntimeHealth } from "@/lib/hooks/use-health"
 import { useSession } from "@/lib/hooks/use-session"
 import { cn } from "@/lib/utils"
@@ -41,6 +41,12 @@ export default function HealthPage() {
   const [logSearch, setLogSearch] = useState("")
   const [logsPaused, setLogsPaused] = useState(false)
   const [olderPage, setOlderPage] = useState<{ owner: string; cursor: string } | null>(null)
+  const telemetry = useQuery({
+    queryKey: ["ops-telemetry", ...identity],
+    queryFn: ({ signal }) => fetchTelemetry(signal),
+    enabled: allowed, refetchInterval: 30_000, staleTime: 15_000, retry: false, refetchIntervalInBackground: false,
+  })
+  const metrics = allowed ? telemetry.data : undefined
   const logOwner = JSON.stringify(identity)
   const before = olderPage?.owner === logOwner ? olderPage.cursor : undefined
 
@@ -90,7 +96,7 @@ export default function HealthPage() {
   </PageShell>
 
   const levelCount = (...levels: string[]) => filteredLogs.filter(entry => levels.includes(entry.level)).length
-  const healthFetching = health.isFetching || alarms.isFetching
+  const healthFetching = health.isFetching || alarms.isFetching || telemetry.isFetching
   const hasLogs = Boolean(logPage)
 
   return (
@@ -103,6 +109,7 @@ export default function HealthPage() {
           <span className={cn("signal-badge", health.tone === "profit" ? "signal-buy" : health.tone === "loss" ? "signal-sell" : "signal-neutral")}>API: {health.label}</span>
           <Button type="button" variant="outline" className="min-h-11" disabled={healthFetching} onClick={() => {
             void health.refetch()
+            void telemetry.refetch()
             void alarms.refetch()
           }}>{healthFetching ? "Ölçülüyor…" : "Yeniden ölç"}</Button>
         </div>
@@ -123,14 +130,39 @@ export default function HealthPage() {
         <h2 id="data-sources-heading" className="scroll-mt-20 text-sm font-semibold text-foreground">Veri kaynakları</h2>
         <dl className="grid gap-3 text-xs sm:grid-cols-2">
           <div>
-            <dt className="text-muted-foreground">BIST canlı veri ve özel göstergeler</dt>
-            <dd className="mt-1 font-medium">Veri kaynağı yapılandırılmadı <BistSessionStatus /></dd>
+            <dt className="text-muted-foreground">BIST · gecikmeli grafik ve son kapanışlar</dt>
+            <dd className="mt-1 font-medium"><BistSessionStatus /></dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Kripto fiyat ve mum kaynağı</dt>
             <dd className="mt-1 font-medium">Binance</dd>
           </div>
         </dl>
+        {telemetry.isError && <p role="alert" className="text-warning text-xs">Kaynak ölçümleri yenilenemedi.{metrics ? " Son başarılı ölçüm gösteriliyor." : ""}</p>}
+        {metrics && <>
+          <p className="text-xs text-muted-foreground">Son kaynak ölçümü <MeasurementTime value={telemetry.dataUpdatedAt} /> · Ölçülmeyen değerler çizgiyle gösterilir.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs [&_th]:p-2 [&_td]:p-2">
+              <thead className="text-muted-foreground"><tr><th>Sağlayıcı</th><th>Durum</th><th>Gecikme</th><th>Kota</th><th>Devre kesici</th></tr></thead>
+              <tbody>{metrics.providers?.map(p => <tr key={p.name} className="border-t border-border">
+                <th scope="row">{p.name}</th><td>{p.status}</td><td>{formatDuration(p.latency_ms, "ms")}</td><td>{p.quota ?? "—"}</td><td>{p.circuit ?? "—"}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          <h3 className="text-sm font-semibold">Sunucu ve önbellek</h3>
+          <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              ["CPU", formatDuration(metrics.cpu_percent, "%")],
+              ["Yük · 1 dk", formatDuration(metrics.load_1m, "")],
+              ["Boş RAM", formatDuration(metrics.ram_available_mb, "MB")],
+              ["Kullanılan takas", formatDuration(metrics.swap_used_mb, "MB")],
+              ["Boş disk", formatDuration(metrics.disk_free_mb, "MB")],
+              ["Önbellek", formatDuration(metrics.cache_entries, "kayıt")],
+            ].map(([label, value]) => <div key={label} className="border border-border bg-base p-2">
+              <dt className="text-muted-foreground">{label}</dt><dd className="mono-numbers mt-1">{value}</dd>
+            </div>)}
+          </dl>
+        </>}
         <Link href="/scanner" className="inline-flex min-h-11 items-center text-xs text-primary underline">RSI takipçisini aç</Link>
       </section>
 

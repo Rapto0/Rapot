@@ -119,7 +119,7 @@ export function ResearchWorkspace({ sessionKey }: { sessionKey: string }) {
     setDraft(templateDraft(item))
   }
 
-  async function write(url: string, method: "POST" | "PUT", body: unknown, success: string) {
+  async function write(url: string, method: "POST" | "PUT" | "DELETE", body: unknown, success: string) {
     if (writeLock.current) return
     writeLock.current = true
     setBusy(true)
@@ -133,9 +133,10 @@ export function ResearchWorkspace({ sessionKey }: { sessionKey: string }) {
       if (getSessionGeneration() !== generation) return
       const items = Array.isArray(result) ? result : [result]
       queryClient.setQueryData<SavedResearchTemplate[]>(queryKey, (previous = []) => [
-        ...items, ...previous.filter(item => !items.some(savedItem => savedItem.id === item.id)),
+        ...(method === "DELETE" ? [] : items),
+        ...previous.filter(item => !items.some(savedItem => savedItem.id === item.id)),
       ])
-      setSelectedId(items[0].id)
+      setSelectedId(method === "DELETE" ? "" : items[0].id)
       setDraft(null)
       setPreview(null)
       setMessage(success)
@@ -143,8 +144,8 @@ export function ResearchWorkspace({ sessionKey }: { sessionKey: string }) {
     } catch (cause) {
       if (getSessionGeneration() !== generation) return
       setError(cause instanceof ApiError ? cause.message : "Şablonlar kaydedilemedi.")
-      if (cause instanceof ApiError && cause.status === 409 && method === "PUT") {
-        setConflict(true)
+      if (cause instanceof ApiError && [409, 404].includes(cause.status) && method !== "POST") {
+        setConflict(method === "PUT")
         await queryClient.invalidateQueries({ queryKey, exact: true })
       }
     } finally {
@@ -290,6 +291,12 @@ export function ResearchWorkspace({ sessionKey }: { sessionKey: string }) {
                 .then(() => { setError(""); setMessage("Şablon JSON olarak kopyalandı.") })
                 .catch(() => setError("Şablon panoya kopyalanamadı."))
             }}>JSON kopyala</Button>
+            <Button className={inputClass} variant="outline" disabled={pendingAction || !!draft || !!preview} onClick={() => {
+              if (!window.confirm(`“${selected.name}” şablonu kalıcı olarak silinsin mi?`)) return
+              const revision = encodeURIComponent(selected.updated_at)
+              void write(`${savedUrl}/${encodeURIComponent(selected.id)}?expected_updated_at=${revision}`,
+                "DELETE", undefined, "Şablon silindi.")
+            }}>Şablonu sil</Button>
           </div>
         </div>
         <details className="text-sm">

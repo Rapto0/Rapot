@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import math
 import secrets
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -300,6 +301,18 @@ def verify_csrf_double_submit(csrf_cookie: str | None, csrf_header: str | None) 
     return hmac.compare_digest(csrf_cookie.strip(), csrf_header.strip())
 
 
+_ticket_lock = threading.Lock()
+_pending_tickets: dict[str, float] = {}
+
+
+def consume_ws_ticket(identifier: object) -> bool:
+    """Only the issuing API process can accept a ticket, exactly once."""
+    if not isinstance(identifier, str):
+        return False
+    with _ticket_lock:
+        return _pending_tickets.pop(identifier, 0.0) > time.time()
+
+
 def create_ws_ticket(username: str, session_exp: float) -> tuple[str, int]:
     """Create a short-lived, single-purpose WebSocket handshake ticket."""
     now = time.time()
@@ -308,7 +321,16 @@ def create_ws_ticket(username: str, session_exp: float) -> tuple[str, int]:
         raise ValueError("Session already expired")
     ticket_exp = min(effective_session_exp, now + WS_TICKET_TTL_SECONDS)
     ttl = max(1, int(ticket_exp - now))
+    identifier = secrets.token_urlsafe(24)
+    with _ticket_lock:
+        for key, deadline in tuple(_pending_tickets.items()):
+            if deadline <= now:
+                del _pending_tickets[key]
+        if len(_pending_tickets) >= 4096:
+            raise HTTPException(429, "Bağlantı yoğun. Birkaç saniye sonra tekrar deneyin.")
+        _pending_tickets[identifier] = ticket_exp
     payload = {
+        "jti": identifier,
         "sub": username,
         "purpose": WS_TICKET_PURPOSE,
         "exp": ticket_exp,

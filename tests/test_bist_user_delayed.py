@@ -117,7 +117,10 @@ async def test_delayed_chart_updates_all_periods_without_mutating_daily_closes(
         ):
             candles = await cache.candles("DOAS", tf, 200)
             assert candles[-1]["close"] == close
-        assert cache.quotes(["DOAS.IS"], now)[0]["regularMarketPrice"] == close
+        quote = cache.quotes(["DOAS.IS"], now)[0]
+        assert quote["regularMarketPrice"] == close
+        assert quote["regularMarketDayLow"] <= close <= quote["regularMarketDayHigh"]
+        assert quote["history"][-1] == close
         assert cache.records["DOAS"]["last_price"]["value"] == 100
     fresh = BistArchive(tmp_path / "cache.db")
     fresh.load_sessions()

@@ -42,7 +42,7 @@ test('comparison layouts mount only visible charts and keep independent symbols 
   const state = hooks();
   const { ChartComparisonGrid, comparisonHeight } = load('../src/components/charts/multi-chart-workspace.tsx', {
     react: state.react, 'next/dynamic': { default: () => 'comparison-chart' },
-    '@/lib/chart-comparison': comparison, '@/lib/utils': primitives['@/lib/utils'],
+    '@/lib/chart-route': route, '@/lib/chart-comparison': comparison, '@/lib/utils': primitives['@/lib/utils'],
   });
   const primaryChild = jsxRuntime.jsx('primary-chart', {});
   const cursor = new comparison.ChartCursorSync();
@@ -65,7 +65,7 @@ test('comparison layouts mount only visible charts and keep independent symbols 
   assert.equal(render('single').length, 0);
   const reopened = render('grid', 'BIST', 'THYAO');
   assert.deepEqual(reopened.map(panel => [panel.instrument.symbol, panel.timeframe, panel.linked]), [
-    ['THYAO', '1d', true], ['THYAO', '1d', true], ['SOLUSDT', '12h', false],
+    ['THYAO', '15m', true], ['THYAO', '1h', true], ['SOLUSDT', '12h', false],
   ]);
   reopened[2].onInstrumentChange(null);
   assert.equal(render('grid', 'BIST', 'GARAN')[2].instrument.symbol, 'GARAN');
@@ -292,4 +292,72 @@ test('useChartCandles reads local daily BIST by default and forwards source=lega
   assert.equal(hook.useChartCandles('THYAO', 'BIST', '1d', true, 'admin', 999).historySupported, true);
   await queryConfig.queryFn({ signal });
   assert.equal(calls[1][4].source, undefined);
+});
+
+const studies = loadSource('../src/lib/chart-studies.ts');
+const sample = Array.from({length: 45}, (_, i) => {
+  const close = i + 1;
+  return {time: String(i), open: close, high: close+1, low: close-1, close, volume: close};
+});
+
+test('chart accepts tf links and remains compatible with timeframe, validating the active market', () => {
+  assert.equal(route.resolveChartSelection({tf: '3D', timeframe: '1d'}).timeframe, '3d');
+  assert.equal(route.resolveChartSelection({tf: '1m', timeframe: '2wk'}).timeframe, '2wk');
+  assert.equal(route.resolveChartSelection({market: 'Kripto', tf: '120'}).timeframe, '2h');
+});
+
+test('Heikin Ashi uses the previous synthetic open/close without modifying raw candle history', () => {
+  const input = [{open: 10, close: 20, high: 24, low: 10, time: 1}, {open: 25, close: 25, high: 26, low: 24, time: 2}];
+  const result = studies.heikinAshi(input);
+  assert.equal(result[0].close, 16);
+  assert.equal(result[1].open, 15.5);
+  assert.equal(result[1].low, 15.5);
+  assert.equal(input[1].low, 24);
+});
+
+test('volume MA20 needs twenty consecutive measured bars and never fills missing volume', () => {
+  const {histogram, mean} = studies.volumeStudy(sample.map((bar,i) => i === 21 ? {...bar, volume:null} : bar));
+  assert.equal(histogram.length, 44);
+  assert.equal(mean[18].value, undefined);
+  assert.equal(mean[19].value, 10.5);
+  assert.equal(mean[20].value, 11.5);
+  assert.equal(mean[40].value, undefined);
+  assert.equal(mean[41].value, 32.5);
+  const empty = sample.map(bar => ({...bar, volume:null}));
+  assert.equal(studies.volumeStudy(empty).histogram.length, 0);
+  assert.ok(studies.priceStudy('vwap', empty, {period:3})[0].every(p => p.value === undefined));
+});
+
+test('moving averages, rolling VWAP, channels, trend and SAR use deterministic OHLCV points', () => {
+  const study = id => studies.priceStudy(id, sample, {period: 3, multiplier: 2});
+  assert.equal(study('sma')[0][0].value, 2);
+  assert.equal(study('ema')[0][0].value, 2.25);
+  assert.equal(study('wma')[0][1].value, 20/6);
+  assert.equal(study('vwap')[0][1].value, 29/9);
+  assert.equal(study('bb')[1][0].value, 2+2*Math.sqrt(14/3-4));
+  assert.equal(study('keltner')[2][0].value, 2.25-4);
+  assert.equal(study('supertrend')[0][0].value, 7);
+  assert.equal(study('supertrend')[0].at(-1).value, 41);
+  assert.equal(study('sar')[0][0].value, 0);
+  assert.ok(study('sar')[0].at(-1).value < 45);
+});
+
+test('worker keeps distinct instances of a study and a lower panel, skipping hidden entries', () => {
+  const worker = {};
+  let response;
+  worker.postMessage = message => { response = message; };
+  const imports = {
+    '@/lib/chart-studies': studies,
+    '@/lib/indicators': loadSource('../src/lib/indicators.ts'),
+  };
+  const source = readFileSync(new URL('../src/workers/indicator-worker.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(compiled, {exports:{}, self: worker, performance, require: name => imports[name]});
+  const desc = (id, instance, period, visible=true) => ({ id, instance, params:{period}, visible, isOverlay:id === 'ema' });
+  worker.onmessage({data: {type:'compute-indicators',requestId:1,candles:sample,
+    indicators:[desc('ema','ema',20),desc('ema','ema:2',40),desc('ema','ema:3',5,false),desc('rsi','rsi',14),desc('rsi','rsi:2',7)]}});
+  assert.equal(response.studies.ema[0].length,26);
+  assert.equal(response.studies['ema:2'][0].length,6);
+  assert.equal(response.studies['ema:3'],undefined);
+  assert.notEqual(response.panes.rsi.line.length,response.panes['rsi:2'].line.length);
 });

@@ -46,7 +46,9 @@ function searchHarness() {
     useRef: () => ({ current: { focus() { focused++; } } }),
   };
   const Search = load('../src/components/dashboard/symbol-search.tsx', {
-    react: hooks,
+    react: { ...hooks, useEffect() {} },
+    '@/components/layout/quick-search': { useCatalog: () => ({ matches: [] }) },
+    '@/lib/terminal-preferences': {},
     'react/jsx-runtime': jsxRuntime,
     'next/navigation': { useRouter: () => ({ push: url => navigation.push(url) }) },
     'lucide-react': icons,
@@ -177,6 +179,7 @@ test('quick-pick preset chips navigate directly to the selected market chart', (
 test('landing page uses the search component and clear heading hierarchy without a seconds claim', () => {
   const model = load('../src/lib/market-feed.ts');
   const category = load('../src/components/dashboard/market-category.tsx', {
+    react: React, '@/components/ui/skeleton': { Skeleton: () => null },
     '@/lib/bist-session': load('../src/lib/bist-session.ts', {
       './exchange-days.json': {default: JSON.parse(readFileSync(new URL('../src/lib/exchange-days.json', import.meta.url), 'utf8'))},
     }),

@@ -25,9 +25,9 @@ def test_five_indicators_for_631_symbols_share_daily_anchors_and_native_witnesse
     status = service.status()
     assert status["requested_rule_symbols"] == 3155
     assert len(service.live._configs) == 3155
-    # The union includes Snapshot's distinct 7D plus the ten default frames.
-    assert len(service.live._wanted) == 631 * 11
-    assert status["native_subscriptions_requested"] == 631 * 11
+    # Snapshot now shares the weekly candle with the other four indicators.
+    assert len(service.live._wanted) == 631 * 10
+    assert status["native_subscriptions_requested"] == 631 * 10
     assert status["blocked_rule_symbols"] == 0
     assert 0 < service.live._admitted_cells <= 2_000_000
     assert not service.live._compiled and not service.live._threads

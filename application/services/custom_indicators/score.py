@@ -22,7 +22,7 @@ _WEIGHTED_FRAMES = (
     ("3w", "3W", "3 Haftalık", 16.0),
     ("1m", "1M", "1 Aylık", 20.0),
 )
-_SNAPSHOT_FRAMES = ("1D", "2D", "3D", "4D", "5D", "6D", "7D", "2W", "3W", "1M")
+_SNAPSHOT_FRAMES = ("1D", "2D", "3D", "4D", "5D", "6D", "1W", "2W", "3W", "1M")
 
 
 def _input(key: str, label: str, kind: str, default: Any, group: str, **kw: Any) -> dict:

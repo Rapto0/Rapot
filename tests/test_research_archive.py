@@ -72,7 +72,18 @@ def test_template_edit_checks_revision_owner_and_admin(
 
     another = saved.save_workspace("another-owner", template)
     assert client.put(f"{url}/{another['id']}", json=edit).status_code == 404
+    params = {"expected_updated_at": updated.json()["updated_at"]}
+    assert regular_api_client.delete(row_url, params=params).status_code == 403
+    assert client.delete(f"{url}/{another['id']}", params=params).status_code == 404
     assert saved.list_workspaces("another-owner") == [another]
+    assert (
+        client.delete(row_url, params={"expected_updated_at": original["updated_at"]}).status_code
+        == 409
+    )
+    assert client.get(url).json() == [updated.json()]
+    assert client.delete(row_url, params=params).json() == updated.json()
+    assert client.get(url).json() == []
+    assert client.delete(row_url, params=params).status_code == 404
 
 
 def test_template_import_is_atomic_and_creates_distinct_copies(

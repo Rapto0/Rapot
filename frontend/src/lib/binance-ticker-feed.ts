@@ -2,6 +2,9 @@ export interface TickerPrice {
     price: number
     change: number | null
     priceChange: number | null
+    high24h?: number | null
+    low24h?: number | null
+    volume24h?: number | null
 }
 
 export type BinanceTickerStatus = "connecting" | "connected" | "reconnecting" | "offline" | "paused"
@@ -446,7 +449,11 @@ export class BinanceTickerFeed {
         if (sourceTime !== null && previous?.latestSourceTime != null && sourceTime < previous.latestSourceTime) return
         this.quotes.delete(symbol)
         this.quotes.set(symbol, {
-            price: { price, change: numericField(ticker.priceChangePercent), priceChange: numericField(ticker.priceChange) },
+            price: { price, change: numericField(ticker.priceChangePercent), priceChange: numericField(ticker.priceChange),
+                ...(ticker.high24h != null ? { high24h: numericField(ticker.high24h) } : {}),
+                ...(ticker.low24h != null ? { low24h: numericField(ticker.low24h) } : {}),
+                ...(ticker.volume24h != null ? { volume24h: numericField(ticker.volume24h) } : {}),
+            },
             receivedAt: Date.now(), sourceTime,
             latestSourceTime: sourceTime ?? previous?.latestSourceTime ?? null, generation: sourceTime !== null && Math.abs(Date.now() - sourceTime) <= 90_000 ? this.generation : -1,
         })

@@ -2,7 +2,7 @@
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from api.auth import User, get_current_admin_user
@@ -10,6 +10,7 @@ from api.rate_limit import limiter
 from infrastructure.repositories.research_workspace_repository import (
     WORKSPACE_LIMIT,
     WorkspaceConflict,
+    delete_workspace,
     import_workspaces,
     list_workspaces,
     save_workspace,
@@ -119,6 +120,24 @@ def update_research(
             _template_payload(body),
             workspace_id,
             expected_updated_at=body.expected_updated_at,
+        )
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
+    except WorkspaceConflict as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@router.delete("/saved/{workspace_id}", response_model=WorkspaceResult)
+@limiter.limit("30/minute")
+def remove_research(
+    request: Request,
+    workspace_id: str,
+    expected_updated_at: str = Query(min_length=1, max_length=40),
+    user: User = Depends(get_current_admin_user),
+) -> dict:
+    try:
+        return delete_workspace(
+            user.username, workspace_id, expected_updated_at=expected_updated_at
         )
     except LookupError as error:
         raise HTTPException(404, str(error)) from error

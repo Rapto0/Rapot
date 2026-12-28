@@ -31,7 +31,7 @@ export function ActionDialog({
   value = "",
   placeholder,
   confirmLabel = "Onayla",
-  cancelLabel = "Vazgec",
+  cancelLabel = "Vazgeç",
   pending = false,
   onValueChange,
   onConfirm,

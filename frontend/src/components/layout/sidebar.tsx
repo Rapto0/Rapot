@@ -1,5 +1,8 @@
 "use client"
 
+import { useEffect, useState } from "react"
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
+import { readTerminalPreferences } from "@/lib/terminal-preferences"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
@@ -10,8 +13,22 @@ const GROUP_ORDER: readonly NavGroup[] = ["market", "operations", "system"]
 export function Sidebar() {
   const pathname = usePathname()
 
+  const [compact, setCompact] = useState(false)
+  useEffect(() => {
+    const refresh = () => {
+      try {
+        setCompact(localStorage.getItem("rapot.sidebar.compact") === "true")
+        document.documentElement.dataset.density = readTerminalPreferences().density
+      } catch { /* Storage may be unavailable. */ }
+    }
+    refresh()
+    window.addEventListener("storage", refresh)
+    return () => window.removeEventListener("storage", refresh)
+  }, [])
+
+  if (pathname === "/login") return null
   return (
-    <aside className="fixed left-0 top-0 z-[60] hidden h-dvh w-14 flex-col border-r border-sidebar-border bg-sidebar md:flex xl:w-48">
+    <aside data-compact={compact} className="terminal-nav fixed left-0 top-0 z-[60] hidden h-dvh w-14 flex-col border-r border-sidebar-border bg-sidebar md:flex xl:w-48">
       <div className="flex h-10 shrink-0 items-center justify-center border-b border-sidebar-border xl:justify-between xl:px-3">
         <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-[-0.02em]" aria-label="Rapot ana sayfa">
           <span className="flex h-7 w-7 items-center justify-center rounded-sm border border-[var(--brand-border)] bg-[var(--brand-soft)] text-xs font-bold text-[#93c5fd]">
@@ -38,7 +55,7 @@ export function Sidebar() {
                   <Link
                     key={item.href}
                     href={item.href}
-                    title={item.name}
+                    title={`${item.name} · ${NAV_GROUP_LABELS[group]}`}
                     aria-label={item.name}
                     aria-current={active ? "page" : undefined}
                     className={cn(
@@ -56,6 +73,15 @@ export function Sidebar() {
         })}
       </nav>
 
+      <button type="button" aria-expanded={!compact} aria-label={compact ? "Menüyü genişlet ve sabitle" : "Menüyü daralt"}
+        title={compact ? "Menüyü genişlet ve sabitle" : "Menüyü daralt"}
+        className="hidden h-10 shrink-0 items-center justify-center gap-2 border-t border-border text-xs text-muted-foreground hover:bg-raised xl:flex"
+        onClick={() => {
+          setCompact(!compact)
+          try { localStorage.setItem("rapot.sidebar.compact", String(!compact)) } catch { /* Session only */ }
+        }}>
+        {compact ? <PanelLeftOpen className="size-4" /> : <><PanelLeftClose className="size-4" /> Menüyü daralt</>}
+      </button>
       <div className="hidden shrink-0 border-t border-sidebar-border px-3 py-2.5 text-[10px] text-muted-foreground xl:block">
         <div className="flex items-center justify-between">
           <span className="uppercase tracking-[0.06em]">Veri Akışı</span>

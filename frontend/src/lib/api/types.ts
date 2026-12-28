@@ -222,6 +222,9 @@ export interface MarketOverviewResponse {
 }
 
 export interface GlobalIndexData extends MarketSourceMetadata {
+    regularMarketDayHigh?: number | null;
+    regularMarketDayLow?: number | null;
+    history?: number[] | null;
     symbol: string;
     regularMarketPrice: number | null;
     regularMarketChangePercent: number | null;

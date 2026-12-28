@@ -82,7 +82,22 @@ export function ChartWatchlistDrawer({
     symbol, marketType, sessionKey, catalogs, delayedBistEnabled, source, onSourceChange, onSelect, local, actions, layout,
 }: ChartWatchlistDrawerProps) {
     return (
-        <div className="relative flex h-[min(70dvh,560px)] min-h-0 w-full shrink-0 flex-col border-t border-border bg-surface text-foreground lg:h-auto lg:w-[326px] lg:border-l lg:border-t-0 xl:w-[358px] 2xl:w-[382px]">
+        <div className="relative flex h-[min(70dvh,560px)] min-h-0 w-full shrink-0 flex-col border-t border-border bg-surface text-foreground lg:h-auto lg:w-[var(--watch-width,326px)] lg:border-l lg:border-t-0 xl:w-[var(--watch-width,358px)] 2xl:w-[var(--watch-width,382px)]">
+            <button type="button" aria-label="İzleme paneli genişliği" title="Sürükleyin veya ok tuşlarını kullanın"
+                className="absolute -left-1 top-0 z-30 hidden h-full w-2 cursor-col-resize touch-none bg-transparent hover:bg-primary/40 focus-visible:bg-primary/40 lg:block"
+                onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+                onPointerMove={event => {
+                    const parent = event.currentTarget.parentElement
+                    if (!parent || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+                    parent.style.setProperty("--watch-width", Math.max(300, Math.min(window.innerWidth * 0.48, parent.getBoundingClientRect().right - event.clientX)) + "px")
+                }}
+                onKeyDown={event => {
+                    const parent = event.currentTarget.parentElement
+                    if (!parent || !["ArrowLeft", "ArrowRight"].includes(event.key)) return
+                    event.preventDefault()
+                    parent.style.setProperty("--watch-width", Math.max(300, Math.min(window.innerWidth * 0.48, parent.offsetWidth + (event.key === "ArrowLeft" ? 20 : -20))) + "px")
+                }}
+                onDoubleClick={event => event.currentTarget.parentElement?.style.removeProperty("--watch-width")} />
             {source === "server" ? (
                 <ServerWatchlistPanel key={sessionKey} catalogs={catalogs} symbol={symbol} market={marketType} onSelect={onSelect}
                     onLocal={() => onSourceChange("local")} delayedBistEnabled={delayedBistEnabled} />
@@ -107,7 +122,7 @@ function LocalChartWatchlist({ symbol, marketType, onSelect, local, actions, lay
                             onClick={actions.toggleSwitcher}
                             className="flex items-center gap-1 rounded-sm border border-border bg-raised px-2.5 py-1.5 text-sm font-semibold hover:bg-overlay"
                         >
-                            <span>{local.activeList?.name || "Izleme Listesi"}</span>
+                            <span>{local.activeList?.name || "İzleme Listesi"}</span>
                             <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                         </button>
                         {local.switcherOpen && (

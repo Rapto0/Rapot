@@ -37,6 +37,8 @@ function tracker({ allowed = true, responses = {}, bistQuote = {}, rsiRows = {},
       streams.push({ values: Array.from(values), ...options });
       return { prices: {}, receivedAtBySymbol: {}, status: 'connecting', flush: () => requests.push('refresh-crypto') };
     } },
+    './symbol-summary': { SymbolSummary: 'dialog', FlashPrice: 'span' },
+    '@/lib/terminal-preferences': { readTerminalPreferences: () => ({ market: 'BIST' }) },
     '@/lib/rsi-tracker': model,
   }, `\nconst window = { crypto: { randomUUID: () => '12345678-test-1234-1234-123456789abc' } };`);
   state.reset(); source.RsiTracker(); mounted = true;
@@ -429,4 +431,18 @@ test('BIST archive highlights the session date and distinguishes missing intrada
   assert.doesNotMatch(view,/gecikmeli kaynak yapılandırılmadı/);
   assert.equal(model.rsiDisplayStatus({last:{...point,current:false}},true),'Eski kapanış');
   assert.equal(model.rsiDisplayStatus({closed_source:'bist_no_trade'},true),'Kayıt yok');
+});
+
+
+test('row opens the summary while chart, alarm and AI shortcuts retain the selected symbol', () => {
+  const app = tracker();
+  const row = symbolRows(app.render())[0];
+  assert.deepEqual(nodes(row).filter(n => n.type === 'a').map(n => n.props.href), [
+    '/chart?symbol=PAY00&market=BIST', '/alarms?symbol=PAY00&market=BIST', '/ai?symbol=PAY00&market=BIST',
+  ]);
+  button(row, 'PAY00').props.onClick();
+  const detail = nodes(app.render()).find(n => n.type === 'dialog');
+  assert.equal(detail.props.symbol, 'PAY00');
+  detail.props.onDismiss();
+  assert.equal(nodes(app.render()).some(n => n.type === 'dialog'), false);
 });

@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff, Lock, ShieldCheck, KeyRound, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff, Lock, ShieldCheck, ArrowRight } from 'lucide-react';
 import { signIn } from '@/lib/api/auth-api';
 import { ApiError } from '@/lib/api/core';
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,19 @@ export default function LoginPage() {
     const [targetPath, setTargetPath] = useState('/');
     const [error, setError] = useState('');
     const [pending, setPending] = useState(false);
+    const [capsLock, setCapsLock] = useState(false);
+    const [until, setUntil] = useState(0);
+    const [remaining, setRemaining] = useState(0);
+
+    useEffect(() => {
+        if (!until) return;
+        const timer = window.setInterval(() => {
+            const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+            setRemaining(seconds);
+            if (!seconds) setUntil(0);
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [until]);
 
     useEffect(() => {
         setTargetPath(returnDestination(window.location.search, window.location.origin));
@@ -40,13 +53,19 @@ export default function LoginPage() {
 
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (pending) return;
+        if (pending || until > Date.now()) return;
         setPending(true);
         setError('');
         try {
             await signIn(username.trim(), password);
             router.replace(returnDestination(window.location.search, window.location.origin));
         } catch (cause) {
+            if (cause instanceof ApiError && cause.status === 429) {
+                const seconds = cause.retryAfterSeconds ?? 60;
+                setUntil(Date.now() + seconds * 1000);
+                setRemaining(seconds);
+                return;
+            }
             setError(cause instanceof ApiError && cause.status === 401
                 ? 'Kullanıcı adı veya şifre hatalı.'
                 : cause instanceof Error ? cause.message : 'Giriş yapılamadı.');
@@ -77,12 +96,8 @@ export default function LoginPage() {
     );
 
     return (
-        <PageShell
-            label="Kimlik Doğrulama"
-            title="Giriş yap"
-            description="Kişisel terminalinize yönetici hesabınızla giriş yapın. Piyasa verileri, grafikler, tarayıcı, ekonomik takvim, araştırmalar ve alarm yönetimi özel erişim gerektirir."
-        >
-            <div className="mx-auto grid w-full max-w-4xl gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+        <div className="grid min-h-dvh place-items-center bg-base p-4">
+            <div className="w-full max-w-md">
                 <form onSubmit={submit} className="terminal-panel flex w-full flex-col gap-4 rounded-sm p-6">
                     <div className="flex items-center justify-between gap-3 border-b border-border pb-3.5">
                         <div className="flex items-center gap-2.5">
@@ -90,7 +105,7 @@ export default function LoginPage() {
                                 <Lock aria-hidden="true" className="h-4 w-4" />
                             </span>
                             <div>
-                                <div className="text-sm font-semibold text-foreground">Yönetici Oturumu</div>
+                                <h1 className="text-lg font-semibold text-foreground">Rapot · Giriş yap</h1>
                                 <div className="text-xs text-muted-foreground">Rapot Kurumsal Piyasa Terminali</div>
                             </div>
                         </div>
@@ -120,6 +135,9 @@ export default function LoginPage() {
                         <div className="relative">
                             <Input
                                 name="password"
+                                onKeyDown={event => setCapsLock(event.getModifierState('CapsLock'))}
+                                onKeyUp={event => setCapsLock(event.getModifierState('CapsLock'))}
+                                onBlur={() => setCapsLock(false)}
                                 type={showPassword ? 'text' : 'password'}
                                 value={password}
                                 onChange={(event) => setPassword(event.target.value)}
@@ -140,43 +158,22 @@ export default function LoginPage() {
                         </div>
                     </label>
 
+                    {capsLock && <p role="status" className="text-xs text-warning">Caps Lock açık. Şifrenizi kontrol edin.</p>}
+                    {remaining > 0 && <p role="alert" className="text-xs text-warning">Çok fazla giriş denemesi yapıldı.</p>}
                     {error && (
                         <p role="alert" className="rounded-sm border border-loss/40 bg-loss/10 px-3 py-2 text-xs font-medium text-loss">
                             {error}
                         </p>
                     )}
 
-                    <Button type="submit" variant="brand" disabled={pending} className="mt-1 h-10 w-full">
-                        {pending ? 'Giriş yapılıyor…' : 'Giriş yap'}
+                    <Button type="submit" variant="brand" disabled={pending || remaining > 0} className="mt-1 h-10 w-full">
+                        {remaining > 0 ? `${remaining} sn sonra tekrar deneyin` : pending ? 'Giriş yapılıyor…' : 'Giriş yap'}
                         {!pending && <ArrowRight aria-hidden="true" className="h-4 w-4" />}
                     </Button>
 
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                        Oturumunuz güvenli HttpOnly çerez ile korunur; sayfa yenilemelerinde ve yeni sekmelerde oturum süreniz dolana kadar geçerlidir.
-                    </p>
+                    <Link href="/" className="text-center text-xs text-muted-foreground underline">Ana sayfaya dön</Link>
                 </form>
-
-                <aside className="space-y-3 rounded-sm border border-border bg-surface p-4 text-xs">
-                    <div className="flex items-center gap-2 font-semibold text-foreground">
-                        <KeyRound aria-hidden="true" className="h-4 w-4 text-brand" />
-                        <span>Oturum Güvenlik Mimarisi</span>
-                    </div>
-                    <ul className="space-y-2.5 text-muted-foreground">
-                        <li className="rounded-sm border border-border bg-base/70 p-2.5">
-                            <div className="font-medium text-foreground">HttpOnly; SameSite=Lax Çerez</div>
-                            <div className="mt-0.5 text-[11px]">JavaScript üzerinden erişilemeyen sunucu imzalı oturum saklama.</div>
-                        </li>
-                        <li className="rounded-sm border border-border bg-base/70 p-2.5">
-                            <div className="font-medium text-foreground">Çift Gönderimli CSRF Koruması</div>
-                            <div className="mt-0.5 text-[11px]">Durum değiştiren tüm işlemlerde başlık ve çerez eşleşmesi zorunludur.</div>
-                        </li>
-                        <li className="rounded-sm border border-border bg-base/70 p-2.5">
-                            <div className="font-medium text-foreground">30 sn Yalıtılmış WS Bileti</div>
-                            <div className="mt-0.5 text-[11px]">Gerçek zamanlı soket bağlantıları tek kullanımlık kısa ömürlü bilet kullanır.</div>
-                        </li>
-                    </ul>
-                </aside>
             </div>
-        </PageShell>
+        </div>
     );
 }

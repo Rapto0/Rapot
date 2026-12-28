@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import Link from "next/link"
+import { alarmChartHref } from "@/lib/advanced-alarm-events"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { AlarmSymbolPicker } from "@/components/alarms/alarm-symbol-picker"
@@ -281,7 +282,7 @@ export default function AlarmsPage() {
                             {rule.symbols.map(item => (
                                 <Link
                                     key={`${item.market_type}:${item.symbol}`}
-                                    href={`/chart?symbol=${encodeURIComponent(item.symbol)}&market=${item.market_type}`}
+                                    href={alarmChartHref(item.symbol, item.market_type, rule.timeframe) ?? "/chart"}
                                     className="mono-numbers inline-flex items-center rounded-sm border border-border bg-base px-2 py-0.5 text-[11px] text-foreground transition-colors hover:border-brand/50 hover:bg-raised"
                                 >
                                     {item.symbol} ({item.market_type})
@@ -305,7 +306,7 @@ export default function AlarmsPage() {
                     {events.isError && <p role="alert" className="text-sm text-loss">Geçmiş yenilenemedi: {errorLabel(events.error)} {events.data ? "Son alınan kayıtlar gösteriliyor." : ""}</p>}
                     {events.data?.events.length === 0 && <p className="text-sm text-muted-foreground">Henüz tetik kaydı yok.</p>}
                     {events.data?.events.map(event => <article key={event.id} className="space-y-1 border-t border-border pt-3 text-xs">
-                        <p className="break-words font-medium text-foreground">{event.rule_name} · <span className="font-mono">{event.symbol}</span> ({event.market_type}) · {event.side === "dip" ? "Dip" : "Tepe"} · Değer: <span className="mono-numbers">{Number.isFinite(event.value) ? event.value.toFixed(2) : "—"}</span></p>
+                        <p className="break-words font-medium text-foreground">{event.rule_name} · <Link className="font-mono underline" href={alarmChartHref(event.symbol, event.market_type, event.timeframe) ?? "/chart"}>{event.symbol}</Link> ({event.market_type}) · {event.side === "dip" ? "Dip" : "Tepe"} · Değer: <span className="mono-numbers">{Number.isFinite(event.value) ? event.value.toFixed(2) : "—"}</span></p>
                         <p className="mono-numbers text-muted-foreground">Tetik: {dateLabel(event.created_at)} · Mum: {dateLabel(event.bar_time)} · {event.timeframe}</p>
                         <p className={event.delivery_status === "sent" ? "text-profit" : event.delivery_status === "failed" ? "text-loss" : "text-muted-foreground"}>{DELIVERY_LABELS[event.delivery_status]}</p>
                         {event.delivery_error && <p className="break-words text-loss">{event.delivery_error}</p>}

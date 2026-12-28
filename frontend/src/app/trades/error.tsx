@@ -16,9 +16,9 @@ export default function TradesError({
         <div className="mx-auto flex h-9 w-9 items-center justify-center border border-loss/40 bg-loss/10 text-loss">
           <AlertTriangle className="h-4 w-4" />
         </div>
-        <h1 className="text-sm font-semibold text-loss">Islem gecmisi sayfasi yuklenemedi</h1>
+        <h1 className="text-sm font-semibold text-loss">İşlem geçmişi sayfası yüklenemedi</h1>
         <p className="text-xs text-muted-foreground">
-          {error?.message || "Beklenmeyen bir hata olustu. Lütfen tekrar deneyin."}
+          {error?.message || "Beklenmeyen bir hata oluştu. Lütfen tekrar deneyin."}
         </p>
         <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={reset}>
           Tekrar dene

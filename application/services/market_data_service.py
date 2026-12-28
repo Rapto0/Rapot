@@ -107,12 +107,12 @@ async def build_market_overview_payload(
 async def build_market_indices_payload(
     *,
     symbols: list[str],
-    market_index_cache: dict[str, tuple[datetime, dict[str, float | str]]],
+    market_index_cache: dict[str, tuple[datetime, dict[str, float | str | list[float]]]],
     market_index_cache_ttl: timedelta,
     market_index_canonical: dict[str, str],
     market_index_fallbacks: dict[str, str],
     provider: MarketDataProvider,
-) -> list[dict[str, float | str]]:
+) -> list[dict[str, float | str | list[float]]]:
     unique_symbols = []
     for raw_symbol in symbols:
         normalized = raw_symbol.strip().upper().lstrip("$")
@@ -124,7 +124,7 @@ async def build_market_indices_payload(
 
     unique_symbols = unique_symbols[:30]
 
-    items: list[dict[str, float | str]] = []
+    items: list[dict[str, float | str | list[float]]] = []
     now = datetime.now()
     for ticker_symbol in unique_symbols:
         cached = market_index_cache.get(ticker_symbol)
@@ -182,12 +182,20 @@ async def build_market_indices_payload(
             ((current_price - previous_close) / previous_close) * 100 if previous_close else 0.0
         )
 
-        item: dict[str, float | str] = {
+        item: dict[str, float | str | list[float]] = {
             "symbol": ticker_symbol,
+            "history": [float(v) for v in close_values.tail(32) if math.isfinite(v)],
             "regularMarketPrice": current_price,
             "regularMarketChangePercent": change_percent,
             "shortName": _MARKET_INDEX_DISPLAY_NAMES.get(ticker_symbol, ticker_symbol),
         }
+        if {"Low", "High"} <= set(hist.columns):
+            with suppress(ValueError, TypeError, IndexError):
+                latest = hist.dropna(subset=["Close"]).iloc[-1]
+                low, high = float(latest["Low"]), float(latest["High"])
+                if math.isfinite(low) and math.isfinite(high) and low <= current_price <= high:
+                    item["regularMarketDayLow"] = low
+                    item["regularMarketDayHigh"] = high
         market_index_cache[ticker_symbol] = (now, item)
         items.append(item)
 

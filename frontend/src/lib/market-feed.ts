@@ -5,6 +5,9 @@ export const MARKET_STALE_MS = 30_000
 
 export interface MarketQuote extends MarketSourceMetadata {
   value?: number
+  high?: number
+  low?: number
+  history?: number[]
   change?: number
 }
 
@@ -30,6 +33,9 @@ export function normalizeMarketQuotes(payload: unknown, symbols: readonly string
     const symbol = item.symbol.toUpperCase()
     if (!requested.has(symbol) || (!finiteNumber(item.regularMarketPrice) && !item.state)) continue
     quotes[symbol] = {
+      ...(finiteNumber(item.regularMarketDayHigh) && finiteNumber(item.regularMarketDayLow) ?
+        { high: item.regularMarketDayHigh, low: item.regularMarketDayLow } : {}),
+      ...(Array.isArray(item.history) && item.history.every(finiteNumber) ? { history: item.history.slice(-32) } : {}),
       ...(finiteNumber(item.regularMarketPrice) ? { value: item.regularMarketPrice } : {}),
       ...(finiteNumber(item.regularMarketChangePercent)
         ? { change: item.regularMarketChangePercent } : {}),

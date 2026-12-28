@@ -45,7 +45,7 @@ function IndicatorWorkspace({ symbol, market, timeframe, identity }: Props & { i
         queryKey: ["custom-indicator-preview", identity, payload],
         queryFn: ({ signal }) => previewCustomIndicator(payload!, signal),
         enabled: payload !== null,
-        refetchInterval: payload ? 1000 : false,
+        refetchInterval: payload ? (market === "BIST" ? 300_000 : 1000) : false,
         refetchIntervalInBackground: false,
         gcTime: 0,
         retry: false,
@@ -86,7 +86,7 @@ function IndicatorWorkspace({ symbol, market, timeframe, identity }: Props & { i
             {applied && <Button type="button" variant="outline" onClick={() => setApplied(null)}>Önizlemeyi durdur</Button>}
             {applied && <Button type="button" variant="outline" onClick={transfer} disabled={dirty}>Bu ayarlarla alarm oluştur</Button>}
         </div>
-        <p className="text-xs text-muted-foreground">{symbol} · {market} · Grafik: {timeframe} · Gösterge: {payload?.chart_timeframe ?? (baseTimeframe || timeframe)} · Ekran önizlemesi saniyede bir yenilenir; sunucudaki alarm bu ekranı beklemeden her canlı fiyat olayında değerlendirilir. Ana periyot için 60 = saat, 3D = üç gün, 2W = iki hafta. Kalıcı alarmı <Link href={`/alarms?symbol=${encodeURIComponent(symbol)}&market=${market}`} className="text-primary underline">Alarm Merkezi&apos;nden</Link> bir izleme listesine veya sembole kurabilirsiniz.</p>
+        <p className="text-xs text-muted-foreground">{symbol} · {market} · Grafik: {timeframe} · Gösterge: {payload?.chart_timeframe ?? (baseTimeframe || timeframe)} · {market === "BIST" ? "Önizleme 5 dakikada bir yenilenir. En az 15 dakika gecikmeli kapanışları kullanır. Canlı alarm veri bekliyor." : "Önizleme saniyede bir yenilenir."} Ana periyot için 60 = saat, 3D = üç gün, 2W = iki hafta. Kalıcı alarmı <Link href={`/alarms?symbol=${encodeURIComponent(symbol)}&market=${market}`} className="text-primary underline">Alarm Merkezi&apos;nden</Link> bir izleme listesine veya sembole kurabilirsiniz.</p>
         {catalog.isError && <p role="alert" className="text-xs text-loss">Gösterge kataloğu alınamadı. <button type="button" onClick={() => void catalog.refetch()} className="underline">Yenile</button></p>}
         {!catalog.data && !catalog.isError && <p role="status" className="text-xs text-muted-foreground">Ayarlar yükleniyor…</p>}
         {spec && <>
@@ -100,7 +100,7 @@ function IndicatorWorkspace({ symbol, market, timeframe, identity }: Props & { i
         {preview.data && <div className="space-y-3">
             <p role="status" className="text-xs">Kaynak: {preview.data.source || "Doğrulanmadı"} · {resultReady ? "Hesap hazır" : "Güncel sonuç hazır değil"}{latest ? ` · ${latest.confirmed ? "Kapanmış mum" : "Gelişen mum"} · ${timeLabel(latest.time, market)}` : ""}{preview.data.reason || latest?.reason ? ` · ${preview.data.reason || latest?.reason}` : ""}</p>
             <p className="text-xs text-muted-foreground">{receivedTime !== null && receivedAge !== null ? `Veri yaşı: ${receivedAge} saniye · Alınma: ${timeLabel(receivedTime, market)}` : "Verinin alınma zamanı doğrulanmadı."}{!resultReady && latest ? " Aşağıdaki değerler son hesaplamadır; güncel alarm koşulu olarak değerlendirilmemelidir." : ""}</p>
-            <p className="text-xs text-muted-foreground">{sourceTime === null ? "Ortak fiyat gözlem zamanı doğrulanmadı." : `Bütün etkin periyotların ortak fiyat zamanı: ${new Date(sourceTime * 1000).toLocaleString("tr-TR", { timeZone: market === "BIST" ? "Europe/Istanbul" : "UTC", dateStyle: "short", timeStyle: "medium" })} · ${market === "BIST" ? "TSİ" : "UTC"}`}</p>
+            <p className="text-xs text-muted-foreground">{market === "BIST" && sourceTime !== null ? `Son kapanış · ${timeLabel(sourceTime, market)}` : sourceTime === null ? "Ortak fiyat gözlem zamanı doğrulanmadı." : `Bütün etkin periyotların ortak fiyat zamanı: ${new Date(sourceTime * 1000).toLocaleString("tr-TR", { timeZone: market === "BIST" ? "Europe/Istanbul" : "UTC", dateStyle: "short", timeStyle: "medium" })} · ${market === "BIST" ? "TSİ" : "UTC"}`}</p>
             {latest && spec && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">{spec.outputs.map(item => <div key={item.key} className="rounded border border-border p-2"><dt className="text-[10px] text-muted-foreground">{item.label}</dt><dd className="mt-1 font-mono text-sm">{numberLabel(latest.outputs[item.key])}</dd></div>)}</dl>}
             {series && <div className="rounded border border-border p-2">
                 <label className="flex items-center gap-2 text-xs"><span>Çizgi</span><Select aria-label="Özel gösterge çizgisi" className="max-w-72" value={selectedOutput} onChange={event => setOutput(event.target.value)}>{numeric.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</Select><span className="text-muted-foreground">{series.count} mum</span></label>

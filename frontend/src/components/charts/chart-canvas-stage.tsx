@@ -21,12 +21,13 @@ interface ChartCanvasStageProps {
     onToggleIndicator: (id: string) => void
     onOpenIndicator: (id: string) => void
     onRemoveIndicator: (id: string) => void
+    controls: ReactNode
     drawingTools: ReactNode
 }
 
 export function ChartCanvasStage({
     containerRef, overlays, hasIndicatorPanes, fullscreen, heightClass, hasCandles, loading, fetching, error,
-    onRetry, onToggleIndicator, onOpenIndicator, onRemoveIndicator, drawingTools, closesAt,
+    onRetry, onToggleIndicator, onOpenIndicator, onRemoveIndicator, drawingTools, controls, closesAt,
 }: ChartCanvasStageProps) {
     return <>
         {error !== null && hasCandles && (
@@ -39,10 +40,10 @@ export function ChartCanvasStage({
             hasIndicatorPanes && "mb-3",
         )}>
             {overlays.length > 0 && (
-                <div className="absolute left-3 top-3 z-20 flex flex-col gap-1 pointer-events-none">
+                <div className="absolute left-3 top-3 z-20 flex max-h-[50%] max-w-[75%] flex-wrap gap-1 overflow-auto pointer-events-none">
                     {overlays.map((ind) => (
                         <div key={ind.id} className="pointer-events-auto flex items-center gap-2 rounded-sm border border-border/50 bg-background/80 px-2 py-1 backdrop-blur-sm">
-                            <span className="text-xs font-medium">{ind.meta.shortName}</span>
+                            <span className="text-xs font-medium" style={{color:ind.color}}>{ind.meta.shortName} {ind.params.period}</span>
                             <IconButton
                                 onClick={() => onToggleIndicator(ind.id)}
                                 className="text-muted-foreground hover:text-foreground"
@@ -91,6 +92,22 @@ export function ChartCanvasStage({
 
             {closesAt != null && <ChartCandleCountdown closesAt={closesAt} />}
             {drawingTools}
+            {controls}
         </div>
+        <button type="button" aria-label="Fiyat paneli yüksekliği" title="Sürükleyin veya ok tuşlarını kullanın"
+            className="block h-2 w-full cursor-row-resize touch-none border-y border-border bg-muted/40 hover:bg-primary/40"
+            onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+            onPointerMove={event => {
+                const target = event.currentTarget.previousElementSibling as HTMLElement
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+                target.style.setProperty("height", Math.max(220, Math.min(window.innerHeight, event.clientY - target.getBoundingClientRect().top)) + "px")
+            }}
+            onKeyDown={event => {
+                if (!["ArrowUp", "ArrowDown"].includes(event.key)) return
+                event.preventDefault()
+                const target = event.currentTarget.previousElementSibling as HTMLElement
+                target.style.setProperty("height", Math.max(220, Math.min(window.innerHeight, target.offsetHeight + (event.key === "ArrowUp" ? -20 : 20))) + "px")
+            }}
+            onDoubleClick={event => (event.currentTarget.previousElementSibling as HTMLElement).style.removeProperty("height")} />
     </>
 }

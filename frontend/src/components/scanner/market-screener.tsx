@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, type FormEvent } from "react"
-import Link from "next/link"
+import { FlashPrice, SymbolSummary } from "./symbol-summary"
 import { useQuery } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,7 +12,7 @@ import {
     SCREENER_LABELS, screenerColumns, screenerKey, screenerMetric, screenerPeriods,
     type ScreenerCriterion, type ScreenerField, type ScreenerMetric, type ScreenerRequest,
 } from "@/lib/market-screener"
-import { rsiSourceTime, trackerChartHref, trackerNumber, type TrackerMarket } from "@/lib/rsi-tracker"
+import { rsiSourceTime, trackerNumber, type TrackerMarket } from "@/lib/rsi-tracker"
 
 const initialRequest: ScreenerRequest = {
     market: "BIST", search: "", filters: [], sort: null, descending: false, page: 1,
@@ -22,16 +22,23 @@ const labelClass = "grid min-w-0 gap-1 text-xs text-muted-foreground"
 const inputClass = "h-11 min-w-0 text-base sm:text-sm"
 type DraftCriterion = { id: number; metric: ScreenerMetric; minimum: string; maximum: string }
 
-function MetricSelect({ label, value, onChange, symbol = false }: {
+function metricName(field: ScreenerField, market: TrackerMarket) {
+    if (market === "BIST" && field === "change_pct") return "Günlük değişim"
+    if (market === "BIST" && field === "volume_24h") return "Son seans hacmi (adet)"
+    return SCREENER_LABELS[field]
+}
+
+function MetricSelect({ label, value, onChange, market, symbol = false }: {
+    market: TrackerMarket
     label: string; value: ScreenerMetric | null; onChange: (metric: ScreenerMetric | null) => void; symbol?: boolean;
 }) {
-    const periods = value ? screenerPeriods(value.field) : []
+    const periods = value ? screenerPeriods(value.field, market) : []
     return <>
         <label className={labelClass}>{label}
             <Select className={inputClass} value={value?.field ?? "symbol"}
                 onChange={event => onChange(event.target.value === "symbol" ? null : screenerMetric(event.target.value as ScreenerField))}>
                 {symbol && <option value="symbol">Sembol</option>}
-                {fields.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+                {fields.map(([key]) => <option key={key} value={key}>{metricName(key,market)}</option>)}
             </Select>
         </label>
         {value && periods.length > 0 && <label className={labelClass}>{label} periyodu
@@ -48,6 +55,7 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
     const [settings, setSettings] = useState(request)
     const [filters, setFilters] = useState<DraftCriterion[]>([])
     const [nextFilterId, setNextFilterId] = useState(1)
+    const [detail, setDetail] = useState("")
     const [formError, setFormError] = useState("")
     const scan = useQuery({
         queryKey: ["market-screener", sessionKey, request],
@@ -55,11 +63,28 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
         enabled: allowed,
         retry: false,
         staleTime: 0,
+        refetchInterval: request.market === "BIST" ? 120_000 : 30_000,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
     })
     const columns = screenerColumns(request)
     const result = allowed ? scan.data : undefined
+
+    function sortRows(sort: ScreenerMetric | null) {
+        const same = sort && request.sort ? screenerKey(sort) === screenerKey(request.sort) : sort === request.sort
+        const descending = same ? !request.descending : false
+        setRequest({ ...request, sort, descending, page: 1 })
+        if (settings.market === request.market) setSettings({ ...settings, sort, descending })
+    }
+
+    function switchMarket(market: TrackerMarket) {
+        function adapt(metric: ScreenerMetric) {
+            return metric.period && !screenerPeriods(metric.field, market).includes(metric.period)
+                ? screenerMetric(metric.field) : metric
+        }
+        setSettings({ ...settings, market, search: "", sort: settings.sort && adapt(settings.sort) })
+        setFilters(filters.map(item => ({ ...item, metric: adapt(item.metric) })))
+    }
 
     function submit(event: FormEvent) {
         event.preventDefault()
@@ -90,17 +115,18 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
 
     if (!allowed) return null
     return <section className="min-w-0 overflow-hidden rounded border border-border bg-surface" aria-label="Tam evren taraması">
+        {detail && <SymbolSummary symbol={detail} market={request.market} onDismiss={() => setDetail("")}/>}
         <form onSubmit={submit} className="space-y-3 border-b border-border px-4 py-3">
             <div className="flex flex-wrap items-end gap-3">
                 <label className={labelClass}>Piyasa
-                    <Select className={inputClass} value={settings.market} onChange={event => setSettings({ ...settings, market: event.target.value === "Kripto" ? "Kripto" : "BIST", search: "" })}>
+                    <Select className={inputClass} value={settings.market} onChange={event => switchMarket(event.target.value === "Kripto" ? "Kripto" : "BIST")}>
                         <option value="BIST">BIST</option><option value="Kripto">Binance Spot · USDT</option>
                     </Select>
                 </label>
                 <label className={labelClass}>Sembol ara
                     <Input className={inputClass} type="search" maxLength={24} value={settings.search} onChange={event => setSettings({ ...settings, search: event.target.value })} />
                 </label>
-                <MetricSelect label="Sırala" symbol value={settings.sort} onChange={sort => setSettings({ ...settings, sort })} />
+                <MetricSelect market={settings.market} label="Sırala" symbol value={settings.sort} onChange={sort => setSettings({ ...settings, sort })} />
                 <label className={labelClass}>Sıra
                     <Select className={inputClass} value={settings.descending ? "desc" : "asc"} onChange={event => setSettings({ ...settings, descending: event.target.value === "desc" })}>
                         <option value="asc">Artan</option><option value="desc">Azalan</option>
@@ -108,7 +134,7 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
                 </label>
             </div>
             {filters.map((filter, index) => <fieldset key={filter.id} className="flex flex-wrap items-end gap-2 border-t border-border pt-3" aria-label={`Koşul ${index + 1}`}>
-                <MetricSelect label={`Koşul ${index + 1}`} value={filter.metric} onChange={metric => metric && updateFilter(filter.id, { metric })} />
+                <MetricSelect market={settings.market} label={`Koşul ${index + 1}`} value={filter.metric} onChange={metric => metric && updateFilter(filter.id, { metric })} />
                 <label className={labelClass}>En az<Input className={`${inputClass} w-28`} type="number" step="any" value={filter.minimum} onChange={event => updateFilter(filter.id, { minimum: event.target.value })} /></label>
                 <label className={labelClass}>En çok<Input className={`${inputClass} w-28`} type="number" step="any" value={filter.maximum} onChange={event => updateFilter(filter.id, { maximum: event.target.value })} /></label>
                 <Button type="button" variant="outline" className="min-h-11" onClick={() => setFilters(values => values.filter(item => item.id !== filter.id))} aria-label={`Koşul ${index + 1} kaldır`}>Kaldır</Button>
@@ -120,6 +146,9 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
                 }}>Koşul ekle</Button>
                 <Button type="submit" className="min-h-11" disabled={scan.isFetching}>Tara</Button>
             </div>
+            {settings.market === "BIST" && <p className="text-xs text-muted-foreground">Fiyat ve değişim en az 15 dakika gecikmeli veya son kapanıştan gelir. Hacim son tamamlanan seansa aittir. Eksik veri filtreye girmez.</p>}
+            {(settings.sort?.field === "ema_trend" || filters.some(item => item.metric.field === "ema_trend")) &&
+                <p className="text-xs text-muted-foreground">Fiyat son kapanmış mumun EMA20 değerinin üstündeyse +1, eşitse 0, altındaysa −1.</p>}
             {formError && <p role="alert" className="text-xs text-loss">{formError}</p>}
         </form>
         <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 text-xs text-muted-foreground">
@@ -133,24 +162,33 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
             <table className="w-full whitespace-nowrap text-sm">
                 <caption className="sr-only">Piyasa taraması sonuçları ve veri kapsamı</caption>
                 <thead className="bg-raised text-xs text-muted-foreground"><tr>
-                    <th scope="col" className="px-4 py-3 text-left">Sembol</th>
+                    <th scope="col" className="px-4 py-3 text-left" aria-sort={request.sort ? undefined : request.descending ? "descending" : "ascending"}>
+                        <button className="min-h-9 hover:underline" type="button" onClick={() => sortRows(null)}>Sembol {!request.sort && (request.descending ? "↓" : "↑")}</button>
+                    </th>
                     {columns.map(metric => {
                         const key = screenerKey(metric)
-                        return <th scope="col" key={key} className="px-4 py-3 text-right">
-                            {SCREENER_LABELS[metric.field]} {metric.period ?? (metric.field !== "change_pct" ? request.market === "BIST" ? "TRY" : "USDT" : "")}
+                        const selected = request.sort && screenerKey(request.sort) === key
+                        const unit = metric.field === "price" ? request.market === "BIST" ? "TRY" : "USDT"
+                            : metric.field === "volume_24h" && request.market === "Kripto" ? "USDT" : ""
+                        return <th scope="col" key={key} className="px-4 py-3 text-right" aria-sort={selected ? request.descending ? "descending" : "ascending" : undefined}>
+                            <button className="min-h-9 hover:underline" type="button" onClick={() => sortRows(metric)}>
+                                {metricName(metric.field,request.market)} {metric.period ?? unit} {selected && (request.descending ? "↓" : "↑")}
+                            </button>
                             {result && <span className="block font-normal">{result.coverage[key] ?? 0}/{result.candidates} veri</span>}
                         </th>
                     })}
                 </tr></thead>
                 <tbody>
-                    {result?.rows.map(row => <tr key={row.symbol} className="border-b border-border even:bg-raised/30">
-                        <th scope="row" className="px-4 py-2 text-left"><Link href={trackerChartHref(row.symbol, request.market)} className="inline-flex min-h-9 items-center underline-offset-4 hover:underline">{row.symbol}</Link></th>
+                    {result?.rows.map(row => <tr key={request.market + row.symbol} onClick={() => setDetail(row.symbol)} className="cursor-pointer border-b border-border even:bg-raised/30 hover:bg-raised">
+                        <th scope="row" className="px-4 py-2 text-left"><button type="button" className="inline-flex min-h-9 items-center underline-offset-4 hover:underline" onClick={() => setDetail(row.symbol)} aria-label={row.symbol + " özetini aç"}>{row.symbol}</button></th>
                         {columns.map(metric => {
                             const key = screenerKey(metric)
                             const reading = row.values[key]
                             return <td key={key} className="px-4 py-2 text-right font-mono tabular-nums" title={reading ? `${rsiSourceTime(reading.as_of)} TSİ · ${reading.source}` : "Hazır veri yok"}>
-                                {trackerNumber(reading?.value)}{reading && metric.field === "change_pct" ? "%" : ""}
-                                {reading?.kind === "closed" && <span className="block font-sans text-[10px] text-muted-foreground">Kapanmış mum</span>}
+                                {metric.field === "price" ? <FlashPrice price={reading?.value}>{trackerNumber(reading?.value)}</FlashPrice>
+                                    : reading && metric.field === "ema_trend" ? reading.value > 0 ? "Üstünde (+1)" : reading.value < 0 ? "Altında (−1)" : "Eşit (0)"
+                                    : trackerNumber(reading?.value)}{reading && metric.field === "change_pct" ? "%" : ""}
+                                {reading?.kind === "closed" && <span className="block font-sans text-[10px] text-muted-foreground">{request.market === "BIST" ? (reading.source === "bist_delayed" ? "Gecikmeli" : "Kapanış") + " · " + rsiSourceTime(reading.as_of) : reading.source === "binance_checkpoint" ? "Son kapanış · " + rsiSourceTime(reading.as_of) : "Kapanmış mum"}</span>}
                             </td>
                         })}
                     </tr>)}

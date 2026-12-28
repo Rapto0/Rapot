@@ -42,6 +42,7 @@ export function MobileNav() {
   // Back/forward navigation must not leave a modal over the new page.
   useEffect(() => { dialogRef.current?.close() }, [pathname])
 
+  if (pathname === "/login") return null
   return (
     <>
       <nav aria-label="Mobil gezinme" className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm md:hidden">
@@ -151,6 +152,7 @@ export function MobileNav() {
 export function MobileHeader() {
   const pathname = usePathname()
   const { apiState } = useApiHealth()
+  if (pathname === "/login") return null
   return (
     <header className="fixed inset-x-0 top-0 z-50 flex h-[56px] items-center justify-between gap-3 border-b border-border bg-surface/95 px-3 backdrop-blur-sm md:hidden">
       <Link href="/" className="flex min-w-0 items-center gap-2.5" aria-label="Rapot ana sayfa">

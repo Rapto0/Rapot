@@ -167,9 +167,16 @@ def test_every_input_matches_original_pine_metadata(spec, count):
     )
 
 
-def test_snapshot_seventh_timeframe_really_is_seven_days():
+def test_snapshot_seventh_timeframe_is_weekly_including_old_presets():
+    from application.services.custom_indicators.catalog import requirements, validate_config
+
     fields = {field["key"]: field for field in SPECS[1]["inputs"]}
-    assert fields["tf7"]["default"] == "7D"
+    assert fields["tf7"]["default"] == "1W"
+    for inputs in ({}, {"tf7": "7D"}):
+        params = validate_config("rsi_snapshot", inputs)
+        assert params["tf7"] == "1W"
+        periods = {r["timeframe"] for r in requirements("rsi_snapshot", params)}
+        assert "1W" in periods and "7D" not in periods
     assert "max" not in fields["len1"]
     assert "max" not in fields["serialPts1"]
 

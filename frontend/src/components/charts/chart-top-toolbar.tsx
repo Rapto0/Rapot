@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
     BarChart3, ChevronDown, Eye, EyeOff, LineChart, Maximize2, Minimize2,
     PanelRightClose, PanelRightOpen, Pencil, Search, Settings2, Trash2, TrendingDown, TrendingUp, Zap,
@@ -16,6 +16,7 @@ import {
 } from "./chart-constants"
 
 interface ChartTopToolbarProps {
+    chartControls?: ReactNode
     symbol: string
     marketType: MarketType
     timeframe: string
@@ -61,7 +62,7 @@ interface ChartTopToolbarProps {
 }
 
 export function ChartTopToolbar({
-    symbol, marketType, timeframe, timeZoneLabel, dataSource, referenceChart = false, symbolSearch, quote, activeIndicators,
+    chartControls, symbol, marketType, timeframe, timeZoneLabel, dataSource, referenceChart = false, symbolSearch, quote, activeIndicators,
     onTimeframeChange, indicatorActions, drawingOpen, watchlistOpen, fullscreen, comparison,
     onToggleDrawing, onToggleWatchlist, onToggleFullscreen,
 }: ChartTopToolbarProps) {
@@ -69,6 +70,26 @@ export function ChartTopToolbar({
     const [showIndicatorSearch, setShowIndicatorSearch] = useState(false)
     const [indicatorSearchQuery, setIndicatorSearchQuery] = useState("")
     const { open, query, bistSymbols, cryptoSymbols, onOpenChange, onQueryChange, onSelect } = symbolSearch
+
+    const searchMenu = useRef<HTMLDivElement>(null)
+    const timeframeMenu = useRef<HTMLDivElement>(null)
+    const indicatorMenu = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (!open && !showTimeframeMenu && !showIndicatorSearch) return
+        function dismiss(event: Event) {
+            if (event instanceof KeyboardEvent && event.key !== "Escape") return
+            const target = event instanceof KeyboardEvent ? null : event.target as Node
+            if (open && !searchMenu.current?.contains(target)) onOpenChange(false)
+            if (!timeframeMenu.current?.contains(target)) setShowTimeframeMenu(false)
+            if (!indicatorMenu.current?.contains(target)) setShowIndicatorSearch(false)
+        }
+        document.addEventListener("pointerdown", dismiss)
+        document.addEventListener("keydown", dismiss)
+        return () => {
+            document.removeEventListener("pointerdown", dismiss)
+            document.removeEventListener("keydown", dismiss)
+        }
+    }, [open, showTimeframeMenu, showIndicatorSearch, onOpenChange])
 
     const filteredSymbols = useMemo(() => {
         const bist = (bistSymbols ?? []).map(symbol => ({ symbol, name: symbol, market: "BIST" as const }))
@@ -106,7 +127,7 @@ export function ChartTopToolbar({
         <div className="relative flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-border/30">
             {/* Symbol Selector */}
             <div className="flex flex-wrap items-center gap-4">
-                <div className="relative">
+                <div ref={searchMenu} className="relative">
                     <button
                         aria-label={`Sembol seç: ${symbol} (${marketType})`}
                         aria-expanded={open}
@@ -173,7 +194,7 @@ export function ChartTopToolbar({
                         {quote.crypto.time && ` · ${quote.crypto.time} UTC`}
                     </span>}
                     {finiteNumber(quote.percentage) && <div
-                        title={quote.bist ? "Günlük değişim" : "Mum değişimi"}
+                        title={quote.crypto ? "24 saatlik değişim" : quote.bist ? "Günlük değişim" : "Mum değişimi"}
                         className={cn("flex items-center gap-1.5 text-sm", isPositive ? "text-profit" : "text-loss")}>
                         {isPositive ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />}
                         {quote.change != null && <span className="font-medium mono-numbers">{isPositive ? "+" : ""}{quote.change.toFixed(2)}</span>}
@@ -185,6 +206,7 @@ export function ChartTopToolbar({
             {/* Timeframe & Controls */}
             <div className="flex flex-wrap items-center gap-3">
                 <span className="rounded border border-border px-2 py-1 text-xs text-muted-foreground">{timeZoneLabel}</span>
+                {chartControls}
                 {/* Quick Timeframes */}
                 <div className="flex items-center bg-muted/30 rounded-sm p-1">
                     {availableQuickTimeframes.map((tf) => (
@@ -197,7 +219,7 @@ export function ChartTopToolbar({
                             )}
                         >{tf.label}</button>
                     ))}
-                    <div className="sm:relative">
+                    <div ref={timeframeMenu} className="sm:relative">
                         <IconButton
                             onClick={() => setShowTimeframeMenu(!showTimeframeMenu)}
                             className="px-2 py-1.5 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted/50"
@@ -230,7 +252,7 @@ export function ChartTopToolbar({
 
                 {/* Tools */}
                 <div className={cn("items-center gap-1 bg-muted/30 rounded-sm p-1", referenceChart ? "hidden" : "flex")}>
-                    <div className="sm:relative">
+                    <div ref={indicatorMenu} className="sm:relative">
                         <IconButton
                             onClick={() => setShowIndicatorSearch(!showIndicatorSearch)}
                             className={cn("p-2 rounded-sm transition-all", activeIndicators.length > 0 ? "text-primary bg-primary/10" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}
@@ -240,7 +262,7 @@ export function ChartTopToolbar({
                             <LineChart className="h-4 w-4" />
                         </IconButton>
                         {showIndicatorSearch && (
-                            <div className="absolute inset-x-2 top-full z-50 mt-2 overflow-hidden glass-panel sm:left-auto sm:right-0 sm:w-80">
+                            <div className="absolute inset-x-2 top-full z-50 mt-2 max-h-[55dvh] overflow-y-auto glass-panel sm:left-auto sm:right-0 sm:w-80">
                                 <div className="p-3 border-b border-border/30">
                                     <div className="relative">
                                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -252,7 +274,7 @@ export function ChartTopToolbar({
                                         <div className="text-xs text-muted-foreground mb-2 px-2">Aktif İndikatörler</div>
                                         {activeIndicators.map((ind) => (
                                             <div key={ind.id} className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-muted/30">
-                                                <span className={cn("text-sm font-medium", !ind.visible && "opacity-50")}>{ind.meta.shortName}</span>
+                                                <span className={cn("text-sm font-medium", !ind.visible && "opacity-50")}>{ind.meta.shortName} {ind.params.period}</span>
                                                 <div className="flex items-center gap-1">
                                                     <IconButton
                                                         onClick={() => indicatorActions.toggleVisibility(ind.id)}
@@ -283,14 +305,14 @@ export function ChartTopToolbar({
                                         <button
                                             key={ind.id}
                                             onClick={() => addIndicator(ind.id)}
-                                            disabled={activeIndicators.some(i => i.id === ind.id)}
-                                            className={cn("w-full flex items-center justify-between px-3 py-2 rounded-sm transition-colors text-left", activeIndicators.some(i => i.id === ind.id) ? "opacity-50 cursor-not-allowed bg-muted/20" : "hover:bg-muted/30")}
+                                            disabled={activeIndicators.length >= 24}
+                                            className={cn("w-full flex items-center justify-between px-3 py-2 rounded-sm transition-colors text-left", activeIndicators.length >= 24 ? "opacity-50 cursor-not-allowed bg-muted/20" : "hover:bg-muted/30")}
                                         >
                                             <div>
-                                                <div className="font-medium text-sm">{ind.shortName}</div>
+                                                <div className="font-medium text-sm">{ind.shortName}{ind.isOverlay && ind.name !== ind.shortName ? " · " + ind.name : ""}</div>
                                                 <div className="text-xs text-muted-foreground">{ind.description}</div>
                                             </div>
-                                            {ind.isOverlay && <span className="text-xs px-2 py-0.5 rounded bg-secondary/20 text-secondary">Overlay</span>}
+                                            {ind.isOverlay && <span className="text-xs px-2 py-0.5 rounded bg-secondary/20 text-secondary">Fiyat</span>}
                                         </button>
                                     ))}
                                 </div>
@@ -298,7 +320,7 @@ export function ChartTopToolbar({
                         )}
                     </div>
                     <button
-                        onClick={onToggleDrawing}
+                        data-drawing-toggle onClick={onToggleDrawing}
                         className={cn("flex items-center gap-1.5 rounded-md px-2 py-2 text-xs transition-all", drawingOpen ? "text-primary bg-primary/10" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}
                         aria-label="26 çizim aracını aç"
                         aria-expanded={drawingOpen}

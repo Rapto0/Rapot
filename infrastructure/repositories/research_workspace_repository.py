@@ -102,8 +102,11 @@ def save_workspace(
         return result
 
 
-def delete_workspace(owner: str, workspace_id: str) -> None:
+def delete_workspace(
+    owner: str, workspace_id: str, *, expected_updated_at: str | None = None
+) -> dict:
     with get_session_factory()() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
         row = session.scalar(
             select(ResearchWorkspace).where(
                 ResearchWorkspace.id == workspace_id, ResearchWorkspace.owner == owner
@@ -111,5 +114,9 @@ def delete_workspace(owner: str, workspace_id: str) -> None:
         )
         if row is None:
             raise LookupError("Kayıt bulunamadı.")
+        if expected_updated_at is not None and _revision(row) != expected_updated_at:
+            raise WorkspaceConflict("Şablon değişti. Son halini kontrol edip tekrar deneyin.")
+        result = _result(row)
         session.delete(row)
         session.commit()
+        return result

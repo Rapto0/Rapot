@@ -80,6 +80,8 @@ export interface AdvancedAlarmList {
     runtime: AdvancedAlarmStatus
 }
 export interface AdvancedAlarmSimulation {
+    source?: "bist_closed"
+    last_close?: string
     state: "waiting" | "ready"
     reason: string | null
     bars: number

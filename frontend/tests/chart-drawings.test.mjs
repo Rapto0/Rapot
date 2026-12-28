@@ -299,3 +299,14 @@ test('a hidden main time axis leaves a full-width drawing pane and accepts separ
   assert.deepEqual(h.saved()[0].points, [{ time: 1060, price: 20 }, { time: 1420, price: 50 }]);
   h.unmount();
 });
+
+test('a starred drawing tool is retained after leaving the drawing rail and reopening the chart', () => {
+  const h = harness();
+  h.button('Trend çizgisi favori').props.onClick();
+  h.render({open:false});
+  const next = harness(h.storage);
+  assert.equal(next.button('Trend çizgisi favori').props['aria-pressed'], true);
+  next.button('Trend çizgisi favori').props.onClick();
+  next.render();
+  assert.equal(next.button('Trend çizgisi favori').props['aria-pressed'], false);
+});

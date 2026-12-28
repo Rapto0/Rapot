@@ -101,8 +101,17 @@ const INDEX_SYMBOLS = LIVE_MARKET_CATEGORIES.flatMap((category) =>
 )
 
 export default function LandingPage() {
-  const { allowed } = usePrivateMarket()
+  const { allowed, sessionKey } = usePrivateMarket()
   const [delayedQuotesEnabled, setDelayedQuotesEnabled] = useState(false)
+  const modeKey = "rapot.dashboard.mode." + sessionKey
+  useEffect(() => {
+    try { setDelayedQuotesEnabled(allowed && sessionStorage.getItem(modeKey) === "legacy") }
+    catch { setDelayedQuotesEnabled(false) }
+  }, [allowed, modeKey])
+  function changeMode(enabled: boolean) {
+    setDelayedQuotesEnabled(enabled)
+    try { sessionStorage.setItem(modeKey, enabled ? "legacy" : "default") } catch { /* Session storage unavailable. */ }
+  }
   const market = useMarketSnapshot(
     INDEX_SYMBOLS,
     delayedQuotesEnabled ? 60_000 : MARKET_REFRESH_MS,
@@ -136,6 +145,8 @@ export default function LandingPage() {
         chartHref: item.chartHref,
         value: live?.price ?? snapshot?.value,
         change: live?.change ?? snapshot?.change,
+        high: live?.high24h ?? snapshot?.high,
+        low: live?.low24h ?? snapshot?.low,
         live: streaming ? crypto.liveBySymbol?.[item.feedSymbol] === true : undefined,
         provider_time: streaming && crypto.sourceTimeBySymbol?.[item.feedSymbol]
           ? new Date(crypto.sourceTimeBySymbol[item.feedSymbol]).toISOString()
@@ -165,8 +176,8 @@ export default function LandingPage() {
 
   return (
     <div className="mx-auto flex min-h-[calc(100vh-40px)] w-full max-w-[1680px] flex-col gap-4 p-4 md:p-5">
-      <section className="terminal-panel rounded-sm p-5 md:p-6">
-        <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <section className="terminal-panel rounded-sm p-3 md:p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="label-uppercase text-brand">Rapot Terminal</span>
@@ -184,9 +195,7 @@ export default function LandingPage() {
             <h1 className="max-w-3xl text-xl font-semibold tracking-[-0.025em] text-foreground md:text-2xl">
               Piyasalara genel bakış
             </h1>
-            <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              Kripto akışını, küresel piyasa özetlerini ve sunucu alarmlarınızı tek merkezden izleyin. BIST veya kripto sembolü seçerek teknik analiz grafiğini açın.
-            </p>
+            <p className="text-xs text-muted-foreground">BIST ve kripto sembollerini seçerek grafiğe geçin.</p>
           </div>
 
           <div className="w-full min-w-0 max-w-xl">
@@ -194,7 +203,7 @@ export default function LandingPage() {
           </div>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3.5 text-xs">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs">
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
             <span className="font-medium text-foreground">Endeks ve BIST özeti:</span>
             {delayedQuotesEnabled ? (
@@ -203,7 +212,7 @@ export default function LandingPage() {
               </span>
             ) : (
               <span>
-                Varsayılan modda canlı BIST/endeks kaynağı kapalıdır; isteğe bağlı gecikmeli günlük özet yüklenebilir.
+                BIST için gecikmeli fiyat veya kayıtlı son kapanış gösterilir.
               </span>
             )}
           </div>
@@ -211,7 +220,7 @@ export default function LandingPage() {
             <button
               type="button"
               aria-pressed={delayedQuotesEnabled}
-              onClick={() => setDelayedQuotesEnabled((prev) => !prev)}
+              onClick={() => changeMode(!delayedQuotesEnabled)}
               className={
                 delayedQuotesEnabled
                   ? "inline-flex min-h-9 items-center gap-1.5 rounded-sm border border-amber-500/45 bg-amber-500/15 px-3 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/25"
@@ -225,9 +234,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <AlarmWorkspace />
-      <MarketDataStatus />
-
       <section className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         {categorizedMarketRows.map((category) => (
           <MarketCategoryPanel
@@ -236,7 +242,7 @@ export default function LandingPage() {
             now={clock.now}
             receivedAt={market.dataUpdatedAt}
             delayedMode={delayedQuotesEnabled && !category.streaming}
-            onEnableDelayed={allowed && !category.streaming ? () => setDelayedQuotesEnabled(true) : undefined}
+            onEnableDelayed={allowed && !category.streaming ? () => changeMode(true) : undefined}
             onRefresh={() => {
               if (allowed) {
                 if (category.streaming) crypto.reconnect()
@@ -247,6 +253,8 @@ export default function LandingPage() {
           />
         ))}
       </section>
+      <AlarmWorkspace />
+      <MarketDataStatus />
 
       <section aria-labelledby="quick-links-heading" className="space-y-2.5">
         <div className="flex items-center justify-between">

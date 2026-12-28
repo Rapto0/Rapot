@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react"
+import { Skeleton } from "@/components/ui/skeleton"
 import Link from "next/link"
 import { RefreshCw, AlertCircle, ArrowUpRight, Clock } from "lucide-react"
 import { finiteNumber, isFeedStale, receivedAge, type FeedNotice } from "@/lib/market-feed"
@@ -9,6 +11,9 @@ export interface MarketRow extends MarketSourceMetadata {
   key: string
   label: string
   value?: number
+  high?: number
+  low?: number
+  history?: number[]
   change?: number
   receivedAt?: number
   live?: boolean
@@ -146,7 +151,18 @@ export function MarketStrip({
   loading: boolean
   delayedMode?: boolean
 }) {
+  const [observed, setObserved] = useState<number[]>([])
+  useEffect(() => {
+    const sample = row.value
+    if (!finiteNumber(sample)) return
+    setObserved(history => history.at(-1) === sample ? history : [...history.slice(-47), sample])
+  }, [row.value])
   const hasValue = finiteNumber(row.value)
+  const history = row.history?.length ? row.history : observed
+  const highest = Math.max(...history)
+  const lowest = Math.min(...history)
+  const previous = observed.at(-2)
+  const points = history.map((v, i) => `${100 * i / (history.length - 1 || 1)},${highest === lowest ? 12 : 22 - 20 * (v - lowest) / (highest - lowest)}`).join(" ")
   const hasChange = hasValue && finiteNumber(row.change)
   const stale = streaming && isFeedStale(row.receivedAt, now)
   const value = row.value ?? 0
@@ -171,7 +187,8 @@ export function MarketStrip({
         ) : null}
       </div>
       <div className="flex flex-wrap items-baseline justify-between gap-1.5">
-        <div className="mono-numbers break-words text-[16px] font-semibold tracking-[-0.02em] text-foreground sm:text-lg">
+        <div key={row.value} className={cn("mono-numbers break-words text-[16px] font-semibold tracking-[-0.02em] text-foreground sm:text-lg",
+          streaming && hasValue && previous != null && previous !== value && (previous < value ? "price-flash-up" : "price-flash-down"))}>
           {formattedValue}
         </div>
         <div
@@ -187,6 +204,28 @@ export function MarketStrip({
           {hasChange ? `${change > 0 ? "+" : ""}${change.toFixed(2)}%` : "—"}
         </div>
       </div>
+      {hasValue && history.length > 1 && <svg className={cn("my-1 h-6 w-full", highest === lowest ? "text-muted-foreground" :
+          history.at(-1)! > history[0] ? "text-profit" : "text-loss")} viewBox="0 0 100 24" preserveAspectRatio="none"
+          role="img" aria-label={`${row.label} · ${history.length} fiyat gözlemi`}>
+        <polyline vectorEffect="non-scaling-stroke" points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />
+      </svg>}
+      {hasValue && finiteNumber(row.low) && finiteNumber(row.high) && row.low <= value && value <= row.high && (
+        <div className="mt-1 space-y-1 text-[10px] text-muted-foreground">
+          <div className="flex flex-wrap justify-between gap-1">
+            <span>{row.low.toLocaleString("tr-TR", { maximumSignificantDigits: 7 })}</span>
+            <span>{streaming ? "24 saat" : "Son seans"}</span>
+            <span>{row.high.toLocaleString("tr-TR", { maximumSignificantDigits: 7 })}</span>
+          </div>
+          <div className="relative h-1 rounded bg-raised">
+            <span className="absolute -top-0.5 h-2 w-0.5 bg-brand" style={{ left: (row.low === row.high ? 50 : 100 * (value - row.low) / (row.high - row.low)) + "%" }} />
+          </div>
+        </div>
+      )}
+      {hasValue && !row.chartHref && <details className="mt-2 text-[11px] text-muted-foreground">
+        <summary className="cursor-pointer">Fiyat ayrıntısı</summary>
+        <p className="mono-numbers mt-1 break-words">{value.toLocaleString("tr-TR", { maximumFractionDigits: 8 })} · {receivedAge(row.receivedAt, now)}</p>
+      </details>}
+      {!hasValue && loading && <Skeleton className="mt-1 h-3" />}
       {!hasValue ? (
         <p className="mt-2 text-[10px] text-muted-foreground">{loading ? "Veri bekleniyor" : "Veri yok"}</p>
       ) : streaming ? (

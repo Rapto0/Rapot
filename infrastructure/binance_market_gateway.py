@@ -30,9 +30,26 @@ class BinanceMarketGateway:
         self._updated = monotonic()
         self._blocked_until = 0.0
         self._failures = 0
+        self._latency_ms = None
         self._catalog = None
         self._catalog_until = 0.0
         self._catalog_lock = None
+
+    def diagnostics(self):
+        now = monotonic()
+        wait = max(0, self._blocked_until - now)
+        tokens = min(4, self._tokens + (now - self._updated) * 4)
+        return {
+            "name": "Binance REST",
+            "status": "Beklemede"
+            if wait
+            else "Hata"
+            if self._failures
+            else ("Hazır" if self._latency_ms is not None else "İstek bekliyor"),
+            "latency_ms": self._latency_ms,
+            "quota": f"Yerel bütçe {tokens:.1f}/4 · 4 istek/sn",
+            "circuit": f"{wait:.0f} sn bekleme" if wait else "İstek kabul ediyor",
+        }
 
     async def close(self):
         if self._client is not None:
@@ -100,7 +117,9 @@ class BinanceMarketGateway:
                 limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
             )
         try:
+            start = monotonic()
             response = await self._client.get(path, params=params)
+            self._latency_ms = round((monotonic() - start) * 1000, 1)
             if response.status_code in (418, 429):
                 retry = response.headers.get("Retry-After", "")
                 delay = (

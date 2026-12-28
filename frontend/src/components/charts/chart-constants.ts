@@ -21,12 +21,14 @@ export type MarketType = "BIST" | "Kripto"
 export interface ActiveIndicator {
     id: string
     meta: IndicatorMeta
+    color?: string
     params: Record<string, number>
     visible: boolean
 }
 
 export interface PersistedActiveIndicator {
     id: string
+    color?: string
     params: Record<string, number>
     visible: boolean
 }
@@ -64,10 +66,11 @@ export interface UtilityPanelItem {
 export interface WorkerComputationState {
     requestId: number
     computeMs: number
+    studies: Record<string, import("@/lib/chart-studies").PriceStudy>
     panes: Record<string, WorkerPaneSeriesResult>
     overlays: {
-        combo: Array<{ time: string; signal: "AL" | "SAT" }>
-        hunter: Array<{ time: string; signal: "AL" | "SAT" }>
+        combo: Array<{ instance: string; time: string; signal: "AL" | "SAT" }>
+        hunter: Array<{ instance: string; time: string; signal: "AL" | "SAT" }>
     }
 }
 

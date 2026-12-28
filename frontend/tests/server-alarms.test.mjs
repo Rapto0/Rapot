@@ -137,6 +137,9 @@ function harness({ session = { user: { username: 'admin', is_admin: true }, expi
   }
   class Clock extends Date { static now() { return now; } }
   const Page = load('../src/app/alarms/legacy/page.tsx', {
+    '@/lib/advanced-alarm-events': load('../src/lib/advanced-alarm-events.ts', {
+      '@/lib/api/advanced-alarms-api': {}, '@/lib/chart-route': load('../src/lib/chart-route.ts'),
+    }),
     react: hooks, 'react/jsx-runtime': jsxRuntime, 'next/link': { default: 'a' },
     '@tanstack/react-query': {
       useQuery(config) { configs.push(config); return config.queryKey[0] === 'server-alarms' ? queries.rules : queries.events; },
@@ -187,6 +190,12 @@ test('refresh failures preserve existing rules and history while reporting unkno
   assert.match(h.text(), /Son alınan kurallar gösteriliyor/);
   assert.match(h.text(), /Telegram gönderilemedi/);
   assert.match(h.text(), /Gönderim başarısız/);
+});
+
+test('legacy rules and older hits each retain their own timeframe in chart links', () => {
+  const h = harness({eventOverrides:{data:{events:[{id:1,symbol:'BTCUSDT',market_type:'Kripto',timeframe:'4h', value:24}]}}});
+  const links = h.nodes().filter(n => n.type === 'a' && n.props.href.startsWith('/chart?'));
+  assert.deepEqual(links.map(n=>n.props.href), ['/chart?symbol=BTCUSDT&market=Kripto&timeframe=1h','/chart?symbol=BTCUSDT&market=Kripto&timeframe=4h']);
 });
 
 test('URL prefill does not mutate until explicit save and defaults notification off', async () => {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
+import { alarmChartHref } from "@/lib/advanced-alarm-events"
 import { useLocalAlarms } from "@/lib/hooks/use-local-alarms"
 import { readAlarmRuleStorage, updateAlarmRuleStorage, type AlarmRuleChange } from "@/lib/alarm-rule-storage"
 import { cn } from "@/lib/utils"
@@ -264,7 +265,7 @@ export default function AlarmsPage() {
                                                 )}
                                             >
                                                 <Link
-                                                    href={`/chart?symbol=${encodeURIComponent(hit.symbol)}&market=${hit.marketType}`}
+                                                    href={alarmChartHref(hit.symbol, hit.marketType, rule.timeframe) ?? "/chart"}
                                                     className="underline-offset-4 hover:underline"
                                                 >
                                                     {hit.symbol} ({hit.marketType}) • {formatSide(hit.side)}

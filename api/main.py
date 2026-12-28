@@ -362,6 +362,9 @@ class MarketIndexResponse(BaseModel):
     symbol: str
     regularMarketPrice: float | None
     regularMarketChangePercent: float | None
+    regularMarketDayLow: float | None = None
+    regularMarketDayHigh: float | None = None
+    history: list[float] | None = None
     shortName: str
 
 
@@ -427,7 +430,7 @@ _MARKET_INDEX_FALLBACKS = {
     "XAGUSD=X": "SI=F",
 }
 _MARKET_INDEX_CACHE_TTL = timedelta(seconds=5)
-_market_index_cache: dict[str, tuple[datetime, dict[str, float | str]]] = {}
+_market_index_cache: dict[str, tuple[datetime, dict[str, float | str | list[float]]]] = {}
 _MARKET_OVERVIEW_CACHE_TTL = timedelta(seconds=15)
 _market_overview_cache: tuple[datetime, dict[str, dict]] | None = None
 _MARKET_TICKER_CACHE_TTL = timedelta(seconds=10)

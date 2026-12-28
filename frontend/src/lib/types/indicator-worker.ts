@@ -2,6 +2,7 @@ import type { Candle } from "@/lib/indicators"
 
 export interface WorkerIndicatorDescriptor {
     id: string
+    instance: string
     params: Record<string, number>
     visible: boolean
     isOverlay: boolean
@@ -31,6 +32,7 @@ export interface WorkerMacdSeriesResult {
 export type WorkerPaneSeriesResult = WorkerLineSeriesResult | WorkerMacdSeriesResult
 
 export interface WorkerOverlaySignal {
+    instance: string
     time: string
     signal: "AL" | "SAT"
 }
@@ -46,6 +48,7 @@ export interface IndicatorWorkerComputeResponse {
     type: "compute-indicators-result"
     requestId: number
     computeMs: number
+    studies: Record<string, import("../chart-studies").PriceStudy>
     panes: Record<string, WorkerPaneSeriesResult>
     overlays: {
         combo: WorkerOverlaySignal[]

@@ -304,7 +304,7 @@ export function parseTrackerUrlState(searchString: string): Partial<TrackerUrlSt
 
 export function serializeTrackerUrlState(state: TrackerUrlState): string {
     const params = new URLSearchParams()
-    if (state.market !== "BIST") params.set("market", state.market)
+    params.set("market", state.market)
     if (state.search.trim()) params.set("q", state.search.trim().slice(0, 32))
     if (state.descending) params.set("desc", "1")
     if (state.page > 0) params.set("page", String(state.page))

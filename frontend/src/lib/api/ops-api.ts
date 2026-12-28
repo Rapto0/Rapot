@@ -10,6 +10,20 @@ import type {
     SymbolsResponse,
 } from './types';
 
+export interface Telemetry {
+    providers: Array<{ name: string; status: string; latency_ms?: number | null; quota?: string | null; circuit?: string | null }>;
+    cpu_percent?: number;
+    ram_available_mb?: number;
+    disk_free_mb?: number;
+    cache_entries?: number;
+    swap_used_mb?: number;
+    load_1m?: number;
+}
+
+export function fetchTelemetry(signal?: AbortSignal): Promise<Telemetry> {
+    return fetchApi<Telemetry>(`${API_BASE_URL}/ops/telemetry`, { signal });
+}
+
 export async function fetchHealth(signal?: AbortSignal): Promise<ApiHealth> {
     return fetchApi<ApiHealth>(`${API_BASE_URL}/health`, {
         signal,

@@ -5,7 +5,7 @@ import { Copy, Eye, EyeOff, Hand, Layers, Lock, Magnet, MousePointer2, Pencil, R
 import { cn } from "@/lib/utils"
 import { ChartLeftDrawingRail } from "./chart-left-drawing-rail"
 import {
-    DEFAULT_DRAWING_STYLE, MAX_DRAWINGS, MAX_POINTS, changeDrawings, drawingGeometry,
+    DEFAULT_DRAWING_STYLE, DRAWING_TOOLS, MAX_DRAWINGS, MAX_POINTS, changeDrawings, drawingGeometry,
     drawingStorageKey, logicalToTime, parseDrawings, redoDrawing, serializeDrawings, snapAnchor,
     timeToLogical, toolDefinition, undoDrawing, validAnchor,
     type Anchor, type Drawing, type DrawingCandle, type DrawingHistory, type DrawingStyle,
@@ -30,6 +30,7 @@ interface Props {
     market: string
     symbol: string
     timeframe: string
+    username: string
     step: number
     candles: { time: string; open: number; high: number; low: number; close: number }[]
     parseTime: (value: string) => number | null
@@ -65,8 +66,10 @@ function Shape({ shape, drawing, hit = false }: { shape: Primitive; drawing: Dra
 /** Mounted with a context key by the chart: switching symbol/period cannot save into another context. */
 export function ChartDrawingTools(props: Props) {
     const { chartRef, seriesRef, containerRef, ready, step, onDrawingMode, onCountChange, candles, parseTime } = props
-    const key = drawingStorageKey(props.market, props.symbol, props.timeframe)
+    const key = drawingStorageKey(props.market, props.symbol, props.timeframe, props.username)
     const clipId = useId().replace(/:/g, "")
+    const favoritesKey = "rapot.chart.favorites.v1:" + props.username
+    const [favorites, setFavorites] = useState<ToolId[]>([])
     const [history, setHistory] = useState<DrawingHistory>(emptyHistory)
     const historyRef = useRef(history)
     const [hydrated, setHydrated] = useState(false)
@@ -116,6 +119,33 @@ export function ChartDrawingTools(props: Props) {
         try { localStorage.setItem(key, serializeDrawings(history.present)) }
         catch { setNotice("Çizimler tarayıcıya kaydedilemedi. Bu oturumdaki çizimler korunuyor.") }
     }, [history.present, hydrated, key])
+    useEffect(() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem(favoritesKey) || "[]")
+            if (Array.isArray(saved)) setFavorites(DRAWING_TOOLS.filter(tool => saved.includes(tool.id)).map(tool => tool.id))
+        } catch { /* Favorites are optional. */ }
+    }, [favoritesKey])
+    const toggleFavorite = (tool: ToolId) => {
+        const next = favorites.includes(tool) ? favorites.filter(id => id !== tool) : [...favorites, tool]
+        setFavorites(next)
+        try { localStorage.setItem(favoritesKey, JSON.stringify(next)) }
+        catch { setNotice("Favori araçlar bu oturumda korunacak.") }
+    }
+    const { open, onOpenChange } = props
+    useEffect(() => {
+        if (!open || typeof document === "undefined") return
+        function dismiss(event: Event) {
+            if (event instanceof KeyboardEvent && event.key !== "Escape") return
+            if (event instanceof MouseEvent && (event.target as Element)?.closest?.("[data-drawing-rail],[data-drawing-toggle]")) return
+            onOpenChange(false)
+        }
+        document.addEventListener("pointerdown", dismiss)
+        document.addEventListener("keydown", dismiss)
+        return () => {
+            document.removeEventListener("pointerdown", dismiss)
+            document.removeEventListener("keydown", dismiss)
+        }
+    }, [open, onOpenChange])
     useEffect(() => { onDrawingMode(drawingMode || !!dragPreview) }, [drawingMode, dragPreview, onDrawingMode])
     useEffect(() => { onCountChange(history.present.length) }, [history.present.length, onCountChange])
     useEffect(() => () => { onDrawingMode(false); onCountChange(0) }, [onDrawingMode, onCountChange])
@@ -323,7 +353,14 @@ export function ChartDrawingTools(props: Props) {
             <button className={button} onClick={() => { cancel(); setSelectedId(null) }} aria-label="Çizim seçimini kapat"><X size={14} /></button>
         </div>}
 
+        {!props.open && !drawingMode && !selected && favorites.length > 0 &&
+            <div role="toolbar" aria-label="Favori çizimler" className="pointer-events-auto absolute bottom-9 left-3 flex max-w-[72%] gap-1 overflow-x-auto rounded border border-border bg-card/95 p-1 shadow">
+                {favorites.map(id => <button type="button" key={id} onClick={() => setTool(id)}
+                    className="shrink-0 rounded px-2 py-1 text-xs hover:bg-raised">{toolDefinition(id).name}</button>)}
+            </div>}
         {props.open && <ChartLeftDrawingRail
+            favorites={favorites}
+            onToggleFavorite={toggleFavorite}
             symbol={props.symbol}
             timeframe={props.timeframe}
             drawingCount={history.present.length}

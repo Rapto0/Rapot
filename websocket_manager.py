@@ -180,6 +180,10 @@ class BinanceWebSocketManager:
         self._ticker_cache: dict[str, TickerData] = {}
 
     @property
+    def ticker_count(self):
+        return len(self._ticker_cache)
+
+    @property
     def connected(self):
         return self._ws is not None and not self._ws.closed
 

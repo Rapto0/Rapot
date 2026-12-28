@@ -1,5 +1,6 @@
 """Private administrative API for persistent advanced alarms and watchlists."""
 
+from time import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -158,6 +159,7 @@ def simulate(
             payload.timeframe,
             payload.mode,
             payload.cooldown_seconds,
+            archive=getattr(request.app.state, "bist_archive", None),
         )
     except BistDataUnavailable as exc:
         raise HTTPException(503, str(exc)) from None
@@ -180,6 +182,19 @@ def indicator_catalog(request: Request, user: User = Depends(get_current_admin_u
 def indicator_preview(
     request: Request, payload: IndicatorPreview, user: User = Depends(get_current_admin_user)
 ) -> dict:
+    archive = getattr(request.app.state, "bist_archive", None)
+    if payload.market_type == "BIST" and archive is not None:
+        from application.services.bist_alarm_replay import ClosedBistReplay
+
+        if not SIMULATION_SLOT.acquire(blocking=False):
+            raise HTTPException(429, "Bir hesaplama devam ediyor. Biraz sonra tekrar deneyin.")
+        try:
+            replay = ClosedBistReplay(archive, payload.symbol, time())
+            return replay.chart(payload.indicator, payload.inputs, payload.chart_timeframe)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        finally:
+            SIMULATION_SLOT.release()
     return get_advanced_alarm_engine().hub.custom.preview(**payload.model_dump())
 
 

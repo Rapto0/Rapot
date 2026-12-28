@@ -140,7 +140,7 @@ test('both real chart update effects switch axis and crosshair formatters withou
 function mainChartLifecycleHarness() {
   const effects = findNodes(chartAst, node => ts.isCallExpression(node) && node.expression.getText(chartAst) === 'useEffect');
   const visibility = effects.find(node => node.arguments[0].getText(chartAst).includes('showMainTimeScaleRef.current = showMainTimeScale'));
-  const creation = effects.find(node => node.arguments[0].getText(chartAst).includes('const candlestickSeries = chart.addSeries'));
+  const creation = effects.find(node => node.arguments[0].getText(chartAst).includes('const candlestickSeries = createPriceSeries'));
   assert.ok(visibility && creation);
   const charts = [];
   const previousDependencies = [];
@@ -153,11 +153,12 @@ function mainChartLifecycleHarness() {
   const chartInstance = { current: null };
   const seriesInstance = { current: null };
   const context = vm.createContext({
-    exports: {}, chartInstance, seriesInstance, showMainTimeScaleRef: { current: true },
+    exports: {}, chartInstance, seriesInstance, kind: 'candle', chartReady: null, showVolume: false,
+    createPriceSeries: chart => chart.addSeries(), chartLayers: () => ({}), showMainTimeScaleRef: { current: true },
     chartContainerRef: { current: container }, markersInstance: { current: null },
     timeFormattersRef: { current: istanbul }, chartColors: {},
     cursor: { subscribe() { return () => {}; } },
-    plottedPriceRef: { current: null },
+    plottedPriceRef: { current: null }, styleRange: { current: null },
     setChartReady() {}, syncIndicatorPanesToMainRange() {}, requestOverlayProjectionRefresh() {},
     ResizeObserver: class {
       constructor(callback) { this.callback = callback; }
@@ -296,13 +297,15 @@ function indicatorPaneHarness() {
         series: [], removed: 0, range: null, options: [], crosshair: null,
         addSeries(kind) {
           const series = {
-            kind, sets: 0, updates: [],
+            kind, sets: 0, updates: [], levels: [], createPriceLine(options) { this.levels.push(options.price); },
             setData(points) { this.sets++; points.forEach(mutateDate); },
             update(point) { this.updates.push(point.value); mutateDate(point); },
           };
           chart.series.push(series);
           return series;
         },
+        subscribeCrosshairMove(handler) { this.move = handler; },
+        unsubscribeCrosshairMove() { this.move = null; },
         removeSeries(series) { chart.series.splice(chart.series.indexOf(series), 1); },
         remove() { chart.removed++; },
         applyOptions(options) { chart.options.push(options); },
@@ -325,7 +328,7 @@ function indicatorPaneHarness() {
     'lucide-react': { X: () => null },
     '@/components/ui/icon-button': { IconButton: 'button' },
     '@/lib/chart-time': helper,
-    './chart-constants': { ...parser, chartColors: { indicators: {} } },
+    './chart-constants': { ...parser, normalizeHorzTimeToUnix: time => time, chartColors: { indicators: {} } },
     './indicator-pane-data': models,
     'lightweight-charts': toolkit,
   }, {
@@ -337,9 +340,9 @@ function indicatorPaneHarness() {
     },
   });
   const mainRange = { from: 1, to: 15 };
-  const container = { clientWidth: 800, clientHeight: 120 };
+  const container = { clientWidth: 800, clientHeight: 120, addEventListener() {}, removeEventListener() {} };
   const props = {
-    indicator: { id: 'rsi', meta: { shortName: 'RSI' } }, dataScope: 'BIST:THYAO:1d',
+    indicator: { id: 'rsi', params: { period: 14 }, meta: { id: 'rsi', shortName: 'RSI' } }, dataScope: 'BIST:THYAO:1d',
     mainChartRef: { current: { timeScale: () => ({ getVisibleLogicalRange: () => mainRange }) } },
     timeZone: helper.chartTimeZone('BIST'), showTimeScale: true, candles: [], precomputedSeries: null,
     hoveredUnixTime: null, onChartReady: (id, chart) => registrations.push([id, chart]), onRemove() {},
@@ -405,7 +408,7 @@ test('MACD keeps all three series and updates the histogram when its color chang
   const time = '2026-10-02';
   const macdResult = color => ({ kind: 'macd', macd: [{ time, value: 2 }], signal: [{ time, value: 1 }],
     histogram: [{ time, value: 1, color }] });
-  harness.render({ indicator: { id: 'macd', meta: { shortName: 'MACD' } }, candles: [{ time }], precomputedSeries: macdResult('red') });
+  harness.render({ indicator: { id: 'macd', params: {}, meta: { id: 'macd', shortName: 'MACD' } }, candles: [{ time }], precomputedSeries: macdResult('red') });
   await harness.flush();
   harness.render();
   const chart = harness.charts[0];
@@ -566,4 +569,18 @@ test('indicator settings use the draft and clamp values before passing changes t
   assert.equal(input.props['aria-label'], 'Periyot');
   input.props.onChange({ target: { value: '75' } });
   assert.deepEqual(changes, [['period', 50]]);
+});
+
+test('an indicator replicates pointer events only and displays both horizontal thresholds', async () => {
+  const harness = indicatorPaneHarness();
+  const moves = [];
+  harness.render({onCursor: time => moves.push(time)});
+  await harness.flush();
+  harness.render();
+  const chart = harness.charts[0];
+  assert.deepEqual(chart.series[0].levels, [30,70]);
+  chart.move({time:123,sourceEvent:{}});
+  chart.move({time:456});
+  assert.deepEqual(moves,[123]);
+  harness.unmount();
 });

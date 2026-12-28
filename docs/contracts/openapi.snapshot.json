@@ -1142,6 +1142,20 @@
         "additionalProperties": true,
         "description": "Global index/ticker row for landing feed.",
         "properties": {
+          "history": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History"
+          },
           "regularMarketChangePercent": {
             "anyOf": [
               {
@@ -1152,6 +1166,28 @@
               }
             ],
             "title": "Regularmarketchangepercent"
+          },
+          "regularMarketDayHigh": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regularmarketdayhigh"
+          },
+          "regularMarketDayLow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regularmarketdaylow"
           },
           "regularMarketPrice": {
             "anyOf": [
@@ -1373,6 +1409,7 @@
               "volume_24h",
               "rsi",
               "ema20",
+              "ema_trend",
               "combo_buy",
               "combo_sell",
               "hunter_dip",
@@ -5469,6 +5506,35 @@
         "x-access-role": "admin"
       }
     },
+    "/ops/telemetry": {
+      "get": {
+        "operationId": "telemetry_ops_telemetry_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Telemetry Ops Telemetry Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Telemetry",
+        "tags": [
+          "System"
+        ],
+        "x-access-role": "admin"
+      }
+    },
     "/realtime/sse/ticker": {
       "get": {
         "description": "Server-Sent Events endpoint for ticker data.\nAlternative to WebSocket for simpler clients.",
@@ -5649,6 +5715,63 @@
       }
     },
     "/research/saved/{workspace_id}": {
+      "delete": {
+        "operationId": "remove_research_research_saved__workspace_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_updated_at",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "minLength": 1,
+              "title": "Expected Updated At",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Research",
+        "tags": [
+          "Saved research"
+        ],
+        "x-access-role": "admin"
+      },
       "put": {
         "operationId": "update_research_research_saved__workspace_id__put",
         "parameters": [

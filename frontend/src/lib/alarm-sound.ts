@@ -1,15 +1,14 @@
-export const ALARM_SOUND_KEY = "rapot.alarm-sound.v1"
+import { readTerminalPreferences, saveTerminalPreferences, SOUND_KEY } from "./terminal-preferences"
+export const ALARM_SOUND_KEY = SOUND_KEY
 let context: AudioContext | undefined
 let lastPlayed = -Infinity
 
 export function alarmSoundEnabled() {
-    try { return window.localStorage.getItem(ALARM_SOUND_KEY) === "true" }
-    catch { return false }
+    return readTerminalPreferences().alarmSound
 }
 
 export function setAlarmSoundEnabled(enabled: boolean) {
-    if (enabled) window.localStorage.setItem(ALARM_SOUND_KEY, "true")
-    else window.localStorage.removeItem(ALARM_SOUND_KEY)
+    saveTerminalPreferences({ ...readTerminalPreferences(), alarmSound: enabled })
 }
 
 export async function armAlarmSound() {

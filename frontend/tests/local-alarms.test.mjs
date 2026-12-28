@@ -20,6 +20,9 @@ function loadSource(path, imports = {}, globals = {}) {
   return context.exports;
 }
 
+const links = loadSource('../src/lib/advanced-alarm-events.ts', {
+  '@/lib/api/advanced-alarms-api': {}, '@/lib/chart-route': loadSource('../src/lib/chart-route.ts'),
+}, {URLSearchParams});
 const indicators = loadSource('../src/lib/indicators.ts');
 const alarms = loadSource('../src/lib/watchlist-alarms.ts', { '@/lib/indicators': indicators });
 const rule = (overrides = {}) => ({
@@ -485,6 +488,7 @@ function renderPage(runtime, isChecking = false) {
   let stateIndex = 0;
   const states = [configuration().watchlists, [rule()], true, null];
   const page = loadSource('../src/app/alarms/local/page.tsx', {
+    '@/lib/advanced-alarm-events': links,
     react: { ...React, useState: () => [states[stateIndex++], () => {}] },
     'react/jsx-runtime': jsxRuntime, 'lucide-react': icons,
     'next/link': { default: ({ children, ...props }) => React.createElement('a', props, children) },
@@ -499,6 +503,12 @@ function renderPage(runtime, isChecking = false) {
   });
   return renderToStaticMarkup(React.createElement(page.default));
 }
+
+test('browser alarm hits open a chart on the original rule timeframe', () => {
+  const html = renderPage({ state: 'hit', checkedAt: null, checkedSymbols: 1, errors: [],
+    triggerHits: [{symbol:'BTCUSDT', marketType:'Kripto', side:'dip', value:17}] });
+  assert.ok(html.includes('/chart?symbol=BTCUSDT&amp;market=Kripto&amp;timeframe=1d'));
+});
 
 test('page labels unknown/no data/error/partial separately and explains this-browser page-open-only polling', () => {
   for (const [state, label] of [['unknown', 'Sonuç bilinmiyor'], ['no_data', 'Veri yok'],
@@ -527,6 +537,7 @@ test('page hydration/storage events only read; user toggle/delete submit intents
   let result = { ok: true, rules: [rule({ enabled: false }), rule({ id: 'peer-rule' })] };
   const makeNode = (type, props) => ({ type, props });
   const page = loadSource('../src/app/alarms/local/page.tsx', {
+    '@/lib/advanced-alarm-events': links,
     react: {
       useState: () => {
         const index = stateIndex++;

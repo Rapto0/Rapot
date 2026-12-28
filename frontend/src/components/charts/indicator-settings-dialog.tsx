@@ -5,6 +5,8 @@ import type { ActiveIndicator } from "./chart-constants"
 interface IndicatorSettingsDialogProps {
     indicator: ActiveIndicator
     params: Record<string, number>
+    color: string
+    onColor: (color: string) => void
     onClose: () => void
     onChange: (key: string, value: number) => void
     onReset: () => void
@@ -12,10 +14,10 @@ interface IndicatorSettingsDialogProps {
 }
 
 export function IndicatorSettingsDialog({
-    indicator, params, onClose, onChange, onReset, onApply,
+    indicator, params, color, onColor, onClose, onChange, onReset, onApply,
 }: IndicatorSettingsDialogProps) {
     return (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div onPointerDown={event => { if (event.currentTarget === event.target) onClose() }} onKeyDown={event => { if (event.key === "Escape") onClose() }} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
             <div role="dialog" aria-label="İndikatör Ayarları" className="w-full max-w-2xl rounded-sm border border-border/50 bg-background">
                 <div className="flex items-center justify-between border-b border-border/40 px-4 py-3">
                     <div>
@@ -32,6 +34,9 @@ export function IndicatorSettingsDialog({
                 </div>
 
                 <div className="grid max-h-[65vh] gap-4 overflow-y-auto p-4 md:grid-cols-2">
+                    <label className="flex items-center gap-3 text-sm">Çizgi rengi
+                        <input autoFocus type="color" value={color} onChange={event => onColor(event.target.value)} />
+                    </label>
                     {(indicator.meta.paramSchema || []).map((schema) => {
                         const currentValue = params[schema.key]
                             ?? indicator.params[schema.key]
@@ -40,7 +45,7 @@ export function IndicatorSettingsDialog({
                         const step = schema.step ?? 1
                         const updateSchemaValue = (rawValue: number) => {
                             const clamped = Math.min(schema.max, Math.max(schema.min, rawValue))
-                            onChange(schema.key, clamped)
+                            onChange(schema.key, step === 1 ? Math.round(clamped) : clamped)
                         }
                         return (
                             <div key={schema.key} className="rounded-sm border border-border/30 bg-muted/10 p-3">

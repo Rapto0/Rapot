@@ -7,6 +7,9 @@ import { ActionDialog } from "@/components/ui/action-dialog"
 import { Button } from "@/components/ui/button"
 import { PageShell } from "@/components/ui/page-shell"
 import { cleanupLegacyBrowserSettings, type LegacySettingsCleanupResult } from "@/lib/browser-preferences"
+import { TerminalSettings } from "@/components/terminal-settings"
+import { drawingBackup, drawingInventory, DRAWING_PREFIX } from "@/lib/drawing-backup"
+import { TERMINAL_KEY } from "@/lib/terminal-preferences"
 import { ALARM_SOUND_KEY } from "@/lib/alarm-sound"
 import { useSession } from "@/lib/hooks/use-session"
 import { exportBrowserPreferences, inspectBrowserPreferences, MANAGED_BROWSER_KEYS, type LocalPreferenceItem } from "@/lib/managed-browser-preferences"
@@ -29,12 +32,18 @@ export default function SettingsPage() {
   const [resetTarget, setResetTarget] = useState<LocalPreferenceItem | null>(null)
   const [notice, setNotice] = useState("")
   const [exporting, setExporting] = useState(false)
+  const owner = session?.user.is_admin && !session.user.disabled ? session.user.username : ""
+  const [hasDrawings, setHasDrawings] = useState(false)
   const [alarmPreferenceVersion, setAlarmPreferenceVersion] = useState(0)
 
   useEffect(() => {
-    const refresh = () => setItems(inspectBrowserPreferences())
+    const refresh = () => {
+      setItems(inspectBrowserPreferences())
+      try { setHasDrawings(!!owner && drawingInventory(window.localStorage, owner).entries.length > 0) }
+      catch { setHasDrawings(false) }
+    }
     const onStorage = (event: StorageEvent) => {
-      if (event.key === null || MANAGED_BROWSER_KEYS.some(item => item.key === event.key)) refresh()
+      if (event.key === null || event.key.startsWith(DRAWING_PREFIX) || MANAGED_BROWSER_KEYS.some(item => item.key === event.key)) refresh()
     }
     setCleanup(cleanupLegacyBrowserSettings())
     refresh()
@@ -44,18 +53,19 @@ export default function SettingsPage() {
       window.removeEventListener("storage", onStorage)
       window.removeEventListener("focus", refresh)
     }
-  }, [])
+  }, [owner])
 
   const exportLocalPreferences = async () => {
     setExporting(true)
     setNotice("")
     try {
       const { preferences, skipped, unreadable } = await exportBrowserPreferences(window.localStorage)
-      if (!Object.keys(preferences).length) {
+      const inventory = owner ? drawingInventory(window.localStorage, owner) : { entries: [], skipped: 0 }
+      if (!Object.keys(preferences).length && !inventory.entries.length) {
         setNotice(unreadable ? "Tarayıcıdaki kayıtlar okunamadı." : "Dışa aktarılabilir tercih bulunamadı.")
         return
       }
-      const payload = { exportedAt: new Date().toISOString(), preferences }
+      const payload = { exportedAt: new Date().toISOString(), preferences, drawingBackup: drawingBackup(inventory.entries, owner) }
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" })
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
@@ -63,7 +73,7 @@ export default function SettingsPage() {
       link.download = "rapot-tarayici-tercihleri.json"
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setNotice(skipped || unreadable ? "JSON dosyası hazırlandı. Okunamayan veya geçersiz tercihler atlandı." : "Tercihler JSON dosyasına aktarıldı.")
+      setNotice(inventory.skipped || skipped || unreadable ? "JSON dosyası hazırlandı. Okunamayan veya geçersiz tercihler atlandı." : "Tercihler JSON dosyasına aktarıldı.")
     } catch {
       setNotice("Tercihler dışa aktarılamadı.")
     } finally {
@@ -75,7 +85,8 @@ export default function SettingsPage() {
     if (!resetTarget) return
     try {
       window.localStorage.removeItem(resetTarget.key)
-      if (resetTarget.key === ALARM_SOUND_KEY) setAlarmPreferenceVersion(version => version + 1)
+      if (resetTarget.key === TERMINAL_KEY) document.documentElement.dataset.density = "standard"
+      if (resetTarget.key === ALARM_SOUND_KEY || resetTarget.key === TERMINAL_KEY) setAlarmPreferenceVersion(version => version + 1)
       setNotice(`${resetTarget.label} bu tarayıcıda sıfırlandı.`)
     } catch {
       setNotice("Tarayıcı depolaması güncellenemedi.")
@@ -108,6 +119,10 @@ export default function SettingsPage() {
         ) : null}
       </section>
 
+      {owner && <TerminalSettings key={owner + ":" + alarmPreferenceVersion} owner={owner} refresh={() => {
+        setItems(inspectBrowserPreferences())
+        setHasDrawings(drawingInventory(window.localStorage, owner).entries.length > 0)
+      }} />}
       {session?.user.is_admin && !session.user.disabled && <section className="space-y-2 border border-border bg-surface p-4">
         <h2 className="text-sm font-semibold text-foreground">Alarm bildirimleri</h2>
         <AlarmSoundSetting key={alarmPreferenceVersion} onChange={() => setItems(inspectBrowserPreferences())} />
@@ -143,13 +158,13 @@ export default function SettingsPage() {
       <section className="space-y-3 border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-foreground">Bu tarayıcıdaki tercihler</h2>
-          <Button type="button" variant="outline" size="sm" className="min-h-11 text-xs" disabled={exporting || !items.some(item => item.status === "stored")}
+          <Button type="button" variant="outline" size="sm" className="min-h-11 text-xs" disabled={exporting || (!hasDrawings && !items.some(item => item.status === "stored"))}
             onClick={() => void exportLocalPreferences()}>
             {exporting ? "Hazırlanıyor…" : "Tercihleri dışa aktar (JSON)"}
           </Button>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          Bu listedeki tercihleri tek tek sıfırlayabilir veya dosyaya aktarabilirsin. Grafik çizimleri Grafik ekranından yönetilir.
+          Bu listedeki tercihleri tek tek sıfırlayabilir veya dosyaya aktarabilirsin. Grafik çizimlerinin yedeği etkin hesapla eşleştirilir.
           Sunucu izleme listeleri ve alarmlar hesabına bağlıdır.
         </p>
         {notice ? <p role="status" className="border border-border bg-base p-2.5 text-xs text-foreground">{notice}</p> : null}

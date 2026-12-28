@@ -196,7 +196,7 @@ export function ServerWatchlistPanel({symbol, market, onSelect, onLocal, catalog
                 const active = symbol === row.symbol && market === row.market_type
                 const hue = (row.symbol.charCodeAt(0) + row.symbol.charCodeAt(row.symbol.length-1)) % colors.length
                 const code = isBist ? row.symbol : row.symbol.replace(/USDT$/, "")
-                const title = [row.symbol, row.market_type, row.symbol === "DMLKT" && "Gayrimenkul sertifikası", label, q?.provider_time, price, diff].filter(v => v !== false && v != null).join(" · ")
+                const title = [row.symbol, row.market_type, row.symbol === "DMLKT" && "Gayrimenkul sertifikası", label, q?.provider_time, numberLabel(price), numberLabel(diff,true), numberLabel(pct,true,true)].filter(v => v !== false && v != null).join(" · ")
                 return <button type="button" key={memberId(row)} onClick={() => onSelect(row.symbol,row.market_type)} aria-pressed={active} title={title}
                     className={cn(grid,"h-[35px] w-full border-b border-border/70 text-right text-[12px] font-medium tabular-nums hover:bg-raised 2xl:text-[13px]",active && "bg-brand/15 shadow-[inset_2px_0_0_var(--brand)]")}>
                     <span className="flex min-w-0 items-center gap-1.5 text-left">

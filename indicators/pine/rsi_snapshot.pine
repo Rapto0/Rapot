@@ -479,7 +479,7 @@ bool en7 = input.bool(
 )
 
 string tf7 = input.timeframe(
-     "7D",
+     "1W",
      "TF",
      group=G7,
      inline="a7"

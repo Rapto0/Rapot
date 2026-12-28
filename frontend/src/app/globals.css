@@ -1,4 +1,4 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 
 :root {
   /* Institutional dark terminal surfaces */
@@ -63,8 +63,8 @@
   --sidebar-accent: var(--bg-raised);
   --sidebar-border: var(--border-default);
 
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", "Liberation Mono", Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", "Segoe UI Mono", "Liberation Mono", Menlo, Monaco, Consolas, monospace;
 
   --radius: 3px;
 }
@@ -447,3 +447,25 @@ button {
   background-image: none;
   transform: none;
 }
+
+@media (min-width: 80rem) {
+  .terminal-nav[data-compact=true] { width: 3.5rem; }
+  .terminal-nav[data-compact=true] .hidden:not(button) { display: none; }
+  .terminal-nav[data-compact=true] :is(a, div) { justify-content: center; padding-inline: 0; }
+  .terminal-nav[data-compact=true] nav { padding-inline: .25rem; }
+  .terminal-nav[data-compact=true] ~ .terminal-header { left: 3.5rem; }
+  .terminal-nav[data-compact=true] ~ .terminal-content { padding-left: 3.5rem; }
+}
+table { font-variant-numeric: tabular-nums; }
+table td { font-family: var(--font-mono); }
+[data-density=compact] table :is(td, th) {
+  padding-block: .2rem;
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .price-flash-up { animation: price-up .45s ease-out; }
+  .price-flash-down { animation: price-down .45s ease-out; }
+}
+@keyframes price-up { from { color: var(--positive); background: #00c58a25; } }
+@keyframes price-down { from { color: var(--negative); background: #ff465a25; } }

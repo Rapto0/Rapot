@@ -125,6 +125,8 @@ def admin_grant(token: str | None, *, allow_ws_ticket: bool = False) -> AccessGr
         )
     if user.get("disabled") or not user.get("is_admin"):
         raise HTTPException(403, "Bu kişisel verilere erişmek için yönetici yetkisi gerekli.")
+    if is_ws_ticket and not auth.consume_ws_ticket(payload.get("jti")):
+        raise HTTPException(401, "Bağlantı bileti geçersiz.")
     return AccessGrant(
         token=token,
         expires_at=grant_expiry,

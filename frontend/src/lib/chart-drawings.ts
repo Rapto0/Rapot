@@ -38,8 +38,8 @@ export const MAX_DRAWINGS = 80
 export const MAX_POINTS = 240
 export const MAX_STORAGE_BYTES = 500_000
 export const toolDefinition = (id: ToolId) => DRAWING_TOOLS.find((tool) => tool.id === id)!
-export const drawingStorageKey = (market: string, symbol: string, timeframe: string) =>
-    `rapot.chart.drawings.v1:${encodeURIComponent(market)}:${encodeURIComponent(symbol.trim().toUpperCase())}:${encodeURIComponent(timeframe)}`
+export const drawingStorageKey = (market: string, symbol: string, timeframe: string, owner?: string) =>
+    `rapot.chart.drawings.v1:${encodeURIComponent(market)}:${encodeURIComponent(symbol.trim().toUpperCase())}:${encodeURIComponent(timeframe)}${owner ? `:${encodeURIComponent(owner)}` : ""}`
 
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)

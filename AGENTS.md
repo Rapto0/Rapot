@@ -1,5 +1,11 @@
 # AGENTS.md — Rapot kod tabanı rehberi
 
+**28 Aralık · Haftalık RSI ve ekranlar.** Snapshot yedinci satırı ve eski
+tf7 varsayılanı 1W kullanır. BIST taraması ve bildirimsiz simülasyon arşiv
+üzerindedir. Kapanmış mum önizlemesi canlı alarmı etkinleştirmez. Tek API
+sürecinde WebSocket biletleri yalnız bir kez tüketilir. Çizimler hesap
+kapsamındadır. [Ön yüz](docs/FRONTEND.md) ve [plan](docs/RAPOT_DEVAM_PLANI.md).
+
 **27 Aralık · Grafik izleme paneli ve DMLKT.** Katalog 631 KAP payı ve
 kullanıcının eklettiği bir gayrimenkul sertifikası içerir. Mevcut hisse
 alarmları yalnız 631 paya bağlı kalır. Grafik panelindeki BIST Tüm ve
