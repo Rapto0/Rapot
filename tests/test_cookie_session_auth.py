@@ -181,31 +181,29 @@ def test_ws_ticket_rejected_on_http_and_accepted_on_websocket_past_ticket_ttl(
         assert closed.value.code == 4403
 
 
-def test_ws_ticket_consumed_once_even_during_concurrent_handshakes(api_auth_users):
+def test_ws_ticket_consumed_once_even_during_concurrent_handshakes(authenticated_api_client):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from time import time
 
     from fastapi import HTTPException
 
-    from api.auth import create_ws_ticket
-    from api.private_data_access import admin_grant
-
-    ticket, _ = create_ws_ticket("admin", time() + 300)
-    other, _ = create_ws_ticket("admin", time() + 300)
+    # Exercise the issuer used by the running app even after module reload tests.
+    ticket = authenticated_api_client.post("/auth/ws-ticket").json()["ticket"]
+    other = authenticated_api_client.post("/auth/ws-ticket").json()["ticket"]
+    assert ticket != other
     barrier = Barrier(2)
 
     def connect(_):
         barrier.wait(timeout=5)
         try:
-            return admin_grant(ticket, allow_ws_ticket=True).username
+            return access.admin_grant(ticket, allow_ws_ticket=True).username
         except HTTPException as error:
             assert error.status_code == 401
             return "refused"
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         assert sorted(workers.map(connect, range(2))) == ["admin", "refused"]
-    assert admin_grant(other, allow_ws_ticket=True).username == "admin"
+    assert access.admin_grant(other, allow_ws_ticket=True).username == "admin"
 
 
 def test_expired_ws_ticket_is_rejected_at_handshake(api_auth_users, monkeypatch):
