@@ -368,7 +368,7 @@ test('preview separates native bar time from the shared current price observatio
     tree = view.render();
     assert.match(text(tree), /Son kapanış/);
     assert.match(text(tree), /10:02/);
-    assert.match(text(tree), /Canlı alarm veri bekliyor/);
+    assert.match(text(tree), /BIST alarmları gecikmeli verilerle değerlendirilir/);
     assert.equal(view.queries.at(-1).refetchInterval, 300000);
     tree = view.render({ symbol: 'BTCUSDT', market: 'Kripto', timeframe: '1h' });
     assert.match(text(tree), /Bütün etkin periyotların ortak fiyat zamanı:/);

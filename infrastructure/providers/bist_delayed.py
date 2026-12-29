@@ -63,11 +63,77 @@ def _objects(text):
         raise ValueError("Trailing content")
 
 
-def validated(text, allowed, now, pending=None):
+def daily_tail(data, prior, now):
+    """Only a later dated observation can witness the preceding day's close."""
+    rows = data.get("d")
+    if not isinstance(rows, list) or not 2 <= len(rows) <= 500:
+        return []
+    local_day = datetime.fromtimestamp(now, ISTANBUL).date().isoformat()
+    parsed = {}
+    last = ""
+    for row in rows[-32:]:
+        if not isinstance(row, list) or len(row) != 5:
+            return []
+        stamp, op, high, low, close = row
+        if type(stamp) is not int or not 1_600_000_000 < stamp <= now or stamp % 86400:
+            return []
+        day = datetime.fromtimestamp(stamp, UTC).date()
+        if day.isoformat() <= last or day.isoformat() > local_day:
+            return []
+        last = day.isoformat()
+        if not all(type(x) in (float, int) and 0 < x < 1e10 for x in row[1:]):
+            return []
+        if not low <= min(op, close) <= max(op, close) <= high:
+            return []
+        parsed[last] = {
+            "time": last,
+            "open": op,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": None,
+        }
+    base = prior["date"]
+    prior_close = prior.get("last_price", {}).get("value")
+    if (
+        base not in parsed
+        or not isinstance(prior_close, (int, float))
+        or not 0 < prior_close < 1e10
+        or abs(parsed[base]["close"] / prior_close - 1) >= 0.001
+    ):
+        return []
+    from datetime import timedelta
+
+    from infrastructure.providers.bist_cached_history import _close_timestamp
+
+    result = []
+    day = datetime.fromisoformat(base).date()
+    for _ in range(31):
+        day += timedelta(days=1)
+        if day.isoformat() >= last:
+            break
+        kind = session_calendar.day_type("BIST", day)
+        if kind == "closed":
+            continue
+        if (
+            kind not in ("regular", "half")
+            or day.isoformat() not in parsed
+            or _close_timestamp(day) + BIST_DELAY_SECONDS > now
+        ):
+            return []
+        result.append(parsed[day.isoformat()])
+    return result
+
+
+def validated(text, allowed, now, pending=None, *, prior=None, tails=None):
     for ticker, data in _objects(text):
         symbol = ticker.removesuffix(".IS")
         if not ticker.endswith(".IS") or symbol not in allowed:
             continue
+        if prior and symbol in prior and tails is not None:
+            additions = daily_tail(data, prior[symbol], now)
+            if additions:
+                tails[symbol] = additions
         bars = data.get("i")
         if not isinstance(bars, list) or len(bars) > 500:
             continue

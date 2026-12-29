@@ -129,6 +129,7 @@ class AdvancedMarketData:
         self._state, self._message = "warming", "Sunucu piyasa verisi hazırlanıyor."
         self._native_indicator_provider = None
         self._owns_market_provider = provider is None
+        self._delayed = None
         self._custom = None
         self._update_listener = None
         self._rule_definitions = ()
@@ -376,7 +377,15 @@ class AdvancedMarketData:
 
     def bist_source_paused(self) -> bool:
         with self._lock:
-            return self.enabled and not self._stop.is_set() and self._bist_unavailable()
+            return (
+                self.enabled
+                and not self._stop.is_set()
+                and self._bist_unavailable()
+                and self._delayed is None
+            )
+
+    def delayed_bist_enabled(self):
+        return self._delayed is not None
 
     def _forget_series(self, key: Key) -> None:
         self._series.pop(key, None)
@@ -410,6 +419,14 @@ class AdvancedMarketData:
             if self._owns_market_provider:
                 try:
                     from infrastructure.binance_market_gateway import market_gateway
+
+                    if getattr(self.settings, "app_env", None) == "production" and getattr(
+                        self.settings, "bist_archive_enabled", True
+                    ):
+                        from application.services.bist_delayed_alarms import DelayedBistAlarms
+                        from infrastructure.providers.market_registry import market_providers
+
+                        self._delayed = DelayedBistAlarms(market_providers.bist_archive)
 
                     self._provider = NativeMarketProvider(
                         gateway=market_gateway, loop=asyncio.get_running_loop()
@@ -934,6 +951,20 @@ class AdvancedMarketData:
         if now is not None and now.tzinfo is None:
             raise ValueError("Gözlem zamanı saat dilimli olmalı.")
         market, name, timeframe = symbol["market_type"], symbol["symbol"], rule["timeframe"]
+        if (
+            market == "BIST"
+            and self.enabled
+            and not self._stop.is_set()
+            and self._delayed is not None
+        ):
+            with self._lock:
+                plan = self._plans.get((str(rule.get("id")), rule.get("revision", 0)))
+            prepared = (
+                plan[2]
+                if plan and plan[0] == rule["condition"]
+                else prepare_condition(rule["condition"], timeframe)
+            )
+            return self._delayed.snapshot(rule, name, prepared, current_time)
         with self._lock:
             return self._snapshot(rule, market, name, timeframe, current_time)
 
@@ -1469,16 +1500,31 @@ class AdvancedMarketData:
             if invalidated:
                 fresh, valid_series = 0, []
             tracked = len(self._subscriptions) + len(self._crypto)
-            paused = self._bist_unavailable()
-            state = "provider_paused" if paused else "ok" if fresh else self._state
+            delayed = self._delayed.status(now) if self._delayed and self._running else None
+            paused = self._bist_unavailable() and not delayed
+            state = (
+                "delayed"
+                if delayed
+                else "provider_paused"
+                if paused
+                else "ok"
+                if fresh
+                else self._state
+            )
+            if delayed:
+                tracked += delayed["cached_symbols"]
+                fresh += delayed["eligible_symbols"]
             if self._storage_error:
                 state = "storage_error"
             return {
                 "enabled": self.enabled,
                 "running": self._running,
                 "state": state,
+                "delayed": delayed,
                 "message": "Piyasa geçmişi diske kaydedilemiyor; kapasite ve disk rezervi kontrol edilmeli."
                 if self._storage_error
+                else "BIST alarmları en az 15 dakika gecikmeli mumlarla otomatik değerlendirilir."
+                if delayed
                 else "BIST canlı alarmı veri bekliyor. Gecikmeli kapanışlar simülasyonda kullanılabilir."
                 if paused
                 else "Taze gözlemler alınıyor; gecikmesiz piyasa kabulü yapılmadı."
@@ -1536,7 +1582,9 @@ class AdvancedMarketData:
                 "realtime_verified": False,
                 "one_second_coverage_guaranteed": False,
                 "custom_indicators": self._custom.status() if self._custom is not None else None,
-                "bar_finality_policy": "BIST son mumunun kapanışı sonraki gerçek sağlayıcı mumu ile doğrulanır; seans sonu teyidi gecikebilir. Tatil/yarım gün takvimi varsayılmaz.",
+                "bar_finality_policy": "BIST kapanışları seans takvimi ve en az 15 dakika gecikme ile kontrol edilir. Yayın gecikebilir."
+                if delayed
+                else "BIST son mumunun kapanışı sonraki gerçek sağlayıcı mumu ile doğrulanır; seans sonu teyidi gecikebilir. Tatil/yarım gün takvimi varsayılmaz.",
             }
 
 

@@ -227,6 +227,15 @@ function harness({ allowed = true, ruleRows = [], listRows = [], localLists = []
   return { render, requests, queries, invalidations, elements: () => allElements(tree), text: () => text(tree) };
 }
 
+test('automatic BIST monitoring distinguishes a delayed observation from a missing one', () => {
+  const view = harness({ marketStatus: { state: 'delayed', delayed: { latest_end: '2026-12-29T09:00:00Z', eligible_symbols: 611 } } });
+  assert.match(view.text(), /En az 15 dk gecikmeli/);
+  assert.match(view.text(), /12:00/);
+  assert.match(view.text(), /611/);
+  assert.match(harness({ marketStatus: { state: 'delayed' } }).text(), /Yeni seans verisi bekleniyor/);
+  assert.deepEqual(view.requests, []);
+});
+
 test('provider pause is visible outside collapsed details and does not alter saved alarms', () => {
   const view = harness({ marketStatus: { state: 'provider_paused' } });
   const banner = view.elements().find(element => element.props.role === 'alert' && /BIST canlı veri kaynağı/.test(text(element)));

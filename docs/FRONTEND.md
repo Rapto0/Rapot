@@ -1,5 +1,13 @@
 # Rapot Dashboard 📈
 
+**29 Aralık · BIST alarm takibi**
+
+Alarm Merkezi son uygun 15 dakikalık mumun kapanış saatini ve kullanılabilir
+fiyat sayısını gösterir. Kural kapsamı ayrıca gösterilir. Gecikme en az 15
+dakikadır. Fiyatlar iki gözlem arasında eşikten geçip geri dönebilir. İlk
+geçerli değer başlangıç olarak alınır. Bir saatten eski gün içi fiyatlar ve
+eksik gösterge geçmişi yeni sinyal oluşturmaz. Simülasyon bildirim göndermez.
+
 **28 Aralık · Piyasa ekranları ve kişisel ayarlar**
 
 - RSI Snapshot yedinci satırında haftalık 1W kullanılır. BIST grafiği,

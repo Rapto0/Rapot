@@ -55,7 +55,9 @@ def runtime_status() -> dict[str, Any]:
         "poll_interval_seconds": POLL_INTERVAL_SECONDS,
         "evaluation_budget_seconds": EVALUATION_BUDGET_SECONDS,
         "delivery_budget_seconds": DELIVERY_BUDGET_SECONDS,
-        "bist_source": "unavailable",
+        "bist_source": "bist_delayed"
+        if settings.app_env == "production" and settings.bist_archive_enabled
+        else "unavailable",
         "bist_timeframes": ["1d"],
     }
 

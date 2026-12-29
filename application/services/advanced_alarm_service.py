@@ -422,10 +422,21 @@ class AdvancedAlarmEngine:
 
     def rules(self, owner):
         rows = repository.list_rules(owner)
+        delayed = getattr(self.hub, "_delayed", None)
+        coverage = delayed.coverage(self._wall_clock().timestamp()) if delayed is not None else {}
         for row in rows:
             health = self._rule_health.get((row["id"], row["revision"]))
             if row["enabled"] and health:
                 row.update(health)
+                counts = coverage.get((row["id"], row["revision"]))
+                if counts and self._only_bist_rules:
+                    row.update(
+                        checked_this_tick=counts[0],
+                        ready_this_tick=counts[1],
+                        state="active" if counts[1] == row["total_symbols"] else "partial",
+                    )
+                    if counts[1]:
+                        row["last_error"] = None
         return rows
 
     def _refresh(self):
@@ -507,25 +518,29 @@ class AdvancedAlarmEngine:
 
     def _evaluation_jobs(self, now):
         pause = getattr(self.hub, "bist_source_paused", None)
-        if not (self._only_bist_rules and pause and pause()):
+        delayed = (
+            self._only_bist_rules
+            and getattr(self.hub, "delayed_bist_enabled", lambda: False)() is True
+        )
+        if not delayed and not (self._only_bist_rules and pause and pause()):
             self._paused_bist_signature = None
             jobs, total = self._maintenance_jobs()
             return jobs, total, False
 
-        # A new pause or membership still needs a normal, cursor-bounded sweep
-        # to invalidate previously ready states before deferring repeated checks.
+        # Share bounded sweeps between paused and delayed BIST-only portfolios.
+        # Mixed portfolios keep the regular low-latency crypto schedule.
         if self._paused_bist_signature != self._live_index_signature:
             self._paused_bist_signature = self._live_index_signature
             self._paused_bist_remaining = None
             self._paused_bist_check_at = now
         if now < self._paused_bist_check_at:
-            return iter(()), 0, True
+            return iter(()), 0, not delayed
 
         jobs, total = self._jobs()
         if self._paused_bist_remaining is None:
             self._paused_bist_remaining = total
         remaining = min(total, self._paused_bist_remaining)
-        return islice(jobs, remaining), remaining, True
+        return islice(jobs, remaining), remaining, not delayed
 
     @staticmethod
     def _evaluate(rule, snapshot, previous, now):
@@ -540,6 +555,8 @@ class AdvancedAlarmEngine:
         obs = _identity(observation) if observation else None
         epoch = _identity(continuity) if continuity else None
         state = dict(previous or {})
+        if snapshot.get("hold") and previous:
+            return state, None
         if not ready:
             state.update(ready=False, matched=None, observation_id=obs, continuity_id=epoch)
             return state, None
@@ -650,10 +667,11 @@ class AdvancedAlarmEngine:
                     snapshot = self.hub.snapshot(rule, symbol, now=now)
                     state, event = self._evaluate(rule, snapshot, previous, now)
                     checked += 1
-                    ready_count += int(state.get("ready", False))
-                    self._observe_rule(rule, snapshot, state.get("ready", False), observed_at)
+                    ready = bool(state.get("ready") and not snapshot.get("hold"))
+                    ready_count += int(ready)
+                    self._observe_rule(rule, snapshot, ready, observed_at)
                     self._diagnostic_totals["checked"] += 1
-                    self._diagnostic_totals["ready"] += int(state.get("ready", False))
+                    self._diagnostic_totals["ready"] += int(ready)
                     rule_key = (rule["id"], rule["revision"])
                     if rule_key not in health:
                         health[rule_key] = {
@@ -665,8 +683,8 @@ class AdvancedAlarmEngine:
                         }
                     result = health[rule_key]
                     result["checked_this_tick"] += 1
-                    result["ready_this_tick"] += int(state.get("ready", False))
-                    if not state.get("ready"):
+                    result["ready_this_tick"] += int(ready)
+                    if not ready:
                         reason = snapshot.get("reason")
                         result["last_error"] = (
                             reason[:240] if isinstance(reason, str) else "Veri hazır değil."
@@ -716,7 +734,7 @@ class AdvancedAlarmEngine:
                     self._states.move_to_end(key)
             while len(self._states) > STATE_CACHE_LIMIT:
                 self._states.popitem(last=False)
-            if bist_paused and self._paused_bist_remaining is not None:
+            if self._paused_bist_signature is not None and self._paused_bist_remaining is not None:
                 self._paused_bist_remaining -= checked
                 if not self._paused_bist_remaining:
                     self._paused_bist_remaining = None
@@ -776,7 +794,8 @@ async def send_telegram(event):
     message = (
         f"Rapot alarmı #{event['id']}\n{event['rule_name']}\n"
         f"{event['symbol']} ({event['market_type']}) · {event['category']}\n"
-        f"Değer: {event['value']}\nGözlem (UTC): {event['observed_at']}"
+        + ("BIST · En az 15 dk gecikmeli veri\n" if event["market_type"] == "BIST" else "")
+        + f"Değer: {event['value']}\nGözlem (UTC): {event['observed_at']}"
     )
     try:
         async with (

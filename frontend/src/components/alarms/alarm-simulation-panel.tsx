@@ -59,7 +59,7 @@ export function AlarmSimulationPanel({ draft, members = NO_MEMBERS }: { draft: A
         <summary className="cursor-pointer text-sm font-medium">Son 200 Mumda Simüle Et</summary>
         {expanded && <div className="space-y-3">
             <p className="text-xs text-muted-foreground">Bir sembolün tamamlanmış mumlarında kuralın kaç kez tetikleneceğini hesaplar. Mum içi fiyat hareketleri bu ölçümün dışında kalır.</p>
-            {selected?.market_type === "BIST" && <p className="text-xs text-warning">BIST simülasyonu en az 15 dakika gecikmiş, tamamlanmış mumları kullanır. Bildirim göndermez. Canlı alarm veri bekliyor.</p>}
+            {selected?.market_type === "BIST" && <p className="text-xs text-warning">BIST simülasyonu en az 15 dakika gecikmiş, tamamlanmış mumları kullanır. Bildirim göndermez. BIST alarmları gecikmeli verilerle değerlendirilir.</p>}
             <label className="block max-w-sm space-y-1 text-xs"><span>Simülasyon sembolü</span>
                 <Select value={selected ? symbolKey(selected) : ""} onChange={event => setSelection(event.target.value)}>
                     <option value="">Sembol seçin</option>

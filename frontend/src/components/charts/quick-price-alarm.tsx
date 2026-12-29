@@ -63,7 +63,7 @@ export function QuickPriceAlarm({ symbol, market, price, timeframe, onClose }: {
                     <input autoFocus required className={input} type="number" min="0" step="any" value={value} onChange={event => setValue(event.target.value)} />
                 </label>
                 <p className="text-xs text-muted-foreground">Koşula girişte tetiklenir. Bekleme süresi 60 saniye. Telegram bildirimi kapalı.</p>
-                {market === "BIST" && <p className="text-xs text-amber-300">Gecikmeli grafik fiyatları canlı alarm garantisi vermez. Kural uygun fiyat verisi gelene kadar bekleyebilir.</p>}
+                {market === "BIST" && <p className="text-xs text-amber-300">Fiyat alarmı en az 15 dk gecikmeli mumların son fiyatını kontrol eder. İki gözlem arasındaki geçici hareketler kaçabilir.</p>}
             </>}
             {message && <p role="status">{message}</p>}
             <div className="flex justify-between gap-3">

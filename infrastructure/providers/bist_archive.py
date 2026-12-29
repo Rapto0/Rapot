@@ -251,6 +251,7 @@ class BistArchive:
         self.pending_bars = {}
         self.session_refresh = 0.0
         self.session_bootstrap = True
+        self.daily_tails = {}
         self.etag = None
         self.latest = None
 
@@ -397,7 +398,9 @@ class BistArchive:
         self.load()
 
     def update(self, legacy):
-        if self.latest == expected_session(time.time()):
+        if self.latest == expected_session(time.time()) and not any(
+            row.get("supplement") for row in self.records.values()
+        ):
             return
         if shutil.disk_usage(self.path.parent).free < 850 * 1024 * 1024:
             return
@@ -416,6 +419,50 @@ class BistArchive:
                             raise ValueError("BIST archive too large")
                         dest.write(block)
             self.install(path, response.headers.get("etag"), time.time(), legacy)
+
+    def extend_daily(self, tails, now):
+        """Atomically fill only verified missing dates. Keep the user's seed untouched."""
+        if (
+            not tails
+            or not self.path.exists()
+            or shutil.disk_usage(self.path.parent).free < 850 * 1024 * 1024
+        ):
+            return
+        with tempfile.TemporaryDirectory(dir=self.path.parent) as folder:
+            target = Path(folder) / "daily.sqlite3"
+            shutil.copyfile(self.path, target)
+            os.chmod(target, 0o600)
+            changed = 0
+            with closing(sqlite3.connect(target)) as db, db:
+                for symbol, (base, tail) in tails.items():
+                    record = self.records.get(symbol)
+                    if not record or record["date"] != base or not tail:
+                        continue
+                    rows = self.daily(symbol)
+                    if not rows or rows[-1]["time"] != base or tail[0]["time"] <= base:
+                        continue
+                    rows.extend(tail)
+                    summary = project(rows, now)
+                    summary["supplement"] = "bist_delayed"
+                    if "csv_through" in record:
+                        summary["csv_through"] = record["csv_through"]
+                    db.execute(
+                        "UPDATE records SET summary=?,bars=? WHERE symbol=?",
+                        (
+                            json.dumps(summary),
+                            zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1),
+                            symbol,
+                        ),
+                    )
+                    changed += 1
+                    if changed % 8 == 0:
+                        time.sleep(0.08)
+                if not changed:
+                    return
+                if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise ValueError("Invalid daily supplement")
+            os.replace(target, self.path)
+        self.load()
 
     def load_sessions(self):
         self.intraday = bist_delayed.restore(self.session_path, time.time())
@@ -487,14 +534,24 @@ class BistArchive:
         )
         if text:
             pending = dict(self.pending_bars)
+            prior = self.records
+            tails = {}
             self.install_sessions(
-                bist_delayed.validated(text, set(share_universe().symbols), now, pending),
+                bist_delayed.validated(
+                    text,
+                    set(share_universe().symbols),
+                    now,
+                    pending,
+                    prior=prior if revision == "main" else None,
+                    tails=tails,
+                ),
                 now,
                 delayed=True,
             )
             self.pending_bars = pending
             if revision == "main":
                 self.session_etag = tag
+                self.daily_tails = {s: (prior[s]["date"], rows) for s, rows in tails.items()}
 
     def update_sessions(self):
         from infrastructure.providers.bist_intraday_archive import fetch_sessions
@@ -540,11 +597,19 @@ class BistArchive:
         )
 
     async def poll(self, legacy):
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(self._poll_daily(legacy))
+            tasks.create_task(self._poll_sessions())
+
+    async def _poll_daily(self, legacy):
         from application.services.bist_screener import warm_legacy_summaries
 
         next_daily = 0.0
         while True:
             try:
+                if self.daily_tails:
+                    tails, self.daily_tails = self.daily_tails, {}
+                    await asyncio.to_thread(self.extend_daily, tails, time.time())
                 if time.time() >= next_daily:
                     next_daily = time.time() + 3600
                     await asyncio.to_thread(self.update, legacy)
@@ -563,17 +628,21 @@ class BistArchive:
                 logger.warning(
                     "BIST archive refresh failed; retaining prior publication", exc_info=True
                 )
+            if self.records and any("indicators" not in r for r in self.records.values()):
+                try:
+                    await asyncio.to_thread(warm_legacy_summaries, self)
+                except Exception:
+                    logger.warning("BIST screener upgrade deferred", exc_info=True)
+            await asyncio.sleep(15)
+
+    async def _poll_sessions(self):
+        while True:
             try:
                 await asyncio.to_thread(self.update_sessions)
             except Exception:
                 logger.warning(
                     "BIST session refresh failed; retaining prior sessions", exc_info=True
                 )
-            if self.records and any("indicators" not in r for r in self.records.values()):
-                try:
-                    await asyncio.to_thread(warm_legacy_summaries, self)
-                except Exception:
-                    logger.warning("BIST screener upgrade deferred", exc_info=True)
             if bist_delayed.in_window(time.time()) and self.session_refresh > time.time() + 300:
                 self.session_refresh = 0
             await asyncio.sleep(60)

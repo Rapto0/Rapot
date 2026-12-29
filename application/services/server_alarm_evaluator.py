@@ -104,7 +104,23 @@ class PublicAlarmDataProvider:
             frame.index = pd.DatetimeIndex(index)
             frame.attrs["source"] = "binance"
         else:
-            raise AlarmEvaluationError("BIST alarmı için veri kaynağı yapılandırılmadı.")
+            from infrastructure.providers.market_registry import market_providers
+            from settings import settings
+
+            if (
+                market_type != "BIST"
+                or timeframe != "1d"
+                or settings.app_env != "production"
+                or not settings.bist_archive_enabled
+            ):
+                raise AlarmEvaluationError("BIST alarmı için veri kaynağı yapılandırılmadı.")
+            rows = market_providers.bist_archive.daily(symbol)[-301:]
+            if not rows:
+                raise AlarmEvaluationError("Gecikmeli BIST kapanışı bekleniyor.")
+            frame = pd.DataFrame.from_records(rows)
+            frame.index = pd.to_datetime(frame.pop("time")).dt.tz_localize(_ISTANBUL)
+            frame = frame.rename(columns=str.title)
+            frame.attrs["source"] = "bist_delayed"
         frame.attrs["timeframe"] = timeframe
         return frame.tail(301).copy()
 
@@ -207,7 +223,13 @@ def _closed_bars(
         frame = frame.astype(float)
     except (TypeError, ValueError) as exc:
         raise AlarmEvaluationError("OHLCV verisi sayısal değil.") from exc
-    if not np.isfinite(frame.to_numpy()).all():
+    # The daily archive may omit volume. These rules consume only prices.
+    checked = (
+        frame.drop(columns="Volume")
+        if market_type == "BIST" and raw.attrs.get("source") == "bist_delayed"
+        else frame
+    )
+    if not np.isfinite(checked.to_numpy()).all() or np.isinf(frame.Volume).any():
         raise AlarmEvaluationError("OHLCV verisinde eksik veya sonlu olmayan değer var.")
     if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any() or (frame.Volume < 0).any():
         raise AlarmEvaluationError("OHLCV fiyat/hacim aralığı geçersiz.")

@@ -1,5 +1,10 @@
 # AGENTS.md — Rapot kod tabanı rehberi
 
+**29 Aralık · Otomatik BIST alarmı.** Üretimde arşiv açıkken mevcut motor
+gecikmesi en az 15 dakika olan seans mumlarını izler. İlk gözlem ve kopma
+sonrası ilk değer bildirim üretmez. Kuralın ana periyodu, üyeliği, haftalık
+1W anlamı ve teslim ayarları korunur. [Devam planı](docs/RAPOT_DEVAM_PLANI.md).
+
 **28 Aralık · Haftalık RSI ve ekranlar.** Snapshot yedinci satırı ve eski
 tf7 varsayılanı 1W kullanır. BIST taraması ve bildirimsiz simülasyon arşiv
 üzerindedir. Kapanmış mum önizlemesi canlı alarmı etkinleştirmez. Tek API
