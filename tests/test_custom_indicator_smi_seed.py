@@ -140,4 +140,4 @@ def test_smi_streaming_seed_keeps_native_history_validation(invalid):
     else:
         bars[5] = replace(bars[5], close=float("nan"))
     seed = _compile_seed("smi", tuple(bars), 10, smooth_a=3, smooth_b=3)
-    assert seed.reason == "insufficient_native_history"
+    assert seed.reason == "invalid_native_history"

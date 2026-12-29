@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import math
 import os
 import re
 import sqlite3
@@ -12,6 +13,7 @@ import zlib
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+from statistics import median
 
 FILE = "bist-user-ohlc-v1.sqlite3"
 
@@ -93,23 +95,50 @@ def read_bars(db, symbol):
     ]
 
 
-def join_history(history, recent, prior=None):
-    """Keep owner OHLC authoritative and only append later raw closes at the same scale."""
+def overlap_factor(previous, recent):
+    """Infer a change of price scale only from five agreeing, dated closes."""
+    old = {r["time"]: r["close"] for r in previous}
+    common = {r["time"]: r["close"] / old[r["time"]] for r in recent if r["time"] in old}
+    ratios = list(common.values())[-5:]
+    if not ratios:
+        return None
+    if abs(ratios[-1] - 1) < 0.001:
+        return 1.0
+    if len(ratios) < 5 or not all(math.isfinite(r) and r > 0 for r in ratios):
+        return None
+    factor = median(ratios)
+    if abs(factor - 1) < 0.001 or max(abs(r / factor - 1) for r in ratios) >= 0.002:
+        return None
+    return factor
+
+
+def scaled_history(rows, factor):
+    if factor == 1:
+        return rows
+    adjusted = []
+    for row in rows:
+        values = {key: row[key] * factor for key in ("open", "high", "low", "close")}
+        if not all(0 < v < 1e10 for v in values.values()):
+            raise ValueError("Invalid adjusted price")
+        adjusted.append({**row, **values})
+    return adjusted
+
+
+def join_history(history, recent, prior=None, *, metadata=None):
+    """Never rewrite the owner's seed. A prior projection may already be scaled."""
     if not history:
         return recent
     boundary = history[-1]["time"]
     prior = prior or []
     if not recent or recent[-1]["time"] <= boundary:
         return prior if prior and prior[-1]["time"] > boundary else history
-    # Compare only the most recent common session. Older vendor prices can
-    # be intraday observations even for past dates in the same file.
-    previous = prior if prior and prior[-1]["time"] > boundary else history
-    old = {r["time"]: r["close"] for r in previous}
-    match = next((r for r in reversed(recent) if r["time"] in old), None)
-    if not match or abs(match["close"] / old[match["time"]] - 1) >= 0.001:
+    previous = prior if prior and prior[-1]["time"] >= boundary else history
+    factor = overlap_factor(previous, recent)
+    if factor is None:
+        if metadata is not None:
+            metadata["adjustment_unverified"] = True
         return previous
-    # Bridge any dates older than the rolling public archive and never
-    # overwrite an exported date with a conflicting vendor observation.
-    tail = {r["time"]: r for r in prior if r["time"] > boundary}
-    tail.update({r["time"]: r for r in recent if r["time"] > boundary})
-    return history + [tail[d] for d in sorted(tail)]
+    if metadata is not None:
+        metadata["adjustment_factor"] = metadata.get("adjustment_factor", 1.0) * factor
+    prefix = scaled_history(previous, factor)
+    return prefix + [r for r in recent if r["time"] > prefix[-1]["time"]]

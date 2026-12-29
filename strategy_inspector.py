@@ -138,11 +138,25 @@ def normalize_market_type(market_type: str | None) -> str | None:
 
 
 def _load_market_data(symbol: str, market_type: str) -> tuple[str, str, pd.DataFrame | None]:
-    from price_cache import cached_get_bist_data, cached_get_crypto_data
-
     if market_type == "BIST":
         normalized_symbol = symbol.replace(".IS", "")
+        from infrastructure.providers.market_registry import market_providers
+
+        archive = market_providers.bist_archive
+        if archive and normalized_symbol in archive.records:
+            rows = archive.daily(normalized_symbol)
+            if rows:
+                frame = pd.DataFrame.from_records(rows)
+                frame.index = pd.to_datetime(frame.pop("time"))
+                frame.rename(columns=str.title, inplace=True)
+                frame["Volume"] = pd.to_numeric(frame["Volume"], errors="coerce")
+                frame.attrs.update(source="bist_archive", open_quality="provider")
+                return normalized_symbol, "BIST", frame
+        from price_cache import cached_get_bist_data
+
         return normalized_symbol, "BIST", cached_get_bist_data(normalized_symbol)
+
+    from price_cache import cached_get_crypto_data
 
     normalized_symbol = symbol
     if not normalized_symbol.endswith(("USDT", "BTC", "TRY")):

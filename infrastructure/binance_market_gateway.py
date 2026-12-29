@@ -29,6 +29,7 @@ class BinanceMarketGateway:
         self._tokens = 4.0
         self._updated = monotonic()
         self._blocked_until = 0.0
+        self._slow_until = 0.0
         self._failures = 0
         self._latency_ms = None
         self._catalog = None
@@ -104,12 +105,13 @@ class BinanceMarketGateway:
             now = monotonic()
             if now < self._blocked_until:
                 raise BinanceUnavailable("Binance erişimi geçici olarak beklemede.")
-            self._tokens = min(4.0, self._tokens + (now - self._updated) * 4)
+            rate = 2.5 if now < self._slow_until else 4
+            self._tokens = min(4.0, self._tokens + (now - self._updated) * rate)
             self._updated = now
             if self._tokens >= 1:
                 self._tokens -= 1
                 break
-            await asyncio.sleep((1 - self._tokens) / 4)
+            await asyncio.sleep((1 - self._tokens) / rate)
         if self._client is None:
             self._client = httpx.AsyncClient(
                 base_url="https://data-api.binance.vision",
@@ -120,6 +122,9 @@ class BinanceMarketGateway:
             start = monotonic()
             response = await self._client.get(path, params=params)
             self._latency_ms = round((monotonic() - start) * 1000, 1)
+            weight = response.headers.get("X-MBX-USED-WEIGHT-1M", "")
+            if weight.isascii() and weight.isdigit() and len(weight) < 10 and int(weight) > 1500:
+                self._slow_until = monotonic() + 60
             if response.status_code in (418, 429):
                 retry = response.headers.get("Retry-After", "")
                 delay = (
@@ -191,11 +196,16 @@ class BinanceMarketGateway:
         pages = await self._history_pages(symbol, interval, limit * factor + factor - 1, before)
         return self._aggregate(pages, interval, factor, limit, before)
 
-    async def candles_many(self, symbol, requests):
+    async def tracker_candles(self, symbol, requests):
+        return await self.candles_many(symbol, requests, tracker=True)
+
+    async def candles_many(self, symbol, requests, *, tracker=False):
         """Fetch each base interval once for the requested history in a seed batch."""
         groups = defaultdict(list)
         for timeframe, limit in requests.items():
-            interval, factor = candle_interval(timeframe)
+            interval, factor = (
+                tracker_interval(timeframe) if tracker else candle_interval(timeframe)
+            )
             groups[interval].append((timeframe, factor, limit))
 
         async def fetch_group(interval, group):
@@ -245,6 +255,10 @@ class BinanceMarketGateway:
                 stamp = row[0]
                 if stamp <= last_open:
                     raise BinanceUnavailable("Binance mum sırası geçersiz.")
+                if factor > 1 and last_open >= 0 and interval in ("1d", "1w", "15m", "1h"):
+                    step = {"1d": 86400000, "1w": 604800000, "15m": 900000, "1h": 3600000}[interval]
+                    if stamp - last_open != step:
+                        raise BinanceUnavailable("Türetilmiş mum geçmişinde boşluk var.")
                 last_open = stamp
                 start = group_start(stamp, interval, factor)
                 if before is not None and start >= before:
@@ -298,7 +312,6 @@ def candle_interval(timeframe):
         "8h",
         "12h",
         "1d",
-        "3d",
         "1w",
         "1M",
     }
@@ -307,6 +320,7 @@ def candle_interval(timeframe):
     derived = {
         "18h": ("6h", 3),
         "2d": ("1d", 2),
+        "3d": ("1d", 3),
         "4d": ("1d", 4),
         "5d": ("1d", 5),
         "6d": ("1d", 6),
@@ -323,6 +337,12 @@ def candle_interval(timeframe):
     return derived[timeframe]
 
 
+def tracker_interval(timeframe):
+    return {"30m": ("15m", 2), "2h": ("1h", 2), "4h": ("1h", 4)}.get(
+        timeframe, candle_interval(timeframe)
+    )
+
+
 def group_start(stamp, interval, factor):
     if factor == 1:
         return stamp
@@ -331,8 +351,18 @@ def group_start(stamp, interval, factor):
         index = (date.year - 1970) * 12 + date.month - 1
         year, month = divmod(index - index % factor, 12)
         return int(datetime(1970 + year, month + 1, 1, tzinfo=UTC).timestamp() * 1000)
-    unit = {"6h": 21_600_000, "1d": 86_400_000, "1w": 604_800_000}[interval]
-    anchor = 4 * 86_400_000 if interval == "1w" else 0
+    unit = {"15m": 900_000, "1h": 3600_000, "6h": 21_600_000, "1d": 86_400_000, "1w": 604_800_000}[
+        interval
+    ]
+    anchor = 0
+    if interval in ("1d", "1w"):
+        opened = datetime.fromtimestamp(stamp / 1000, UTC)
+        first = datetime(opened.year, 1, 1, tzinfo=UTC)
+        anchor = int(first.timestamp()) * 1000
+        if interval == "1w":
+            # Binance weekly candles open on Monday. January's leading
+            # days belong to the last Monday of the preceding year.
+            anchor += (-first.weekday()) % 7 * 86_400_000
     return stamp - (stamp - anchor) % (unit * factor)
 
 

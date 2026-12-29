@@ -147,6 +147,7 @@ export function RsiTracker() {
     const [preferencesLoaded, setPreferencesLoaded] = useState(false)
     const view = useTrackerViewId()
     const [preparation] = useState(() => ({ scope: "", startedAt: 0 }))
+    const [mode, setMode] = useState<"closed" | "developing">("closed")
     const symbolQuery = search.trim().toUpperCase()
     const symbols = useQuery({
         queryKey: ["rsi-tracker-symbols", sessionKey, market],
@@ -177,15 +178,15 @@ export function RsiTracker() {
     const invalidBounds = selection.filters.some(({ minimum, maximum }) =>
         !Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum < 0 || maximum > 100 || minimum > maximum)
 
-    const rsiScope = JSON.stringify([market, listId, selection, columns])
+    const rsiScope = JSON.stringify([market, listId, selection, columns, mode])
     const rsi = useQuery({
-        queryKey: ["rsi-tracker-values", sessionKey, view, market, universe, columns, selection],
+        queryKey: ["rsi-tracker-values", sessionKey, view, market, universe, columns, mode, selection],
         queryFn: ({ signal }) => {
             if (preparation.scope !== rsiScope) {
                 preparation.scope = rsiScope
                 preparation.startedAt = Date.now()
             }
-            return fetchRsiSnapshot(view, market, universe, columns, signal, selection)
+            return fetchRsiSnapshot(view, market, universe, columns, signal, selection, mode)
         },
         enabled: allowed && Boolean(view) && preferencesLoaded && !!symbols.data && (!listId || !!watchlists.data) && !invalidBounds,
         refetchInterval: query => query.state.data?.source === null ? TRACKER_REFRESH_MS
@@ -410,7 +411,10 @@ export function RsiTracker() {
                 )}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span>RSI (14) · Kapanış</span>
+                <label>RSI (14) <select aria-label="RSI hesap türü" className={control} value={mode} onChange={event => { setMode(event.target.value === "closed" ? "closed" : "developing"); setPage(0) }}>
+                    <option value="closed">Son kapanmış mum</option>
+                    <option value="developing">Gelişen mum</option>
+                </select></label>
                 {sessionEnded && <span className="text-amber-300">BIST seansı kapalı</span>}
                 <span>{readiness.waiting > 0 ? "RSI hazırlanıyor" : `RSI yenilemesi · ${TRACKER_REFRESH_MS / 1000} sn`}</span>
                 {tracked.length > 0 && <span className="tabular-nums" title="Son RSI yanıtının ekran alım saati">{lastUpdated ? `Son yenileme ${lastUpdated} TSİ` : "İlk RSI verisi bekleniyor"}</span>}
@@ -461,7 +465,7 @@ export function RsiTracker() {
                 }}>RSI koşulu ekle</button>
                 {RSI_PRESETS.map(preset => <button key={preset.id} type="button" className={control} onClick={() => applyPreset(preset)}>{preset.label}</button>)}
                 {(filters.length > 0 || sort) && <button type="button" className={control} onClick={() => { setFilters([]); setSort(null); setPage(0) }}>RSI koşullarını temizle</button>}
-                <span className="text-muted-foreground">Sıralama ve koşullar tüm sonuçlara uygulanır. Son doğrulanmış RSI da hesaba katılır.</span>
+                <span className="text-muted-foreground">{mode === "developing" ? "Sıralama ve koşullar mevcut gelişen RSI değerlerine uygulanır. BIST gün içi sütunları kapanış kullanır." : "Sıralama ve koşullar son kapanmış RSI değerlerine uygulanır."}</span>
             </div>
             {filters.map((filter, index) => <div key={index} className="flex flex-wrap items-end gap-2">
                 <label className="space-y-1"><span className="block">Zaman dilimi</span><select aria-label={`RSI koşulu ${index + 1} zaman dilimi`} className={cn(control, "bg-background")} value={filter.period} onChange={event => updateFilter(index, { period: event.target.value as RsiTimeframe })}>{shownColumns.filter(item => item.id === filter.period || !filters.some(other => other.period === item.id)).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
@@ -481,7 +485,7 @@ export function RsiTracker() {
                     <strong className={rsi.data?.archive_current ? "text-foreground" : "text-amber-300"}>
                         {rsi.data?.archive_current ? "Gün sonu" : "Eski arşiv"} · {archive.split("-").reverse().join(".")}
                     </strong>
-                    <p className="text-muted-foreground">Günlük ve üstü RSI son kapanmış döneme aittir. Gün içi veriler en az 15 dk gecikmeli. Son seansta {rsi.data?.intraday_count ?? 0} hissede gün içi kayıt var.</p>
+                    <p className="text-muted-foreground">{mode === "closed" ? "RSI son kapanmış döneme aittir." : "Günlük ve üstü RSI gecikmeli seans fiyatını kullanır. Gün içi RSI son kapanışa aittir."} Veriler en az 15 dk gecikmeli. Son seansta {rsi.data?.intraday_count ?? 0} hissede gün içi kayıt var.</p>
                 </div>
                 <div className="flex flex-wrap gap-3 text-primary underline">
                     <a href="https://github.com/labyrinthmomenta/labyrinth-momentum-v2" target="_blank" rel="noopener noreferrer">Günlük arşiv ↗</a>
@@ -589,10 +593,12 @@ export function RsiTracker() {
                                     </>}
                                 </div>
                             </th>
-                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}><FlashPrice price={price}>{trackerNumber(price)}</FlashPrice>{price != null && stale && <span className="block text-[10px] text-neutral">{lastPrice?.source === "bist_delayed" ? `Gecikmeli · ${rsiSourceTime(lastPrice.source_time)} TSİ` : rsiRow?.archive_date ? `${rsiRow.archive_current ? "Kapanış" : "Eski"} · ${rsiRow.archive_date.split("-").reverse().join(".")}` : marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
+                            <td className="border-b border-border px-3 py-2 text-right" title={priceTime || undefined}>{rsiRow?.adjustment_unverified && <span className="block text-[10px] text-amber-300" title="Arşiv ile son fiyatın ölçeği doğrulanamadı.">Fiyat uyumsuzluğu</span>}<FlashPrice price={price}>{trackerNumber(price)}</FlashPrice>{price != null && stale && <span className="block text-[10px] text-neutral">{lastPrice?.source === "bist_delayed" ? `Gecikmeli · ${rsiSourceTime(lastPrice.source_time)} TSİ` : rsiRow?.archive_date ? `${rsiRow.archive_current ? "Kapanış" : "Eski"} · ${rsiRow.archive_date.split("-").reverse().join(".")}` : marketPrice == null && lastPrice?.kind === "closed" ? "Son kapanış" : bist && delayedBistPrices && marketPrice != null ? "Gecikmeli özet" : "Son kayıt"}</span>}</td>
                             <td className={cn("border-b border-border px-4 py-3 text-right font-mono tabular-nums", change == null || !Number.isFinite(change) ? "text-muted-foreground" : change >= 0 ? "text-profit" : "text-loss")}>{trackerNumber(change)}{change != null && Number.isFinite(change) ? "%" : ""}</td>
                             {shownColumns.map(item => {
                                 const cell = rsiRow?.cells[item.id]
+                                const warmup = cell?.last ?? cell
+                                const warning = warmup?.warmup_short ? `Yaklaşık değer · ${warmup.warmup_bars} mum (100 mumdan az)` : null
                                 const cellStatus = rsiDisplayStatus(cell, lastRsi)
                                 const timestamp = cell?.last ? rsiSourceTime(cell.last.bar_end ?? cell.last.bar_time)
                                     : cell?.status === "ready" || cell?.status === "stale" ? rsiPriceTime : rsiSourceTime(cell?.bar_time)
@@ -615,8 +621,8 @@ export function RsiTracker() {
                                                     ? "bg-amber-500/15 text-amber-200 font-medium"
                                                     : "text-foreground"
                                     : "text-muted-foreground"
-                                return <td key={item.id} className={cn("border-b border-l border-border/60 px-3 py-2 text-right transition-colors", tint)} title={[cellStatus, timestamp && `Veri ${timestamp} TSİ`, acquired && `Alım ${acquired} TSİ`, cellSource && `Kaynak ${cellSource}`, priceLabel].filter(Boolean).join(" · ")}>
-                                    <span className="block font-mono text-sm tabular-nums">{value}</span>
+                                return <td key={item.id} className={cn("border-b border-l border-border/60 px-3 py-2 text-right transition-colors", tint)} title={[cellStatus, warning, timestamp && `Veri ${timestamp} TSİ`, acquired && `Alım ${acquired} TSİ`, cellSource && `Kaynak ${cellSource}`, priceLabel].filter(Boolean).join(" · ")}>
+                                    <span className="block font-mono text-sm tabular-nums">{warning && <span className="text-amber-300" aria-label={warning}>≈ </span>}{value}</span>
                                     <span className={activeReady ? "sr-only" : "block text-[10px] leading-tight"}>{cellStatus}</span>
                                 </td>
                             })}

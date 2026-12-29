@@ -2,16 +2,21 @@
 
 import asyncio
 import logging
+import os
 from array import array
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from itertools import zip_longest
+from itertools import batched, zip_longest
 from time import monotonic, time
 
 from application.services.rsi_tracker import HISTORY_BARS, NATIVE_TIMEFRAMES, WilderRsi
 from domain.tracker_symbols import CRYPTO_PAIR
-from infrastructure.binance_market_gateway import BinanceUnavailable, candle_interval
+from infrastructure.binance_market_gateway import (
+    BinanceUnavailable,
+    candle_interval,
+    tracker_interval,
+)
 from infrastructure.providers.binance_native_indicators import chart_timeframe
 
 logger = logging.getLogger(__name__)
@@ -21,14 +26,15 @@ RETRY_SECONDS = 60
 REFRESH_SECONDS = 6 * 3600
 PUBLISH_SECONDS = 15
 SHORT_SECONDS = {"15m": 900, "30m": 1800}
+WINDOW_SECONDS = {**SHORT_SECONDS, "1h": 3600, "2h": 7200, "4h": 14400}
 CLOSE_GRACE = 1
 
 
-def _groups():
+def _groups(interval_for=candle_interval):
     groups = defaultdict(dict)
     for period, native in NATIVE_TIMEFRAMES.items():
         timeframe = chart_timeframe(native)
-        interval, _ = candle_interval(timeframe)
+        interval, _ = interval_for(timeframe)
         groups[interval][period] = timeframe
     # Prepare at least a useful daily value across the entire universe first.
     return [groups.pop("1d"), *groups.values()]
@@ -39,6 +45,11 @@ GROUPS = _groups()
 
 def bar_end(start, timeframe):
     interval, factor = candle_interval(timeframe)
+    if factor > 1 and interval in ("1d", "1w"):
+        boundary = datetime(start.year + 1, 1, 1, tzinfo=UTC)
+        if interval == "1w":
+            boundary += timedelta(days=(-boundary.weekday()) % 7)
+        return min(boundary, start + timedelta(days=factor * (7 if interval == "1w" else 1)))
     if interval == "1M":
         index = start.year * 12 + start.month - 1 + factor
         year, month = divmod(index, 12)
@@ -73,7 +84,14 @@ def _closed_rsi(closed, now, prices=None):
     if value is None:
         return None
     return (
-        {"value": value, "bar_time": stamp, "received_at": now, "kind": "closed"},
+        {
+            "value": value,
+            "bar_time": stamp,
+            "received_at": now,
+            "kind": "closed",
+            "warmup_bars": len(prices),
+            "warmup_short": len(prices) < 100,
+        },
         {"value": price, "source_time": end, "received_at": now},
     )
 
@@ -101,7 +119,7 @@ class _Window:
 
 def _update_window(windows, key, closed, cutoff, limit):
     """Keep the exact rolling 240-close formula and occasionally reconcile in full."""
-    step = SHORT_SECONDS[key[1]]
+    step = WINDOW_SECONDS[key[1]]
     previous = windows.pop(key, None)
     contiguous = all(bar[1] == closed[0][1] + i * step for i, bar in enumerate(closed))
     if limit == HISTORY_BARS + 1:
@@ -137,6 +155,13 @@ def _due(row, group, cutoff):
                 observed = point["bar_time"] + step
             if observed < end:
                 current[period] = timeframe
+        elif point.get("kind") == "closed" and point.get("bar_time"):
+            start = datetime.fromtimestamp(point["bar_time"], UTC)
+            if (
+                bar_end(bar_end(start, timeframe), timeframe).timestamp() <= cutoff
+                or cutoff - point["received_at"] >= REFRESH_SECONDS
+            ):
+                current[period] = timeframe
         elif cutoff - point["received_at"] >= REFRESH_SECONDS:
             current[period] = timeframe
     return current
@@ -155,10 +180,11 @@ def _ordered(symbols, group, cache):
     return sorted(symbols, key=age)
 
 
-def _schedule(symbols, cache):
-    """Share one sequential worker. Give longer intervals at least one turn in three."""
-    fast = [g for g in GROUPS if g.keys() <= SHORT_SECONDS.keys()]
-    regular = (g for g in GROUPS if g not in fast)
+def _schedule(symbols, cache, groups=None):
+    """Give longer intervals at least one turn in three."""
+    groups = groups or GROUPS
+    fast = [g for g in groups if g.keys() <= SHORT_SECONDS.keys()]
+    regular = (g for g in groups if g not in fast)
     slow = (
         (symbol, group)
         for group in regular
@@ -190,7 +216,7 @@ def _schedule(symbols, cache):
 
 
 async def warm_crypto_catalog(gateway, cache, publish):
-    """One source interval at a time through the existing shared request budget."""
+    """Bound parallel groups behind the existing shared request budget."""
     pending = {}
     windows = {}
     next_publish = monotonic() + PUBLISH_SECONDS
@@ -201,6 +227,64 @@ async def warm_crypto_catalog(gateway, cache, publish):
             await publish(pending)
             pending.clear()
         next_publish = monotonic() + PUBLISH_SECONDS
+
+    read = getattr(gateway, "tracker_candles", gateway.candles_many)
+    groups = _groups(tracker_interval) if hasattr(gateway, "tracker_candles") else GROUPS
+    concurrency = {"1": 1, "2": 2, "3": 3, "4": 4}.get(
+        os.getenv("CRYPTO_WARMUP_CONCURRENCY", "4"), 4
+    )
+
+    async def prepare(symbol, group):
+        cutoff = time() - CLOSE_GRACE
+        due = _due(cache.rows.get(symbol, {}), group, cutoff)
+        if not due:
+            return
+        limits = dict.fromkeys(due.values(), HISTORY_BARS + 1)
+        for period, timeframe in due.items():
+            if window := windows.get((symbol, period)):
+                limits[timeframe] = window.limit(WINDOW_SECONDS[period], cutoff)
+        try:
+            data = await read(symbol, limits)
+            now = time()
+            cells = {}
+            insufficient = {}
+            price = None
+            for period, timeframe in due.items():
+                if timeframe not in data:
+                    continue
+                closed = _closed_prices(data[timeframe], timeframe, cutoff)
+                prices = None
+                if period in WINDOW_SECONDS:
+                    prices = _update_window(
+                        windows, (symbol, period), closed, cutoff, limits[timeframe]
+                    )
+                point = _closed_rsi(closed, now, prices)
+                if prices is None and len(closed) < 15:
+                    insufficient[period] = {
+                        "closed_bars": len(closed),
+                        "received_at": now,
+                    }
+                if point is not None:
+                    cells[period], quote = point
+                    if price is None or quote["source_time"] > price["source_time"]:
+                        price = quote
+            if cells or insufficient:
+                row = pending.setdefault(
+                    symbol, {"cells": {}, "insufficient": {}, "last_price": None}
+                )
+                row["cells"].update(cells)
+                row["insufficient"].update(insufficient)
+                if price is not None and (
+                    row["last_price"] is None
+                    or price["source_time"] > row["last_price"]["source_time"]
+                ):
+                    row["last_price"] = price
+            # A provider rejection can be represented by an empty batch.
+            # Preserve a longer pause for unavailable data rather than retrying rapidly.
+            await asyncio.sleep(GROUP_SPACING if data else 2)
+        except (BinanceUnavailable, ValueError):
+            logger.debug("Binance closed RSI preparation deferred for %s", symbol)
+            await asyncio.sleep(2)
 
     try:
         # Give the user-facing startup and active alarm workers the first network turns.
@@ -214,57 +298,10 @@ async def warm_crypto_catalog(gateway, cache, publish):
             symbols = [item for item in catalog["symbols"] if CRYPTO_PAIR.fullmatch(item)]
             active = set(symbols)
             windows = {key: value for key, value in windows.items() if key[0] in active}
-            for symbol, group in _schedule(symbols, cache):
-                cutoff = time() - CLOSE_GRACE
-                due = _due(cache.rows.get(symbol, {}), group, cutoff)
-                if not due:
-                    continue
-                limits = dict.fromkeys(due.values(), HISTORY_BARS + 1)
-                for period, timeframe in due.items():
-                    if window := windows.get((symbol, period)):
-                        limits[timeframe] = window.limit(SHORT_SECONDS[period], cutoff)
-                try:
-                    data = await gateway.candles_many(symbol, limits)
-                    now = time()
-                    cells = {}
-                    insufficient = {}
-                    price = None
-                    for period, timeframe in due.items():
-                        if timeframe not in data:
-                            continue
-                        closed = _closed_prices(data[timeframe], timeframe, cutoff)
-                        prices = None
-                        if period in SHORT_SECONDS:
-                            prices = _update_window(
-                                windows, (symbol, period), closed, cutoff, limits[timeframe]
-                            )
-                        point = _closed_rsi(closed, now, prices)
-                        if prices is None and len(closed) < 15:
-                            insufficient[period] = {
-                                "closed_bars": len(closed),
-                                "received_at": now,
-                            }
-                        if point is not None:
-                            cells[period], quote = point
-                            if price is None or quote["source_time"] > price["source_time"]:
-                                price = quote
-                    if cells or insufficient:
-                        row = pending.setdefault(
-                            symbol, {"cells": {}, "insufficient": {}, "last_price": None}
-                        )
-                        row["cells"].update(cells)
-                        row["insufficient"].update(insufficient)
-                        if price is not None and (
-                            row["last_price"] is None
-                            or price["source_time"] > row["last_price"]["source_time"]
-                        ):
-                            row["last_price"] = price
-                    # A provider rejection can be represented by an empty batch.
-                    # Preserve a longer pause for unavailable data rather than retrying rapidly.
-                    await asyncio.sleep(GROUP_SPACING if data else 2)
-                except (BinanceUnavailable, ValueError):
-                    logger.debug("Binance closed RSI preparation deferred for %s", symbol)
-                    await asyncio.sleep(2)
+            for batch in batched(_schedule(symbols, cache, groups), concurrency):
+                async with asyncio.TaskGroup() as tasks:
+                    for symbol, group in batch:
+                        tasks.create_task(prepare(symbol, group))
                 if monotonic() >= next_publish:
                     await flush()
             await flush()

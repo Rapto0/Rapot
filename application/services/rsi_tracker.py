@@ -74,13 +74,14 @@ class TrackerSeed:
     state: WilderRsi
     epoch: int
     loaded: float
+    bars: int = 0
 
     @classmethod
     def build(cls, bars, epoch, now):
         state = WilderRsi(bars[0].close)
         for bar in bars[1:-1]:
             state = state.add(bar.close)
-        return cls(bars[-2], bars[-1], state, epoch, now)
+        return cls(bars[-2], bars[-1], state, epoch, now, len(bars))
 
     def matches(self, pair):
         previous, current = pair
@@ -93,7 +94,9 @@ class TrackerSeed:
     def advance(self, closed, current):
         if self.current.time != closed.time:
             return None
-        return TrackerSeed(closed, current, self.state.add(closed.close), self.epoch, self.loaded)
+        return TrackerSeed(
+            closed, current, self.state.add(closed.close), self.epoch, self.loaded, self.bars + 1
+        )
 
 
 @dataclass(slots=True)

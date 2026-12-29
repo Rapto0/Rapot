@@ -64,7 +64,7 @@ function ema(data: number[], period: number): number[] {
 
 // ==================== RSI ====================
 
-export function calculateRSI(candles: Candle[], period: number = 14): IndicatorValue[] {
+export function calculateRSI(candles: Candle[], period: number = 14, flatValue = 50): IndicatorValue[] {
     if (candles.length === 0) return []
     if (candles.length <= period) {
         return candles.map((c) => ({ time: c.time, value: NaN }))
@@ -87,7 +87,7 @@ export function calculateRSI(candles: Candle[], period: number = 14): IndicatorV
     let avgLoss = losses.slice(0, period).reduce((a, b) => a + b, 0) / period
 
     const resolveRsiValue = (gain: number, loss: number): number => {
-        if (loss === 0 && gain === 0) return 50
+        if (loss === 0 && gain === 0) return flatValue
         if (loss === 0) return 100
         if (gain === 0) return 0
         const rs = gain / loss

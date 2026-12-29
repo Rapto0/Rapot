@@ -89,7 +89,9 @@ export interface RsiCell {
     value: number | null
     bar_time: number | null
     received_at?: number
-    last?: { value: number; bar_time: number; bar_end?: number; received_at: number; kind: "closed" | "candle"; source?: string; current?: boolean }
+    warmup_bars?: number
+    warmup_short?: boolean
+    last?: { warmup_bars?: number; warmup_short?: boolean; value: number; bar_time: number; bar_end?: number; received_at: number; kind: "closed" | "candle"; source?: string; current?: boolean }
     closed_status?: "insufficient"
     closed_bars?: number
     closed_source?: string
@@ -109,6 +111,7 @@ export interface RsiSnapshot {
     rows: Record<string, {
         source_time: number | null
         price: number | null
+        adjustment_unverified?: boolean
         archive_date?: string
         archive_current?: boolean
         change_pct?: number | null
@@ -170,9 +173,11 @@ export function trackerQuoteFresh(sourceTime: number | null | undefined, observe
 export function rsiDisplayStatus(cell: RsiCell | undefined, expired: boolean): string {
     const status = cell?.status ?? "waiting"
     if (cell?.last) {
+        if (cell.last.source === "bist_delayed") return "Gelişen · gecikmeli"
         if (cell.last.source === "bist_historical_trades") return "Tarihsel kayıt"
         if (cell.last.source === "bist_intraday_archive") return cell.last.current ? "Kapanış" : "Eski seans"
         if (cell.last.source === "bist_archive") return cell.last.current ? "Kapanış" : "Eski kapanış"
+        if (cell.last.source === "binance_spot" && cell.last.kind === "closed") return "Son kapanış"
         const label = cell.last.kind === "closed" ? "Son kapanış" : "Son mum kaydı"
         return `${label} · ${RSI_CELL_STATUS[status]}`
     }

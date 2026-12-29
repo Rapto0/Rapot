@@ -1030,3 +1030,18 @@ def test_native_validation_respects_datetime_resolution_and_session_boundaries(u
     assert checked.attrs["native_gap_starts"] == (raw.index[-2].timestamp(),)
     with pytest.raises(SeriesError, match="boşluğu"):
         validate_frame(sparse, "1m", "Kripto", NOW)
+
+
+def test_spot_wilder_first_fourteen_changes_and_flat_series():
+    from application.services.advanced_alarm_series import calculate_series
+
+    data = frame(count=15)
+    data["Close"] = [10, 11, 12, 11, 10, 11, 12, 11, 10, 11, 12, 11, 10, 11, 12]
+    refs = [{"field": "rsi", "period": 14}]
+    series = calculate_series(data, "1m", "Kripto", refs, NOW)
+    assert list(series.points[-2].values.values()) == [None]
+    assert next(iter(series.points[-1].values.values())) == pytest.approx(100 * 8 / 14)
+    data["Close"] = 100
+    assert list(calculate_series(data, "1m", "Kripto", refs, NOW).points[-1].values.values()) == [
+        None
+    ]

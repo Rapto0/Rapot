@@ -14,7 +14,7 @@ from application.services.advanced_alarm_series import utc
 from application.services.bist_alarm_replay import ClosedBistReplay
 from application.services.custom_indicators.catalog import canonical_timeframe, requirements
 from application.services.custom_indicators.core import Bar, pine_rsi
-from application.services.custom_indicators.live import compile_live
+from application.services.custom_indicators.live import LiveEvaluator, compile_live
 from application.services.custom_indicators.score import _averages
 from domain.market_providers import BIST_DELAY_SECONDS
 from infrastructure.providers.bist_archive import PERIODS, _groups, expected_session
@@ -129,6 +129,12 @@ class Sample:
             return None
         if kind == "rsi" and tf not in FAST:
             n = ref["period"]
+            record = self.archive.records.get(self.symbol, {})
+            seed = record.get("rsi_seeds", {}).get(tf)
+            if n == 14 and seed and record["date"] == expected_session(self.session["end"]):
+                from application.services.rsi_tracker import WilderRsi
+
+                return WilderRsi(*seed[:4]).value(price)
             key = tf, n
             if key not in cache:
                 bars = self.bars(tf, max(515, n + 500))[:-1]
@@ -165,11 +171,47 @@ class Sample:
             params = dict(ref["inputs"])
             primary = ref["timeframe"]
             needed = requirements(indicator, params, primary)
-            frames = {r["timeframe"]: self.bars(r["timeframe"], r["bars"]) for r in needed}
             old = pair.previous_studies.pop(key, None)
-            studies[key] = compile_live(
-                indicator, params, frames, primary, previous=old, continuity=old is not None
+            record = self.archive.records.get(self.symbol, {})
+            epoch = record.get("data_epoch")
+            cacheable = (
+                epoch
+                and hasattr(self.archive, "stage_study")
+                and all(r["timeframe"] in PERIODS.values() for r in needed)
+                and record["date"] == expected_session(self.session["end"])
             )
+            study = None
+            source = self
+            if cacheable:
+                identity = f"v1:{key}:{epoch}:{self.session['date']}:{self.today['open']}"
+                if old is None:
+                    study = LiveEvaluator.restore(
+                        indicator,
+                        params,
+                        primary,
+                        identity,
+                        record.get("study_seeds", {}).get(identity),
+                    )
+                # Seed only the opening print and prior sessions. Current ranges
+                # are always supplied separately, even after a process restart.
+                source = Sample(self.archive, self.symbol, self.session, self.now)
+                source.today = {
+                    **self.today,
+                    **dict.fromkeys(("high", "low", "close"), self.today["open"]),
+                }
+            if study is None:
+                frames = {r["timeframe"]: source.bars(r["timeframe"], r["bars"]) for r in needed}
+                study = compile_live(
+                    indicator, params, frames, primary, previous=old, continuity=old is not None
+                )
+                if cacheable and all(
+                    not r.seed or r.seed.reason in (None, "insufficient_native_history")
+                    for r in study.rows
+                ):
+                    self.archive.stage_study(
+                        self.symbol, epoch, identity, study.checkpoint(identity)
+                    )
+            studies[key] = study
         study = studies[key]
         current = {}
         for row in study.rows:
@@ -267,14 +309,21 @@ class DelayedBistAlarms:
         token = (
             stamp,
             daily["date"] if daily else None,
-            id(daily),
+            daily.get("data_epoch", id(daily)) if daily else None,
+            daily.get("adjustment_factor", 1) if daily else 1,
             session["received"] if stamp else None,
         )
         pair = self.cache.get(key)
         if pair and pair.token == token:
             return pair.result
         if pair and stamp and stamp < pair.stamp:
+            self.cache.pop(key, None)
             return unknown("Sırasız gözlem.")
+        if pair and (
+            pair.token[3] != token[3]
+            or (closed and token[1] == pair.token[1] and token[2] != pair.token[2])
+        ):
+            pair = None
         rollover = False
         if pair and stamp and stamp > pair.stamp and pair.stamp:
             prior = datetime.fromtimestamp(pair.stamp, ISTANBUL)
@@ -286,12 +335,20 @@ class DelayedBistAlarms:
                 and current.hour == 10
                 and current.minute == 15
                 and prior.date().isoformat() == expected_session(stamp) == token[1]
+                and pair.token[3] == token[3]
             )
-        if not pair or (
-            not closed
-            and not rollover
-            and (stamp - pair.stamp != 900 or token[1:3] != pair.token[1:3])
-        ):
+        # A sparse daily series can still witness an edge between two actual
+        # observations. Never interpolate intermediate prices or fast bars.
+        continuous = (
+            pair
+            and pair.end
+            and stamp > pair.stamp
+            and token[1:4] == pair.token[1:4]
+            and now - pair.end <= MAX_AGE
+            and datetime.fromtimestamp(pair.end, ISTANBUL).date().isoformat() == session["date"]
+            and (tf not in FAST or stamp - pair.stamp == 900)
+        )
+        if not pair or (not closed and not rollover and not continuous):
             pair = Pair()
         elif not closed and (rollover or tf.isdigit()):
             pair.previous_studies, pair.studies = pair.studies, {}

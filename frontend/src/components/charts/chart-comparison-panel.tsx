@@ -3,7 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import { MoveUpRight } from "lucide-react"
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts"
-import { candleOpen, mergeCandleHistory } from "@/lib/chart-candle-data"
+import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
+import { candleOpen, chartBarEnd, mergeCandleHistory, withChartPrice } from "@/lib/chart-candle-data"
 import { candleAtCursor, type ChartCursorSync } from "@/lib/chart-comparison"
 import { paintPriceBars, type PriceBar } from "@/lib/chart-price-series"
 import { chartTimeZone, createChartTimeFormatters } from "@/lib/chart-time"
@@ -79,6 +80,9 @@ export function ChartComparisonPanel({
     const { history, bistStatus, historySupported, scope } = useChartCandles(
         symbol, market, timeframe, session !== null, session?.username, session?.expiresAt, false, COMPARISON_LIMIT,
     )
+    const feed = useBinanceTickerFeed(market === "Kripto" && historySupported ? [symbol] : [], { paused: !session })
+    const stamp = market === "Kripto" && feed.status === "connected" && feed.liveBySymbol[symbol] ? feed.sourceTimeBySymbol[symbol] : undefined
+    const price = feed.prices[symbol]?.price
     const containerRef = useRef<HTMLDivElement>(null)
     const previous = useRef<{ scope: string; bars: ComparisonBar[]; timeframe: string } | null>(null)
     const [view, setView] = useState<PriceChart | null>(null)
@@ -86,9 +90,9 @@ export function ChartComparisonPanel({
     const timeZone = chartTimeZone(market)
     const formatters = useMemo(() => createChartTimeFormatters(timeZone), [timeZone])
     const bars = useMemo<ComparisonBar[]>(() => historySupported && history.data
-        ? mergeCandleHistory([], history.data.candles).map(({ time, open, high, low, close }) => ({
+        ? withChartPrice(mergeCandleHistory([], history.data.candles), timeframe, stamp, price).map(({ time, open, high, low, close }) => ({
             time: formatTime(time) as Time, openAt: candleOpen(time) / 1000, open, high, low, close,
-        })) : EMPTY_BARS, [historySupported, history.data])
+        })) : EMPTY_BARS, [historySupported, history.data, timeframe, stamp, price])
 
     useEffect(() => {
         const container = containerRef.current
@@ -156,12 +160,13 @@ export function ChartComparisonPanel({
     }, [bars, cursor, panel, scope, timeframe, view])
 
     const lastBar = bars.at(-1)
+    const currentQuote = lastBar && stamp && price && stamp >= lastBar.openAt * 1000 && stamp < chartBarEnd(lastBar.openAt * 1000, timeframe)
     const status = !session ? "Grafik için yönetici oturumu açın."
         : chartFailed ? "Grafik bileşeni yüklenemedi."
         : market === "BIST" ? history.data?.session_end ? "BIST · En az 15 dk gecikmeli"
             : history.data?.source === "bist_intraday_archive" ? "BIST · Seans arşivi"
             : history.data?.source === "bist_archive" ? "BIST · Gün sonu" : bistStatus
-        : lastBar ? "Binance · Periyodik" : history.isPending ? "Mumlar yükleniyor…" : "Mum verisi yok."
+        : currentQuote ? "Binance · Son fiyat" : lastBar ? "Binance · Periyodik" : history.isPending ? "Mumlar yükleniyor…" : "Mum verisi yok."
     const periodOptions = TIMEFRAME_CATEGORIES.flatMap(category => category.items)
         .filter(item => market !== "BIST" || BIST_ALLOWED_TIMEFRAMES.has(item.value))
 

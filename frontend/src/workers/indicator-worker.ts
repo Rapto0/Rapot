@@ -28,7 +28,7 @@ function computePaneSeries(candles: Candle[], descriptor: WorkerIndicatorDescrip
     switch (descriptor.id) {
         case "rsi": {
             const period = descriptor.params.period || 14
-            const line: WorkerLinePoint[] = calculateRSI(candles, period)
+            const line: WorkerLinePoint[] = calculateRSI(candles, period, Number.NaN)
                 .filter((point) => isFinitePoint(point.value))
                 .map((point) => ({ time: point.time, value: point.value }))
             return { kind: "line", line }

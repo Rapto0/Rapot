@@ -452,7 +452,7 @@ test('chart merges only matching or contiguous Binance bars, keeping historical 
   const history = [candle('2026-12-10'), candle('2026-12-11')];
   assert.equal(candleData.binanceChartInterval('1wk'), '1w');
   assert.equal(candleData.binanceChartInterval('1mo'), '1M');
-  assert.equal(candleData.binanceChartInterval('2wk'), null);
+  assert.equal(candleData.binanceChartInterval('2wk'), '1d');
   assert.equal(candleData.nextKlineOpen(Date.parse('2028-02-01T00:00:00Z'), '1M'), Date.parse('2028-03-01T00:00:00Z'));
   const late = feedBar(firstDay + 3 * day, 120);
   const revised = feedBar(firstDay + day, 107, 20, true);
@@ -584,3 +584,18 @@ test('an indicator replicates pointer events only and displays both horizontal t
   assert.deepEqual(moves,[123]);
   harness.unmount();
 });
+
+test('derived Binance bars use the UTC calendar boundary and preserve historical volume', () => {
+  const jan = Date.UTC(2027, 0, 1)
+  const history = [candle('2026-12-30')]
+  assert.equal(candleData.binanceChartInterval('3d'), '1d')
+  assert.equal(candleData.chartBarEnd(jan - 2 * day, '3d'), jan)
+  assert.equal(candleData.chartBarEnd(Date.UTC(2026, 11, 28), '3wk'), jan + 3 * day)
+  const rows = candleData.mergeChartKlines(history,[feedBar(jan-day,120),feedBar(jan,110)],'3d')
+  assert.equal(rows[0].high,120)
+  assert.equal(rows[0].volume,10)
+  assert.equal(rows[1].time,'2027-01-01')
+  assert.equal(history[0].high,102)
+  assert.equal(candleData.withChartPrice(history,'3d',jan,130),history)
+  assert.equal(candleData.withChartPrice(history,'3d',jan-1,130)[0].close,130)
+})

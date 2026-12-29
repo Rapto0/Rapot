@@ -6,8 +6,10 @@ replaced on every observation, never appended once per quote. The provider owns
 all candle identities (including multi-day/week boundaries).
 """
 
+import hashlib
+import json
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 
 from .core import Bar, finite, pine_rsi, rsi_values
 from .score import _WEIGHTED_FRAMES, _averages, _points, _streaks
@@ -103,7 +105,7 @@ def _compile_seed(family, bars, length, momentum=1, smooth_a=1, smooth_b=1):
     bucket = bars[-1] if bars else None
     invalid = _Seed(bucket, family, length, reason="insufficient_native_history")
     if not _valid_bars(bars):
-        return invalid
+        return replace(invalid, reason="invalid_native_history")
     # A closed-market bootstrap retains the final confirmed candle as a
     # pending commit. It cannot evaluate live, but the next provider-native
     # pair can advance this state without fetching all history again.
@@ -263,6 +265,39 @@ class LiveEvaluator:
         self._last_key = None
         self._last_result = None
 
+    def checkpoint(self, identity):
+        """A pure numeric bootstrap, excluding tick history and previous signal zones."""
+        body = json.dumps([asdict(r) for r in self.rows], allow_nan=False, separators=(",", ":"))
+        return hashlib.sha256((identity + body).encode()).hexdigest() + body
+
+    @classmethod
+    def restore(cls, indicator_id, inputs, primary, identity, payload):
+        from .catalog import SPECS, validate_config
+
+        if not isinstance(payload, str) or not 64 < len(payload) <= 32768:
+            return None
+        body = payload[64:]
+        if hashlib.sha256((identity + body).encode()).hexdigest() != payload[:64]:
+            return None
+        rows = []
+        try:
+            for row in json.loads(body):
+                seed = row.pop("seed")
+                if seed:
+                    seed["bucket"] = Bar(**seed["bucket"])
+                    seed["window_extremes"] = tuple(map(tuple, seed["window_extremes"]))
+                    seed["momentum_closes"] = tuple(seed["momentum_closes"])
+                    seed = _Seed(**seed)
+                rows.append(_Row(**row, seed=seed))
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return None
+        return cls(
+            indicator_id,
+            validate_config(indicator_id, inputs, primary),
+            rows,
+            SPECS[indicator_id]["outputs"],
+        )
+
     def reset(self):
         """Discard edge continuity and accumulated tick extremes after a gap."""
         self._ranges.clear()
@@ -382,7 +417,7 @@ class LiveEvaluator:
         seed = row.seed
         if seed is None:
             return None, "zero_weight" if row.enabled else "disabled"
-        if seed.reason:
+        if seed.reason and seed.reason != "insufficient_native_history":
             return None, seed.reason
         current = seed.bucket if buckets is None else buckets.get(row.timeframe)
         if current is None:
@@ -397,6 +432,8 @@ class LiveEvaluator:
             return None, "outside_current_native_bucket"
         if not _valid_bars((current,)):
             return None, "invalid_current_native_bucket"
+        if seed.reason:
+            return None, seed.reason
         if seed.family != "smi":
             change = price - seed.reference
             gain = (seed.gain * (seed.length - 1) + max(change, 0.0)) / seed.length
@@ -463,8 +500,11 @@ class LiveEvaluator:
                     "native_end": native_bucket.end if native_bucket is not None else None,
                 }
             )
-        required = [row for row in self.rows if row.seed]
-        if not required or any(values[row.slot] is None for row in required):
+        required = [row for row in self.rows if values[row.slot] is not None]
+        if not required or any(
+            row.seed and public["reason"] not in (None, "insufficient_native_history")
+            for row, public in zip(self.rows, rows, strict=True)
+        ):
             return self._unknown("live_native_state_incomplete", rows)
         active_count = sum(row.enabled for row in self.rows)
         if self.indicator_id == "htf_rsi_score":

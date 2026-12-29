@@ -240,3 +240,97 @@ def test_fresh_monthly_close_replaces_old_open_observation_without_reverting(tmp
     assert not cache.prefer_observation("BTCUSDT", "1M", previous, now)
     cache.checkpoint({"BTCUSDT": {"cells": {"1M": dict(previous, received_at=now)}}})
     assert cache.ranking({"1M"}, now) == {("BTCUSDT", "1M"): 40}
+
+
+def test_closed_mode_survives_developing_observation_and_reload(tmp_path):
+    from time import time
+
+    from infrastructure.persistence.crypto_tracker_display import CryptoTrackerDisplay
+
+    now = time()
+    cache = CryptoTrackerDisplay(tmp_path)
+    for i, kind in enumerate(("closed", "candle")):
+        point = {
+            "value": 20 + i,
+            "received_at": now - 1 + i,
+            "kind": kind,
+            "bar_time": now - 3600 + i * 900,
+        }
+        cache.checkpoint({"BTCUSDT": {"cells": {"15m": point}}})
+    restored = CryptoTrackerDisplay(tmp_path)
+    restored.load()
+    assert restored.rows["BTCUSDT"]["cells"]["15m"]["value"] == 21
+    assert next(restored.closed_readings(["BTCUSDT"], ["15m"], now))[2]["value"] == 20
+
+
+def test_explicit_mode_uses_same_source_for_global_sort_and_cells(
+    tmp_path, monkeypatch, api_auth_users
+):
+    from time import time
+
+    from infrastructure.persistence.crypto_tracker_display import CryptoTrackerDisplay
+
+    now = time()
+    cache = CryptoTrackerDisplay(tmp_path)
+    symbols = ["BTCUSDT", "ETHUSDT"]
+    cache.checkpoint(
+        {
+            s: {
+                "cells": {
+                    "1D": {
+                        "value": 20 + i,
+                        "kind": "closed",
+                        "bar_time": now - 86400,
+                        "received_at": now,
+                    }
+                }
+            }
+            for i, s in enumerate(symbols)
+        }
+    )
+    app = FastAPI()
+    app.add_middleware(PrivateDataAccessMiddleware)
+    app.include_router(rsi_tracker_routes.router)
+    app.state.crypto_tracker_display = cache
+
+    def snapshot(view, market, page, periods, *, warm):
+        return {
+            "observed_at": now,
+            "rows": {
+                s: {"cells": {"1D": {"status": "ready", "value": 80 - symbols.index(s)}}}
+                for s in page
+            },
+        }
+
+    custom = SimpleNamespace(
+        tracker_snapshot=snapshot,
+        screener_rsi=lambda *args: {(s, "1D"): (80 - i, now) for i, s in enumerate(symbols)},
+    )
+    monkeypatch.setattr(
+        advanced_alarm_market_data,
+        "get_advanced_market_data",
+        lambda: SimpleNamespace(custom=custom),
+    )
+    with TestClient(app) as client:
+        token = api_auth_users.create_access_token({"sub": "admin"})
+        for mode in ("closed", "developing"):
+            response = client.post(
+                "/market/rsi-tracker",
+                headers={"Authorization": "Bearer " + token},
+                json={
+                    "view": "test-global-view-1234",
+                    "market": "Kripto",
+                    "symbols": symbols,
+                    "periods": ["1D"],
+                    "mode": mode,
+                    "selection": {"sort": {"period": "1D"}},
+                },
+            )
+            assert response.status_code == 200
+            data = response.json()
+            first = data["selection"]["symbols"][0]
+            cell = data["rows"][first]["cells"]["1D"]
+            if mode == "closed":
+                assert first == "BTCUSDT" and cell["value"] is None and cell["last"]["value"] == 20
+            else:
+                assert first == "ETHUSDT" and cell["value"] == 79 and "last" not in cell

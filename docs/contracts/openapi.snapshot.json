@@ -1691,6 +1691,16 @@
             "title": "Market",
             "type": "string"
           },
+          "mode": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "closed",
+              "developing"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "periods": {
             "items": {
               "type": "string"

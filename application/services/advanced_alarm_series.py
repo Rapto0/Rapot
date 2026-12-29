@@ -21,6 +21,7 @@ from ta.volatility import average_true_range
 
 from application.services.advanced_alarm_conditions import field_key
 from application.services.advanced_alarm_data_cache import MAX_BARS
+from application.services.custom_indicators.core import rsi_values
 from application.services.server_alarm_evaluator import AlarmEvaluationError, _indicator_value
 from infrastructure.providers.exchange_calendar import session_calendar
 
@@ -186,7 +187,11 @@ def calculate_series(
         if field in {"price", "open", "high", "low", "close", "volume"}:
             series = frame["Close" if field == "price" else field.title()]
         elif field == "rsi":
-            series = rsi(frame.Close, window=period, fillna=False)
+            series = (
+                pd.Series(rsi_values(frame.Close, period), index=frame.index, dtype=float)
+                if market == "Kripto"
+                else rsi(frame.Close, window=period, fillna=False)
+            )
         elif field == "wr":
             series = williams_r(frame.High, frame.Low, frame.Close, lbp=period, fillna=False)
         elif field == "ema":

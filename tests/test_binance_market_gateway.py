@@ -84,7 +84,7 @@ async def test_catalog_requests_trading_spot_and_keeps_usdt_tick_metadata(monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tf", ["1m", "5m", "1h", "3d", "1wk", "1mo"])
+@pytest.mark.parametrize("tf", ["1m", "5m", "1h", "1d", "1wk", "1mo"])
 async def test_historical_pages_are_bounded_and_exclusive(monkeypatch, tf):
     gateway = BinanceMarketGateway()
     calls = []
@@ -218,3 +218,49 @@ async def test_corrupt_upstream_bars_do_not_reach_charts_or_alarms(monkeypatch, 
     monkeypatch.setattr(gateway, "_request", request)
     with pytest.raises(BinanceUnavailable):
         await gateway.candles("BTCUSDT", "1d", 1)
+
+
+@pytest.mark.parametrize("year", [2025, 2026, 2027, 2028])
+@pytest.mark.parametrize("period", ["2d", "3d", "4d", "5d", "6d", "2wk", "3wk"])
+def test_year_anchored_group_and_close_are_consistent(year, period):
+    from datetime import timedelta
+
+    from application.services.crypto_tracker_warmup import bar_end
+    from infrastructure.binance_market_gateway import candle_interval, group_start
+
+    unit, factor = candle_interval(period)
+    first = datetime(year, 1, 1, tzinfo=UTC)
+    if unit == "1w":
+        first += timedelta(days=(-first.weekday()) % 7)
+    stamp = int(first.timestamp() * 1000)
+    assert group_start(stamp, unit, factor) == stamp
+    prev = group_start(stamp - (7 if unit == "1w" else 1) * 86400000, unit, factor)
+    assert bar_end(datetime.fromtimestamp(prev / 1000, UTC), period) == first
+
+
+@pytest.mark.asyncio
+async def test_daily_seed_two_pages_include_three_and_six_day(monkeypatch):
+    gateway = BinanceMarketGateway()
+    calls = []
+
+    async def request(path, params):
+        calls.append((params["interval"], params["limit"]))
+        stop = params.get("endTime", int(datetime(2027, 1, 1, tzinfo=UTC).timestamp() * 1000)) + 1
+        return [row((stop // 86400000 - i) * 86400000) for i in reversed(range(params["limit"]))]
+
+    monkeypatch.setattr(gateway, "_request", request)
+    views = await gateway.candles_many("BTCUSDT", {"3d": 241, "6d": 241})
+    assert calls == [("1d", 1000), ("1d", 451)]
+    for bars in views.values():
+        assert len(bars) == 241 and bars[-1]["time"] == "2027-01-01"
+
+
+def test_tracker_uses_five_base_groups_without_weakening_continuity():
+    from application.services.crypto_tracker_warmup import _groups
+    from infrastructure.binance_market_gateway import tracker_interval
+
+    groups = _groups(tracker_interval)
+    assert len(groups) == 5 and sum(map(len, groups)) == 16
+    assert {"1D", "2D", "3D", "4D", "5D", "6D"} == set(groups[0])
+    with pytest.raises(BinanceUnavailable):
+        BinanceMarketGateway._aggregate([[row(0), row(1800000)]], "15m", 2, 2, None)

@@ -6,12 +6,14 @@ or credentials are used. Keep old market dates visible but out of current scans.
 
 import asyncio
 import csv
+import hashlib
 import json
 import logging
 import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 import zlib
 from contextlib import closing, nullcontext
@@ -25,7 +27,7 @@ import httpx
 from infrastructure.providers import bist_delayed
 from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES, _close_timestamp
 from infrastructure.providers.bist_daily import daily_bars, last_day_for_history
-from infrastructure.providers.bist_user_history import FILE, join_history, read_bars
+from infrastructure.providers.bist_user_history import FILE, join_history, read_bars, scaled_history
 from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
 
 logger = logging.getLogger(__name__)
@@ -61,23 +63,28 @@ def _key(day, unit):
     return day.year, day.month - 1
 
 
-def _groups(rows, period, *, include_partial=False):
+def period_keys(days, period, *, crypto=False):
+    """Calendar groups shared by the full archive and strategy data frames."""
     step, unit = int(period[:-1]), period[-1]
-    if period == "1D":
-        return rows
-    bars = []
-    prior = None
     year = None
-    for index, row in enumerate(rows):
-        day = _day(row["time"])
+    for index, day in enumerate(days):
         if unit == "D":
             if day.year != year:
                 year = day.year
                 start = index
-            offset = index - start
+            offset = (day - date(year, 1, 1)).days if crypto else index - start
         else:
             year, offset = _key(day, unit)
-        group = (year, offset // step)
+        yield year, offset // step
+
+
+def _groups(rows, period, *, include_partial=False):
+    if period == "1D":
+        return rows
+    bars = []
+    prior = None
+    days = [_day(r["time"]) for r in rows]
+    for row, group in zip(rows, period_keys(days, period), strict=True):
         if group != prior:
             bars.append(row.copy())
             prior = group
@@ -93,15 +100,8 @@ def _groups(rows, period, *, include_partial=False):
             )
         bars[-1]["end"] = row["time"]
     if bars:
-        following = _day(rows[-1]["time"]) + timedelta(days=1)
-        while session_calendar.day_type("BIST", following) == "closed":
-            following += timedelta(days=1)
-        if unit == "D":
-            # Short final blocks close with the last trading day of a year.
-            partial = following.year == year and (offset + 1) % step != 0
-        else:
-            next_year, next_offset = _key(following, unit)
-            partial = (next_year, next_offset // step) == prior
+        following = _next_day(days[-1])
+        partial = next_group(days, following, period) == prior
         if partial:
             if include_partial:
                 bars[-1]["forming"] = True
@@ -110,40 +110,84 @@ def _groups(rows, period, *, include_partial=False):
     return bars
 
 
+@lru_cache(maxsize=16384)
+def _next_day(day):
+    day += timedelta(days=1)
+    while session_calendar.day_type("BIST", day) == "closed":
+        day += timedelta(days=1)
+    return day
+
+
+def next_group(days, following, period):
+    if period.endswith("D"):
+        count = 0
+        for d in reversed(days):
+            if d.year != following.year:
+                break
+            count += 1
+        return following.year, count // int(period[:-1])
+    year, offset = _key(following, period[-1])
+    return year, offset // int(period[:-1])
+
+
+def _closed_ranges(days, period):
+    start = 0
+    prior = None
+    for i, group in enumerate(period_keys(days, period)):
+        if prior is not None and group != prior:
+            yield start, i - 1
+            start = i
+        prior = group
+    if next_group(days, _next_day(days[-1]), period) != prior:
+        yield start, len(days) - 1
+
+
 def project(rows, received):
-    from application.services.bist_screener import project_daily
+    from application.services.custom_indicators.core import pine_rsi
     from application.services.rsi_tracker import WilderRsi
 
     last = rows[-1]
     day = last["time"]
-    cells, short = {}, {}
-    completed = {}
+    days = [_day(row["time"]) for row in rows]
+    cells, short, seeds = {}, {}, {}
     for period in DAILY_TIMEFRAMES:
-        bars = _groups(rows, period)
-        if period in {"1D", "1W", "1M"}:
-            completed[period] = bars[-500:]
-        if len(bars) < 15:
-            short[period] = len(bars)
+        state = None
+        count = 0
+        for opening, end in _closed_ranges(days, period):
+            first_time = rows[opening]["time"]
+            price = rows[end]["close"]
+            state = state.add(price) if state else WilderRsi(price)
+            count += 1
+        if state:
+            seeds[period] = [
+                state.last,
+                state.count,
+                state.gain,
+                state.loss,
+                count,
+                rows[end + 1]["time"] if end + 1 < len(rows) else None,
+            ]
+        if count < 15:
+            short[period] = count
             continue
-        prices = [r["close"] for r in bars]
-        state = WilderRsi(prices[0])
-        for price in prices[1:-1]:
-            state = state.add(price)
-        value = state.value(prices[-1])
+        value = pine_rsi(state.gain, state.loss)
         if value is None:
             continue
-        end = bars[-1]
         cells[period] = {
             "kind": "closed",
             "source": ARCHIVE,
             "received_at": received,
             "value": value,
-            "bar_time": datetime.fromisoformat(end["time"]).replace(tzinfo=UTC).timestamp(),
-            "bar_end": _close_timestamp(_day(end.get("end", end["time"]))),
+            "warmup_bars": count,
+            "warmup_short": count < 100,
+            "bar_time": datetime.fromisoformat(first_time).replace(tzinfo=UTC).timestamp(),
+            "bar_end": _close_timestamp(days[end]),
         }
     change = (last["close"] / rows[-2]["close"] - 1) * 100 if len(rows) > 1 else None
     return {
-        **project_daily(rows, completed),
+        "volume": last.get("volume"),
+        "rsi_seeds": seeds,
+        "data_epoch": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
         "strip": {
             "regularMarketDayLow": last["low"],
             "regularMarketDayHigh": last["high"],
@@ -242,26 +286,31 @@ class BistArchive:
     source = ARCHIVE
 
     def __init__(self, path):
+        self._publication = threading.RLock()
         self.path = Path(path).with_name("bist-daily-v2.sqlite3")
         self.seed = self.path.with_name(FILE)
         self.records = {}
         self.intraday = {}
         self.session_path = self.path.with_name("bist-sessions-v2.bin")
         self.session_etag = None
+        self.feed_metadata = {}
         self.pending_bars = {}
         self.session_refresh = 0.0
         self.session_bootstrap = True
         self.daily_tails = {}
+        self._pending_studies = {}
+        self.adjustment_warnings = set()
         self.etag = None
         self.latest = None
 
     def _read(self):
-        return _open_readonly(self.path)
+        location = quote(self.path.resolve().as_posix(), safe="/:")
+        return sqlite3.connect(f"file:{location}?mode=ro", uri=True)
 
     def load(self):
         if not self.path.is_file():
             return
-        with closing(self._read()) as db:
+        with self._publication, closing(self._read()) as db:
             records = {
                 s: json.loads(row) for s, row in db.execute("SELECT symbol,summary FROM records")
             }
@@ -273,7 +322,7 @@ class BistArchive:
     def daily(self, symbol):
         if symbol not in self.records:
             return []
-        with closing(self._read()) as db:
+        with self._publication, closing(self._read()) as db:
             row = db.execute("SELECT bars FROM records WHERE symbol=?", (symbol,)).fetchone()
         return json.loads(zlib.decompress(row[0])) if row else []
 
@@ -349,8 +398,11 @@ class BistArchive:
                     history = read_bars(seed, symbol)
                     if history and history[-1]["time"] > cutoff.isoformat():
                         raise ValueError("Future daily history")
+                    metadata = {"adjustment_factor": (prior or {}).get("adjustment_factor", 1.0)}
                     if history:
-                        rows = join_history(history, rows, self.daily(symbol) if prior else None)
+                        rows = join_history(
+                            history, rows, self.daily(symbol) if prior else None, metadata=metadata
+                        )
                     if prior and (not rows or rows[-1]["time"] < prior["date"]):
                         rows = self.daily(symbol)
                     if not rows:
@@ -372,6 +424,7 @@ class BistArchive:
                             rows = [r for r in old if r["time"] < rows[0]["time"]] + rows
                     summary = project(rows, now)
                     if history:
+                        summary.update(metadata)
                         summary["csv_through"] = history[-1]["time"]
                     if symbol in historical and summary["date"] <= "2021-12-31":
                         summary["last_price"]["source"] = HISTORICAL
@@ -394,8 +447,9 @@ class BistArchive:
                 ):
                     raise ValueError("Partial or regressed BIST archive")
             os.chmod(target, 0o600)
-            os.replace(target, self.path)
-        self.load()
+            with self._publication:
+                os.replace(target, self.path)
+                self.load()
 
     def update(self, legacy):
         if self.latest == expected_session(time.time()) and not any(
@@ -428,41 +482,75 @@ class BistArchive:
             or shutil.disk_usage(self.path.parent).free < 850 * 1024 * 1024
         ):
             return
-        with tempfile.TemporaryDirectory(dir=self.path.parent) as folder:
-            target = Path(folder) / "daily.sqlite3"
-            shutil.copyfile(self.path, target)
-            os.chmod(target, 0o600)
-            changed = 0
-            with closing(sqlite3.connect(target)) as db, db:
-                for symbol, (base, tail) in tails.items():
-                    record = self.records.get(symbol)
-                    if not record or record["date"] != base or not tail:
-                        continue
-                    rows = self.daily(symbol)
-                    if not rows or rows[-1]["time"] != base or tail[0]["time"] <= base:
-                        continue
-                    rows.extend(tail)
-                    summary = project(rows, now)
-                    summary["supplement"] = "bist_delayed"
-                    if "csv_through" in record:
-                        summary["csv_through"] = record["csv_through"]
-                    db.execute(
-                        "UPDATE records SET summary=?,bars=? WHERE symbol=?",
-                        (
-                            json.dumps(summary),
-                            zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1),
-                            symbol,
-                        ),
+        changes = []
+        for symbol, (base, tail, *revision) in tails.items():
+            record = self.records.get(symbol)
+            if not record or record["date"] != base or not tail:
+                continue
+            factor, epoch = revision or (1, record.get("data_epoch"))
+            if epoch != record.get("data_epoch"):
+                continue
+            rows = scaled_history(self.daily(symbol), factor)
+            if not rows or rows[-1]["time"] != base or tail[0]["time"] <= base:
+                continue
+            rows.extend(tail)
+            summary = project(rows, now)
+            summary["adjustment_factor"] = record.get("adjustment_factor", 1) * factor
+            summary["supplement"] = "bist_delayed"
+            if "csv_through" in record:
+                summary["csv_through"] = record["csv_through"]
+            changes.append(
+                (
+                    json.dumps(summary),
+                    zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1),
+                    symbol,
+                )
+            )
+        if not changes:
+            return
+        # Only this archive's local connections may coexist with replacement.
+        # Close the final WAL handle before allowing another generation to install.
+        with self._publication:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.executemany("UPDATE records SET summary=?,bars=? WHERE symbol=?", changes)
+            self.load()
+
+    def publish_summaries(self, original, changes):
+        """Update computed summaries only, never change the source bars."""
+        with self._publication:
+            if original is not self.records or not changes:
+                return
+            if self.path.is_file():
+                with closing(sqlite3.connect(self.path)) as db, db:
+                    db.executemany(
+                        "UPDATE records SET summary=? WHERE symbol=?",
+                        [(json.dumps(record), symbol) for symbol, record in changes.items()],
                     )
-                    changed += 1
-                    if changed % 8 == 0:
-                        time.sleep(0.08)
-                if not changed:
-                    return
-                if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
-                    raise ValueError("Invalid daily supplement")
-            os.replace(target, self.path)
-        self.load()
+            self.records = {**original, **changes}
+
+    def stage_study(self, symbol, epoch, key, payload):
+        with self._publication:
+            pending = self._pending_studies.setdefault(symbol, {})
+            if len(pending) < 8 and len(payload) <= 32768:
+                pending[key] = (epoch, payload)
+
+    def flush_studies(self):
+        """Only numeric seeds, never alarm baselines or delivery state."""
+        with self._publication:
+            pending, self._pending_studies = self._pending_studies, {}
+            changes = {}
+            for symbol, items in pending.items():
+                record = self.records.get(symbol, {})
+                valid = {
+                    key: value
+                    for key, (epoch, value) in items.items()
+                    if epoch == record.get("data_epoch")
+                }
+                if valid:
+                    saved = {**record.get("study_seeds", {}), **valid}
+                    changes[symbol] = {**record, "study_seeds": dict(list(saved.items())[-8:])}
+            self.publish_summaries(self.records, changes)
 
     def load_sessions(self):
         self.intraday = bist_delayed.restore(self.session_path, time.time())
@@ -484,6 +572,7 @@ class BistArchive:
 
         allowed = set(share_universe().symbols)
         prepared = dict(self.intraday)
+        changed = False
         for symbol, rows in sessions if delayed else sessions.items():
             if symbol not in allowed or not rows:
                 continue
@@ -511,6 +600,7 @@ class BistArchive:
                 "close": latest[-1][4],
                 "volume": None,
             }
+            changed = True
             prepared[symbol] = {
                 "cells": cells,
                 "short": short,
@@ -522,7 +612,7 @@ class BistArchive:
                 "received": now,
                 "packed": zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1),
             }
-        if prepared:
+        if changed:
             bist_delayed.store(self.session_path, prepared)
             self.intraday = prepared
 
@@ -530,12 +620,17 @@ class BistArchive:
         from application.services.bist_share_universe import share_universe
 
         text, tag = bist_delayed.download(
-            self.path.parent, revision, self.session_etag if revision == "main" else None
+            self.path.parent,
+            revision,
+            self.session_etag if revision == "main" else None,
+            metadata=self.feed_metadata,
         )
         if text:
             pending = dict(self.pending_bars)
             prior = self.records
             tails = {}
+            adjustments = {}
+            warnings = set()
             self.install_sessions(
                 bist_delayed.validated(
                     text,
@@ -544,6 +639,9 @@ class BistArchive:
                     pending,
                     prior=prior if revision == "main" else None,
                     tails=tails,
+                    history=self.daily,
+                    adjustments=adjustments,
+                    warnings=warnings,
                 ),
                 now,
                 delayed=True,
@@ -551,7 +649,11 @@ class BistArchive:
             self.pending_bars = pending
             if revision == "main":
                 self.session_etag = tag
-                self.daily_tails = {s: (prior[s]["date"], rows) for s, rows in tails.items()}
+                self.adjustment_warnings = warnings
+                self.daily_tails = {
+                    s: (prior[s]["date"], rows, adjustments.get(s, 1.0), prior[s].get("data_epoch"))
+                    for s, rows in tails.items()
+                }
 
     def update_sessions(self):
         from infrastructure.providers.bist_intraday_archive import fetch_sessions
@@ -578,7 +680,7 @@ class BistArchive:
             self.pending_bars = {key: r for key, r in self.pending_bars.items() if key[1] > now}
         if now < self.session_refresh:
             return
-        self.session_refresh = now + (300 if active else 3600)
+        self.session_refresh = now + (60 if active else 3600)
         if active or self.intraday_count(now) < 550:
             try:
                 self.refresh_feed("main", now)
@@ -600,10 +702,26 @@ class BistArchive:
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(self._poll_daily(legacy))
             tasks.create_task(self._poll_sessions())
+            tasks.create_task(self._poll_summaries())
 
-    async def _poll_daily(self, legacy):
+    async def _poll_summaries(self):
         from application.services.bist_screener import warm_legacy_summaries
 
+        while True:
+            try:
+                if self._pending_studies:
+                    await asyncio.to_thread(self.flush_studies)
+                if any(
+                    "indicators" not in r or "rsi_seeds" not in r for r in self.records.values()
+                ):
+                    await asyncio.to_thread(warm_legacy_summaries, self, limit=12)
+                    await asyncio.sleep(0.25)
+                    continue
+            except Exception:
+                logger.warning("BIST screener upgrade deferred", exc_info=True)
+            await asyncio.sleep(15)
+
+    async def _poll_daily(self, legacy):
         next_daily = 0.0
         while True:
             try:
@@ -628,11 +746,6 @@ class BistArchive:
                 logger.warning(
                     "BIST archive refresh failed; retaining prior publication", exc_info=True
                 )
-            if self.records and any("indicators" not in r for r in self.records.values()):
-                try:
-                    await asyncio.to_thread(warm_legacy_summaries, self)
-                except Exception:
-                    logger.warning("BIST screener upgrade deferred", exc_info=True)
             await asyncio.sleep(15)
 
     async def _poll_sessions(self):
@@ -643,7 +756,7 @@ class BistArchive:
                 logger.warning(
                     "BIST session refresh failed; retaining prior sessions", exc_info=True
                 )
-            if bist_delayed.in_window(time.time()) and self.session_refresh > time.time() + 300:
+            if bist_delayed.in_window(time.time()) and self.session_refresh > time.time() + 60:
                 self.session_refresh = 0
             await asyncio.sleep(60)
 
@@ -723,6 +836,39 @@ class BistArchive:
             }
         return result
 
+    def developing(self, symbols, periods, now):
+        from application.services.rsi_tracker import WilderRsi
+
+        result = {}
+        for symbol in symbols:
+            session = self.active(symbol, now)
+            if not session or now - session["end"] > 3600:
+                continue
+            record = self.records.get(symbol)
+            if not record or record["date"] != expected_session(session["end"]):
+                continue
+            for period in periods:
+                seed = record.get("rsi_seeds", {}).get(period)
+                if not seed:
+                    continue
+                last, count, gain, loss, bars, opening = seed
+                value = WilderRsi(last, count, gain, loss).value(session["today"]["close"])
+                if value is not None:
+                    result[symbol, period] = {
+                        "kind": "candle",
+                        "value": value,
+                        "source": "bist_delayed",
+                        "current": True,
+                        "bar_time": datetime.fromisoformat(opening or session["date"])
+                        .replace(tzinfo=UTC)
+                        .timestamp(),
+                        "bar_end": session["end"],
+                        "received_at": session["received"],
+                        "warmup_bars": bars + 1,
+                        "warmup_short": bars + 1 < 100,
+                    }
+        return result
+
     def ranking(self, periods, now):
         return {
             (s, p): point["value"]
@@ -748,6 +894,8 @@ class BistArchive:
                         cell.update(status="unavailable", closed_source="bist_no_trade")
                 continue
             row["archive_date"] = saved["date"]
+            if saved.get("adjustment_unverified") or symbol in self.adjustment_warnings:
+                row["adjustment_unverified"] = True
             row["archive_current"] = saved["date"] == expected
             if (
                 not row.get("last_price")

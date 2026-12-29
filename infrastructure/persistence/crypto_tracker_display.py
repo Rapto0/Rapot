@@ -59,6 +59,7 @@ class CryptoTrackerDisplay:
     def __init__(self, directory: Path):
         self.path = directory / "crypto-tracker-display.json"
         self.rows = {}
+        self.closed = {}
 
     def load(self):
         if not self.path.exists():
@@ -70,11 +71,35 @@ class CryptoTrackerDisplay:
         data = json.loads(raw)
         if (
             not isinstance(data, dict)
-            or data.get("version") != 1
+            or data.get("version") not in (1, 2)
             or not isinstance(data.get("rows"), dict)
         ):
             raise ValueError("Invalid tracker display checkpoint")
         self.rows = self._merge({}, data["rows"], time())
+        self.closed = self._merge(
+            {}, data.get("closed", {}) if isinstance(data.get("closed"), dict) else {}, time()
+        )
+        if data["version"] == 1:
+            # Old calendar groups are display cache only. Rebuild affected cells.
+            for row in self.rows.values():
+                for p in ("2D", "3D", "4D", "5D", "6D", "2W", "3W"):
+                    row["cells"].pop(p, None)
+                    row["insufficient"].pop(p, None)
+        self.closed = self._merge(self.closed, self._closed_only(self.rows), time())
+
+    @staticmethod
+    def _closed_only(rows):
+        return {
+            s: {
+                "cells": {
+                    p: c
+                    for p, c in row.get("cells", {}).items()
+                    if isinstance(c, dict) and c.get("kind") == "closed"
+                }
+            }
+            for s, row in rows.items()
+            if isinstance(row, dict) and isinstance(row.get("cells", {}), dict)
+        }
 
     @staticmethod
     def _merge(previous, incoming, now):
@@ -129,10 +154,26 @@ class CryptoTrackerDisplay:
 
     def checkpoint(self, observed):
         current = self._merge(self.rows, observed, time())
-        if current == self.rows:
+        closed = self._merge(self.closed, self._closed_only(observed), time())
+        if current == self.rows and closed == self.closed:
             return
         raw = json.dumps(
-            {"version": 1, "rows": current}, separators=(",", ":"), allow_nan=False
+            {
+                "version": 2,
+                "rows": current,
+                "closed": {
+                    s: {
+                        "cells": {
+                            p: c
+                            for p, c in row["cells"].items()
+                            if current.get(s, {}).get("cells", {}).get(p) != c
+                        }
+                    }
+                    for s, row in closed.items()
+                },
+            },
+            separators=(",", ":"),
+            allow_nan=False,
         ).encode()
         if len(raw) > MAX_BYTES:
             raise ValueError("Tracker display exceeds checkpoint size")
@@ -149,6 +190,7 @@ class CryptoTrackerDisplay:
         finally:
             temporary.unlink(missing_ok=True)
         self.rows = current
+        self.closed = closed
 
     def enrich(self, snapshot):
         now = snapshot["observed_at"]
@@ -196,9 +238,12 @@ class CryptoTrackerDisplay:
         }
 
     def closed_readings(self, symbols, periods, now):
-        rows = self.rows
+        rows = self.closed
         for symbol in symbols:
-            cells = rows.get(symbol, {}).get("cells", {})
+            cells = {
+                **self.rows.get(symbol, {}).get("cells", {}),
+                **rows.get(symbol, {}).get("cells", {}),
+            }
             for period in periods:
                 point = cells.get(period)
                 if _valid(point, "bar_time", now) and point.get("kind") == "closed":

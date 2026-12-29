@@ -53,6 +53,7 @@ class RsiTrackerRequest(BaseModel):
     )
     periods: list[str] = Field(min_length=1, max_length=len(NATIVE_TIMEFRAMES))
     selection: TrackerSelection | None = None
+    mode: Literal["auto", "closed", "developing"] = "auto"
 
     @model_validator(mode="after")
     def check_selection(self):
@@ -140,15 +141,26 @@ def rsi_tracker(
         getattr(request.app.state, "bist_cached_history", None) if market == "BIST" else None
     )
     archive = getattr(request.app.state, "bist_archive", None) if market == "BIST" else None
+    now = time()
+    criteria = set()
+    if payload.selection:
+        criteria = {item.period for item in payload.selection.filters}
+        if payload.selection.sort:
+            criteria.add(payload.selection.sort.period)
+    periods = set(payload.periods) | criteria
+    chosen = {}
+    if payload.mode == "closed" and cache:
+        chosen = {
+            (s, p): {**point, "source": "binance_spot"}
+            for s, p, point in cache.closed_readings(payload.symbols, periods, now)
+        }
+    if payload.mode == "developing" and archive:
+        chosen = archive.developing(payload.symbols, periods, now)
     if payload.selection is None:
         snapshot = custom.tracker_snapshot(view, market, payload.symbols, payload.periods)
     else:
         selection = payload.selection
-        criteria = {item.period for item in selection.filters}
-        if selection.sort:
-            criteria.add(selection.sort.period)
-        now = time()
-        requested_periods = set(payload.periods) | criteria
+        requested_periods = periods
         stored = history.ranking(market, requested_periods, now) if history else {}
         if cache:
             stored.update(cache.ranking(requested_periods, now))
@@ -162,6 +174,22 @@ def rsi_tracker(
             )
         if archive:
             stored.update(archive.ranking(requested_periods, now))
+        if payload.mode == "closed" and cache:
+            stored = {k: v["value"] for k, v in chosen.items()}
+        if payload.mode == "developing":
+            if market == "BIST":
+                stored = {k: v for k, v in stored.items() if k[1][-1] in "mh"}
+                stored.update({k: v["value"] for k, v in chosen.items()})
+            else:
+                stored = {
+                    key: point[0]
+                    for key, point in custom.screener_rsi(
+                        market,
+                        set(payload.symbols),
+                        {p: NATIVE_TIMEFRAMES[p] for p in periods},
+                        now,
+                    ).items()
+                }
         members = set(payload.symbols)
         requested_columns = set(payload.periods)
         prepared = sum(
@@ -180,7 +208,7 @@ def rsi_tracker(
                 if p in requested_columns
             )
         scores = {key: value for key, value in stored.items() if key[1] in criteria}
-        if market == "Kripto" and criteria:
+        if market == "Kripto" and criteria and payload.mode == "auto":
             scores.update(
                 {
                     (symbol, period): point["value"]
@@ -220,4 +248,30 @@ def rsi_tracker(
         bist_cache.enrich(snapshot)
     if archive:
         archive.enrich(snapshot)
-    return history.enrich(snapshot, market) if history else snapshot
+    if history:
+        snapshot = history.enrich(snapshot, market)
+    if payload.mode != "auto":
+        snapshot["mode"] = payload.mode
+        for symbol, row in snapshot["rows"].items():
+            for period, cell in row["cells"].items():
+                if market == "BIST" and (payload.mode == "closed" or period[-1] in "mh"):
+                    continue
+                if payload.mode == "developing" and market == "Kripto":
+                    cell.pop("last", None)
+                    if cell["status"] not in ("ready", "candle"):
+                        cell["value"] = None
+                    continue
+                point = chosen.get((symbol, period))
+                if (
+                    point is None
+                    and payload.mode == "closed"
+                    and cell.get("last", {}).get("kind") == "closed"
+                ):
+                    point = cell["last"]
+                if not point and cell["status"] == "insufficient":
+                    continue
+                cell.clear()
+                cell.update(value=None, bar_time=None, status="waiting")
+                if point:
+                    cell["last"] = point
+    return snapshot

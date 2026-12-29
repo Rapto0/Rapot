@@ -211,7 +211,9 @@ def test_archive_projection_timestamps_coverage_and_complete_scores(
     }
     archive.daily = Mock(return_value=rows)
     warm_legacy_summaries(archive)
-    assert archive.records["DOAS"] == daily
+    assert "indicators" not in daily
+    assert {k: v for k, v in archive.records["DOAS"].items() if k != "indicators"} == daily
+    daily = archive.records["DOAS"]
     archive.records["THYAO"] = {**daily, "volume": None}
     archive.records["DMLKT"] = {**daily, "date": "2026-12-23"}
     monkeypatch.setattr(api_main.app.state, "bist_archive", archive, raising=False)

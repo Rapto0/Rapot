@@ -19,7 +19,7 @@ import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
 import { useChartCandles } from "@/lib/hooks/use-chart-candles"
 import { useChartBackfill } from "@/lib/hooks/use-chart-backfill"
 import { useChartKline } from "@/lib/hooks/use-chart-kline"
-import { binanceChartInterval, candleOpen, mergeChartKlines } from "@/lib/chart-candle-data"
+import { binanceChartInterval, candleOpen, mergeChartKlines, chartBarEnd, isDerived, withChartPrice } from "@/lib/chart-candle-data"
 import { candleAtCursor, ChartCursorSync, type ChartLayout } from "@/lib/chart-comparison"
 import { useLastMarketQuote, useMarketSnapshot } from "@/lib/hooks/use-market-snapshot"
 import { useSession, useSessionChecked } from "@/lib/hooks/use-session"
@@ -602,11 +602,20 @@ export function AdvancedChartPage({
     })
     const cryptoPrices = cryptoFeed.prices
 
-    const candles = useMemo(() => historySupported ? mergeChartKlines(candleHistory, kline.bars) : EMPTY_CANDLES,
-        [historySupported, candleHistory, kline.bars])
+    const sharedStamp = !isBist && isDerived(timeframe) && cryptoFeed.status === "connected" && cryptoFeed.liveBySymbol[symbol]
+        ? cryptoFeed.sourceTimeBySymbol[symbol] : undefined
+    const sharedPrice = sharedStamp ? cryptoPrices[symbol]?.price : undefined
+    const candles = useMemo(() => {
+        if (!historySupported) return EMPTY_CANDLES
+        const merged = mergeChartKlines(candleHistory, kline.bars, timeframe)
+        return withChartPrice(merged, timeframe, sharedStamp, sharedPrice)
+    }, [historySupported, candleHistory, kline.bars, timeframe, sharedStamp, sharedPrice])
     const hasFullHistory = candleHistory.length > 0
     const lastCandle = candles.at(-1)
-    const liveCandle = kline.live && lastCandle !== undefined && candleOpen(lastCandle.time) === kline.bars.at(-1)?.time
+    const liveOpen = kline.bars.at(-1)?.time
+    const lastOpen = lastCandle && candleOpen(lastCandle.time)
+    const liveCandle = kline.live && lastOpen !== undefined && liveOpen !== undefined &&
+        (lastOpen === liveOpen || (isDerived(timeframe) && liveOpen > lastOpen && liveOpen < chartBarEnd(lastOpen, timeframe)))
     // Query keys include symbol, market, timeframe and session; only this selection's
     // history may keep a failed refresh from covering the chart.
     const hasChartCandles = useMemo(() => hasDisplayableCandles(candles), [candles])
@@ -2051,7 +2060,7 @@ export function AdvancedChartPage({
                         loading={isCandlesLoading}
                         fetching={isCandlesFetching}
                         error={isCandlesError ? candlesErrorMessage : null}
-                        closesAt={liveCandle ? kline.closesAt : null}
+                        closesAt={liveCandle ? isDerived(timeframe) ? chartBarEnd(lastOpen, timeframe) : kline.closesAt : null}
                         onRetry={() => void refetchCandles()}
                         onToggleIndicator={toggleIndicatorVisibility}
                         onOpenIndicator={openIndicatorSettings}

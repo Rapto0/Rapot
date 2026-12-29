@@ -64,19 +64,39 @@ def project_daily(rows, completed=None):
     return {"volume": rows[-1].get("volume"), "indicators": indicators}
 
 
-def warm_legacy_summaries(archive):
-    """Read an old database one symbol at a time. Publish only a complete generation."""
+def warm_legacy_summaries(archive, *, limit=None):
+    """Backfill missing derived fields in bounded batches outside the feed loop."""
+    from infrastructure.providers.bist_archive import project
+
     original = archive.records
-    upgraded = original.copy()
+    changes = {}
     for symbol, record in original.items():
-        if "indicators" in record:
+        if "indicators" in record and "rsi_seeds" in record:
             continue
         rows = archive.daily(symbol)
         if not rows or rows[-1]["time"] != record["date"]:
-            return
-        upgraded[symbol] = {**record, **project_daily(rows)}
-    if original is archive.records:
-        archive.records = upgraded
+            continue
+        updated = record.copy()
+        if "rsi_seeds" not in record:
+            summary = project(rows, record["last_price"]["received_at"])
+            updated.update({k: summary[k] for k in ("data_epoch", "rsi_seeds")})
+            updated["cells"] = {
+                p: {
+                    **cell,
+                    **{
+                        k: v
+                        for k, v in summary["cells"].get(p, {}).items()
+                        if k.startswith("warmup_")
+                    },
+                }
+                for p, cell in record["cells"].items()
+            }
+        if "indicators" not in record:
+            updated.update(project_daily(rows))
+        changes[symbol] = updated
+        if limit and len(changes) >= limit:
+            break
+    archive.publish_summaries(original, changes)
 
 
 def archive_readings(archive, symbols, metrics, now):

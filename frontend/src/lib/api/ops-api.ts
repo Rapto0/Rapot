@@ -45,12 +45,12 @@ export function fetchMarketScreener(payload: ScreenerRequest, signal?: AbortSign
 
 export async function fetchRsiSnapshot(
     view: string, market: TrackerMarket, symbols: string[], periods: RsiTimeframe[], signal?: AbortSignal,
-    selection?: TrackerSelection,
+    selection?: TrackerSelection, mode?: "closed" | "developing",
 ): Promise<RsiSnapshot> {
     const timeout = AbortSignal.timeout(8_000);
     try {
         return await fetchApi(`${API_BASE_URL}/market/rsi-tracker`, {
-            method: 'POST', body: JSON.stringify({ view, market, symbols, periods, selection }),
+            method: 'POST', body: JSON.stringify({ view, market, symbols, periods, selection, mode }),
             signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });
     } catch (error) {

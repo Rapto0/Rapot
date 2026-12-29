@@ -63,7 +63,7 @@ def _objects(text):
         raise ValueError("Trailing content")
 
 
-def daily_tail(data, prior, now):
+def daily_tail(data, prior, now, *, history=None, adjustments=None):
     """Only a later dated observation can witness the preceding day's close."""
     rows = data.get("d")
     if not isinstance(rows, list) or not 2 <= len(rows) <= 500:
@@ -99,9 +99,18 @@ def daily_tail(data, prior, now):
         base not in parsed
         or not isinstance(prior_close, (int, float))
         or not 0 < prior_close < 1e10
-        or abs(parsed[base]["close"] / prior_close - 1) >= 0.001
     ):
         return []
+    if abs(parsed[base]["close"] / prior_close - 1) >= 0.001:
+        if history is None or adjustments is None:
+            return []
+        from infrastructure.providers.bist_user_history import overlap_factor
+
+        factor = overlap_factor(history(), list(parsed.values()))
+        if factor is None:
+            adjustments["unverified"] = True
+            return []
+        adjustments["factor"] = factor
     from datetime import timedelta
 
     from infrastructure.providers.bist_cached_history import _close_timestamp
@@ -125,13 +134,37 @@ def daily_tail(data, prior, now):
     return result
 
 
-def validated(text, allowed, now, pending=None, *, prior=None, tails=None):
+def validated(
+    text,
+    allowed,
+    now,
+    pending=None,
+    *,
+    prior=None,
+    tails=None,
+    history=None,
+    adjustments=None,
+    warnings=None,
+):
     for ticker, data in _objects(text):
         symbol = ticker.removesuffix(".IS")
         if not ticker.endswith(".IS") or symbol not in allowed:
             continue
         if prior and symbol in prior and tails is not None:
-            additions = daily_tail(data, prior[symbol], now)
+            scale = {}
+            additions = daily_tail(
+                data,
+                prior[symbol],
+                now,
+                history=(lambda s=symbol: history(s))
+                if history and adjustments is not None
+                else None,
+                adjustments=scale,
+            )
+            if warnings is not None and scale.get("unverified"):
+                warnings.add(symbol)
+            if additions and scale:
+                adjustments[symbol] = scale["factor"]
             if additions:
                 tails[symbol] = additions
         bars = data.get("i")
@@ -142,7 +175,7 @@ def validated(text, allowed, now, pending=None, *, prior=None, tails=None):
             if not isinstance(entry, list) or len(entry) != 5:
                 continue
             stamp, o, h, low, c = entry
-            if type(stamp) is not int or stamp % 900 or stamp < 1_600_000_000 or stamp > now:
+            if type(stamp) is not int or stamp % 900 or stamp < 1_600_000_000 or stamp + 900 > now:
                 continue
             if (
                 not all(
@@ -171,11 +204,17 @@ def validated(text, allowed, now, pending=None, *, prior=None, tails=None):
             yield symbol, result
 
 
-def download(directory: Path, revision, etag=None):
+def download(directory: Path, revision, etag=None, *, metadata=None):
     headers = {"If-None-Match": etag} if etag else {}
     with httpx.stream(
         "GET", URL.format(revision), headers=headers, timeout=30, follow_redirects=False
     ) as res:
+        if metadata is not None:
+            metadata.update(
+                status=res.status_code,
+                received=time.time(),
+                last_modified=res.headers.get("last-modified"),
+            )
         if res.status_code == 304:
             return None, etag
         res.raise_for_status()

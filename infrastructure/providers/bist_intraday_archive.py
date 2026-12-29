@@ -238,6 +238,8 @@ def project_intraday(rows: list, received: float) -> tuple[dict, dict]:
         dt = datetime.fromisoformat(bars[-1]["time"])
         cells[period] = {
             "kind": "closed",
+            "warmup_bars": len(prices),
+            "warmup_short": len(prices) < 100,
             "source": ARCHIVE,
             "received_at": received,
             "value": value,

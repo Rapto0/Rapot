@@ -156,3 +156,65 @@ async def test_sparse_chart_does_not_fill_empty_buckets_or_seed_rsi(tmp_path, mo
     chart = await cache.candles("DOAS", "3d", 10)
     assert chart[-1]["forming"] and chart[-1]["close"] == 25
     assert _groups(daily, "3D")[-1]["close"] == 24
+
+
+@pytest.mark.parametrize("ratio", [0.5, 1 / 3.5, 0.95])
+def test_scale_change_requires_five_consistent_overlaps(ratio):
+    history = [bar(f"2026-12-{i:02}", 100 + i) for i in range(1, 8)]
+    recent = [bar(f"2026-12-{i:02}", (100 + i) * ratio) for i in range(3, 9)]
+    metadata = {}
+    result = join_history(history, recent, metadata=metadata)
+    assert metadata["adjustment_factor"] == pytest.approx(ratio)
+    assert len(result) == 8 and result[0]["close"] == pytest.approx(101 * ratio)
+    assert history[0]["close"] == 101
+    assert join_history(history, recent[1:]) == history
+    recent[2]["close"] *= 2
+    assert join_history(history, recent) == history
+
+
+def test_session_poll_304_does_not_rewrite_or_publish_early(tmp_path, monkeypatch):
+    cache = BistArchive(tmp_path / "db")
+    cache.session_bootstrap = False
+    cache.session_etag = "tag"
+    calls = []
+
+    def unchanged(folder, revision, etag, **kwargs):
+        calls.append(etag)
+        return None, etag
+
+    monkeypatch.setattr(bist_delayed, "download", unchanged)
+    for elapsed in (0, 59, 60):
+        monkeypatch.setattr(
+            bist_delayed.time, "time", lambda elapsed=elapsed: OPEN + 1800 + elapsed
+        )
+        cache.update_sessions()
+    assert calls == ["tag", "tag"] and not cache.session_path.exists()
+    assert len(next(bist_delayed.validated(wire(), {"DOAS"}, OPEN + 37 * 60))[1]) == 1
+
+
+def test_strategy_uses_archive_groups_without_making_up_volume(tmp_path, monkeypatch):
+    import pandas as pd
+
+    from data_loader import resample_bist_data
+    from infrastructure.providers.market_registry import market_providers
+    from strategy_inspector import _load_market_data
+
+    archive = BistArchive(tmp_path / "cache")
+    rows = [
+        bar(day, price)
+        for price, day in enumerate(("2025-12-31", "2026-01-02", "2026-01-05", "2026-01-06"), 10)
+    ]
+    rows[1]["volume"] = 123
+    archive.records = {"DOAS": {"date": rows[-1]["time"]}}
+    archive.daily = lambda _: rows
+    monkeypatch.setattr(market_providers, "bist_archive", archive)
+    _, _, frame = _load_market_data("DOAS.IS", "BIST")
+    for code, period in [("2d", "2D"), ("2wk", "2W"), ("3wk", "3W")]:
+        result = resample_bist_data(frame, code)
+        expected = _groups(rows, period, include_partial=True)
+        assert list(result.Close) == [bar["close"] for bar in expected]
+        assert list(result.index.strftime("%Y-%m-%d")) == [bar["time"] for bar in expected]
+        assert all(
+            pd.isna(v) if bar["volume"] is None else bar["volume"] == v
+            for v, bar in zip(result.Volume, expected, strict=True)
+        )

@@ -446,3 +446,16 @@ test('row opens the summary while chart, alarm and AI shortcuts retain the selec
   detail.props.onDismiss();
   assert.equal(nodes(app.render()).some(n => n.type === 'dialog'), false);
 });
+
+test('calculation mode changes the snapshot request and identifies short warmup', async () => {
+  const app = tracker({ rsiRows: { PAY00: { cells: { '4h': {status: 'waiting', value: null,
+    last: {kind: 'closed', value: 48, warmup_short: true, warmup_bars: 32} } } } } })
+  const tree = app.render()
+  const selector = nodes(tree).find(node => node.props['aria-label'] === 'RSI hesap türü')
+  assert.equal(selector.props.value, 'closed')
+  assert.ok(nodes(tree).some(node => node.props.title?.includes('32 mum')))
+  selector.props.onChange({target: {value: 'developing'}})
+  app.render()
+  await app.queries.at(-1).queryFn({signal: undefined})
+  assert.equal(app.requests.at(-1).at(-1), 'developing')
+})

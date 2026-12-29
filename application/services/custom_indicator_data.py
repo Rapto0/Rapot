@@ -124,15 +124,6 @@ def _crypto_end(stamp, timeframe):
     return end
 
 
-def _binance_end(stamp, timeframe):
-    # Spot klines and epoch-aligned derived buckets continue across January.
-    if timeframe.endswith("M"):
-        start = datetime.fromtimestamp(stamp, UTC)
-        year, month = divmod(start.month - 1 + int(timeframe[:-1]), 12)
-        return start.replace(year=start.year + year, month=month + 1, day=1).timestamp()
-    return stamp + _duration(timeframe)
-
-
 def _bist_daily_end(stamp, metadata):
     """Use provider session hours and dated corrections; unsupported syntax is unknown.
 
@@ -202,9 +193,7 @@ def native_bars(frame, timeframe, market, now):
         ):
             raise ValueError("Native mum fiyat/zaman verisi geçersiz.")
         end = (
-            _binance_end(timestamp, timeframe)
-            if market == "Kripto" and metadata.get("exchange") == "binance_spot"
-            else _crypto_end(timestamp, timeframe)
+            _crypto_end(timestamp, timeframe)
             if market == "Kripto"
             else _bist_daily_end(timestamp, metadata)
             if timeframe == "1D"
@@ -555,6 +544,9 @@ class CustomIndicatorData:
                             status = "candle" if value is not None else "insufficient"
                             received_at = seed.loaded
                     cell = cells[tf] = {"value": value, "bar_time": bar_time, "status": status}
+                    live_seed = self.tracker.seeds.get(key)
+                    if value is not None and live_seed and live_seed.bars:
+                        cell.update(warmup_bars=live_seed.bars, warmup_short=live_seed.bars < 100)
                     if received_at is not None:
                         cell["received_at"] = received_at
                     if value is None and status != "insufficient" and saved:

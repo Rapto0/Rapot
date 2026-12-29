@@ -98,8 +98,8 @@ def test_age_gap_and_replay(store):
     assert first["ready"] and not first["matched"]
     assert sample(feed, rule, END + 1000) == first
     assert not sample(feed, rule, END + 3601)["ready"]
-    observe(store, END + 1800, 101)
-    other = sample(feed, rule, END + 2700)
+    observe(store, END + 3600, 101)
+    other = sample(feed, rule, END + 4500)
     assert other["matched"] and other["continuity_id"] != first["continuity_id"]
 
 
@@ -188,7 +188,7 @@ def test_consecutive_session_rollover_and_missing_slot(store):
     )
     assert event and event["value"] == 105
     observe(store, next_open + 1800, 110)
-    assert sample(feed, rule, next_open + 2700)["continuity_id"] != result["continuity_id"]
+    assert sample(feed, rule, next_open + 2700)["continuity_id"] == result["continuity_id"]
 
 
 def test_first_real_crossing_and_completed_quarter_hour(store):
@@ -224,3 +224,101 @@ def test_coverage_excludes_stale_observations(store):
     assert feed.coverage(END + 900) == {(1, 0): [1, 1]}
     assert feed.coverage(END + 3601) == {}
     assert feed.status(END + 3601)["eligible_symbols"] == 0
+
+
+@pytest.mark.parametrize("mode", ["on_enter", "once_per_bar"])
+@pytest.mark.parametrize("tf", ["1d", "1wk"])
+@pytest.mark.parametrize(
+    "gap,revision,fires",
+    [(1800, False, True), (2700, False, True), (3600, False, False), (1800, True, False)],
+)
+def test_delayed_crossings_keep_only_fresh_same_epoch(store, mode, tf, gap, revision, fires):
+    feed = DelayedBistAlarms(store)
+    rule = payload(timeframe=tf, mode=mode)
+    record = store.records["THYAO"]
+    record["data_epoch"] = "original"
+    state = None
+    for end, price in [(END, 99), (END + gap, 101)]:
+        if price == 101 and revision:
+            record["data_epoch"] = "revised"
+        observe(store, end, price)
+        snap = sample(feed, rule, end + 900)
+        state, event = AdvancedAlarmEngine._evaluate(
+            rule, snap, state, datetime.fromtimestamp(end + 900, UTC)
+        )
+        assert bool(event) == (price == 101 and fires)
+    _, duplicate = AdvancedAlarmEngine._evaluate(
+        rule, snap, state, datetime.fromtimestamp(end + 901, UTC)
+    )
+    assert not duplicate
+
+
+def test_short_monthly_history_preserves_weighted_score_and_invalid_data_blocks(store):
+    from application.services.bist_delayed_alarms import Sample
+    from application.services.custom_indicators.catalog import requirements
+    from application.services.custom_indicators.live import compile_live
+
+    history = store.daily("THYAO")[-258:]
+    store.daily = lambda _: history.copy()
+    sample_data = Sample(store, "THYAO", store.intraday["THYAO"], END + 900)
+    frames = {
+        r["timeframe"]: sample_data.bars(r["timeframe"], r["bars"])
+        for r in requirements("htf_rsi_score", {}, "1d")
+    }
+    study = compile_live("htf_rsi_score", {}, frames, "1d")
+    buckets = {k: v[-1] for k, v in frames.items()}
+    result = study.evaluate(price=99, as_of=END, buckets=buckets)
+    assert result["ready"]
+    assert any(row["reason"] == "insufficient_native_history" for row in result["rows"])
+    valid = [r for r in result["rows"] if r["ready"]]
+    assert result["outputs"]["score"] == sum(r["value"] * r["weight"] for r in valid) / sum(
+        r["weight"] for r in valid
+    )
+    from dataclasses import replace
+
+    from application.services.custom_indicators.catalog import evaluate
+
+    primary = replace(buckets["1D"], end=END + 3600)
+    reference = evaluate("htf_rsi_score", {}, (primary,), frames, as_of=END)
+    assert result["outputs"]["score"] == reference[-1]["outputs"]["score"]
+    buckets.pop("1M")
+    assert not study.evaluate(price=99, as_of=END, buckets=buckets)["ready"]
+
+
+@pytest.mark.parametrize("indicator", ["htf_rsi_score", "smi_votes", "rmi_votes", "rsi_snapshot"])
+def test_daily_study_checkpoint_matches_fresh_without_restoring_edges(store, tmp_path, indicator):
+    from infrastructure.providers.bist_archive import project
+
+    archive = BistArchive(tmp_path / "cache")
+    archive.intraday = store.intraday
+    archive.daily = store.daily
+    archive.records = {"THYAO": project(store.daily("THYAO"), END)}
+    output = {"htf_rsi_score": "score", "rsi_snapshot": "dip_score"}.get(indicator, "buy_votes")
+    ref = {"field": "custom", "indicator": indicator, "output": output, "inputs": {}}
+    rule = payload(timeframe="1d", condition={"op": "lte", "left": ref, "right": 25})
+    first = sample(DelayedBistAlarms(archive), rule, END + 900)
+    assert first["ready"]
+    archive.flush_studies()
+    assert archive.records["THYAO"]["study_seeds"]
+    archive.daily = lambda _: pytest.fail("valid cached seed must not reread OHLC")
+    second = sample(DelayedBistAlarms(archive), rule, END + 900)
+    assert second["value"] == pytest.approx(first["value"], abs=1e-10)
+    assert second["continuity_id"] != first["continuity_id"]
+
+
+def test_developing_seed_matches_direct_full_history(store, tmp_path):
+    from application.services.custom_indicators.core import rsi_values
+    from infrastructure.providers.bist_archive import _groups, project
+
+    archive = BistArchive(tmp_path / "cache")
+    archive.intraday = store.intraday
+    rows = store.daily("THYAO")
+    record = project(rows, END)
+    archive.records = {"THYAO": record}
+    for tf in record["rsi_seeds"]:
+        cell = archive.developing(["THYAO"], [tf], END + 900)["THYAO", tf]
+        bars = _groups([*rows, archive.intraday["THYAO"]["today"]], tf, include_partial=True)
+        assert cell["value"] == pytest.approx(
+            rsi_values([b["close"] for b in bars], 14)[-1], abs=1e-9
+        )
+    assert not archive.developing(["THYAO"], ["1D"], END + 3601)
