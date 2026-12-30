@@ -48,6 +48,29 @@ def expected_session(now):
     return day.isoformat()
 
 
+BIST_CORPORATE_ACTION_GAP = 0.12
+
+
+def unverified_corporate_action(record, session, warnings=(), symbol=""):
+    """Detect unadjusted split/dividend scale breaks exceeding BIST's ±10% daily band."""
+    if not record:
+        return False
+    if record.get("adjustment_unverified") or symbol in warnings:
+        return True
+    if not session or record.get("date") != expected_session(session["end"]):
+        return False
+    prior_close = record.get("last_price", {}).get("value")
+    today_open = session.get("today", {}).get("open")
+    if (
+        not isinstance(prior_close, (int, float))
+        or not isinstance(today_open, (int, float))
+        or prior_close <= 0
+        or today_open <= 0
+    ):
+        return False
+    return abs(today_open / prior_close - 1) > BIST_CORPORATE_ACTION_GAP
+
+
 @lru_cache(maxsize=16384)
 def _day(stamp):
     return date.fromisoformat(stamp)
@@ -483,15 +506,18 @@ class BistArchive:
         ):
             return
         changes = []
+        scaled_symbols = set()
         for symbol, (base, tail, *revision) in tails.items():
             record = self.records.get(symbol)
-            if not record or record["date"] != base or not tail:
+            if not record or record["date"] != base:
                 continue
             factor, epoch = revision or (1, record.get("data_epoch"))
+            if not tail and abs(factor - 1) < 1e-9:
+                continue
             if epoch != record.get("data_epoch"):
                 continue
             rows = scaled_history(self.daily(symbol), factor)
-            if not rows or rows[-1]["time"] != base or tail[0]["time"] <= base:
+            if not rows or rows[-1]["time"] != base or (tail and tail[0]["time"] <= base):
                 continue
             rows.extend(tail)
             summary = project(rows, now)
@@ -499,6 +525,7 @@ class BistArchive:
             summary["supplement"] = "bist_delayed"
             if "csv_through" in record:
                 summary["csv_through"] = record["csv_through"]
+            scaled_symbols.add(symbol)
             changes.append(
                 (
                     json.dumps(summary),
@@ -515,6 +542,7 @@ class BistArchive:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.executemany("UPDATE records SET summary=?,bars=? WHERE symbol=?", changes)
             self.load()
+            self.adjustment_warnings.difference_update(scaled_symbols)
 
     def publish_summaries(self, original, changes):
         """Update computed summaries only, never change the source bars."""
@@ -770,6 +798,9 @@ class BistArchive:
                 price = row["last_price"]
                 if session := self.active(key, now):
                     value = session["today"]["close"]
+                    unverified = unverified_corporate_action(
+                        row, session, self.adjustment_warnings, key
+                    )
                     result.append(
                         {
                             "symbol": symbol.upper(),
@@ -779,13 +810,14 @@ class BistArchive:
                             "regularMarketDayHigh": session["today"].get("high"),
                             "history": session.get("history"),
                             "regularMarketChangePercent": (value / price["value"] - 1) * 100
-                            if row["date"] == expected
+                            if row["date"] == expected and not unverified
                             else None,
                             "source": "bist_delayed",
                             "state": "stale",
                             "message": datetime.fromtimestamp(session["end"], ISTANBUL).strftime(
                                 "Gecikmeli · %H:%M TSİ"
-                            ),
+                            )
+                            + (" · ölçek doğrulanmadı" if unverified else ""),
                             "provider_time": datetime.fromtimestamp(
                                 session["end"], UTC
                             ).isoformat(),
@@ -845,7 +877,11 @@ class BistArchive:
             if not session or now - session["end"] > 3600:
                 continue
             record = self.records.get(symbol)
-            if not record or record["date"] != expected_session(session["end"]):
+            if (
+                not record
+                or record["date"] != expected_session(session["end"])
+                or unverified_corporate_action(record, session, self.adjustment_warnings, symbol)
+            ):
                 continue
             for period in periods:
                 seed = record.get("rsi_seeds", {}).get(period)
@@ -893,8 +929,12 @@ class BistArchive:
                     if cell["value"] is None and not cell.get("last"):
                         cell.update(status="unavailable", closed_source="bist_no_trade")
                 continue
+            active = self.active(symbol, now)
+            unverified = unverified_corporate_action(
+                saved, active, self.adjustment_warnings, symbol
+            )
             row["archive_date"] = saved["date"]
-            if saved.get("adjustment_unverified") or symbol in self.adjustment_warnings:
+            if unverified:
                 row["adjustment_unverified"] = True
             row["archive_current"] = saved["date"] == expected
             if (
@@ -903,7 +943,6 @@ class BistArchive:
             ):
                 row["last_price"] = saved["last_price"]
                 row["change_pct"] = saved["change_pct"]
-            active = self.active(symbol, now)
             if active:
                 value = active["today"]["close"]
                 row["last_price"] = {
@@ -915,7 +954,7 @@ class BistArchive:
                 }
                 row["change_pct"] = (
                     (value / saved["last_price"]["value"] - 1) * 100
-                    if saved["date"] == expected
+                    if saved["date"] == expected and not unverified
                     else None
                 )
             for p, cell in row["cells"].items():

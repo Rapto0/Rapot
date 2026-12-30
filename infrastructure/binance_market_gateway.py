@@ -212,12 +212,15 @@ class BinanceMarketGateway:
             count = max(limit * factor + factor - 1 for _, factor, limit in group)
             try:
                 pages = await self._history_pages(symbol, interval, count, None)
-                return {
-                    timeframe: self._aggregate(pages, interval, factor, limit, None)
-                    for timeframe, factor, limit in group
-                }
             except (BinanceUnavailable, BinanceSymbolUnavailable):
                 return {}
+            out = {}
+            for timeframe, factor, limit in group:
+                try:
+                    out[timeframe] = self._aggregate(pages, interval, factor, limit, None)
+                except BinanceUnavailable:
+                    continue
+            return out
 
         parts = await asyncio.gather(
             *(fetch_group(interval, group) for interval, group in groups.items())
@@ -255,10 +258,6 @@ class BinanceMarketGateway:
                 stamp = row[0]
                 if stamp <= last_open:
                     raise BinanceUnavailable("Binance mum sırası geçersiz.")
-                if factor > 1 and last_open >= 0 and interval in ("1d", "1w", "15m", "1h"):
-                    step = {"1d": 86400000, "1w": 604800000, "15m": 900000, "1h": 3600000}[interval]
-                    if stamp - last_open != step:
-                        raise BinanceUnavailable("Türetilmiş mum geçmişinde boşluk var.")
                 last_open = stamp
                 start = group_start(stamp, interval, factor)
                 if before is not None and start >= before:
@@ -274,8 +273,9 @@ class BinanceMarketGateway:
                 ):
                     raise BinanceUnavailable("Binance mum değeri geçersiz.")
                 if not bars or start != bars[-1][0]:
-                    # Skip a partial first group (listing or page boundary).
-                    if start != stamp:
+                    # Skip a partial first group (listing or page boundary),
+                    # but allow later groups to open after an exchange maintenance halt.
+                    if not bars and start != stamp:
                         continue
                     bars.append([start, o, h, low, c, v])
                 else:

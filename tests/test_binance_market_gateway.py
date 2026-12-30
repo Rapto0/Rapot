@@ -263,4 +263,26 @@ def test_tracker_uses_five_base_groups_without_weakening_continuity():
     assert len(groups) == 5 and sum(map(len, groups)) == 16
     assert {"1D", "2D", "3D", "4D", "5D", "6D"} == set(groups[0])
     with pytest.raises(BinanceUnavailable):
-        BinanceMarketGateway._aggregate([[row(0), row(1800000)]], "15m", 2, 2, None)
+        BinanceMarketGateway._aggregate([[row(1800000), row(900000)]], "15m", 2, 2, None)
+    with pytest.raises(BinanceUnavailable):
+        BinanceMarketGateway._aggregate([[row(0), row(0)]], "15m", 2, 2, None)
+    partial_left = BinanceMarketGateway._aggregate(
+        [[row(900000), row(1800000), row(2700000)]], "15m", 2, 2, None
+    )
+    assert len(partial_left) == 1 and partial_left[0]["volume"] == 0.25
+
+
+@pytest.mark.asyncio
+async def test_exchange_maintenance_gap_does_not_wipe_period_group(monkeypatch):
+    gateway = BinanceMarketGateway()
+    day = 86_400_000
+
+    async def request(path, params):
+        # Simulate a 1-day historical halt (day 5 omitted) inside a multi-day batch.
+        stamps = [i * day for i in range(1, 20) if i != 5]
+        return [row(stamp) for stamp in stamps[-params["limit"] :]]
+
+    monkeypatch.setattr(gateway, "_request", request)
+    views = await gateway.candles_many("BTCUSDT", {"1d": 5, "2d": 5, "3d": 4, "6d": 2})
+    assert set(views) == {"1d", "2d", "3d", "6d"}
+    assert all(len(bars) >= 2 for bars in views.values())

@@ -71,7 +71,7 @@ def _closed_prices(bars, timeframe, cutoff):
     return closed
 
 
-def _closed_rsi(closed, now, prices=None):
+def _closed_rsi(closed, now, prices=None, timeframe=None):
     if prices is None:
         prices = [bar[2] for bar in closed[-HISTORY_BARS:]]
     if len(prices) < 15:
@@ -83,22 +83,38 @@ def _closed_rsi(closed, now, prices=None):
     value = state.value(price)
     if value is None:
         return None
+    cell = {
+        "value": value,
+        "bar_time": stamp,
+        "received_at": now,
+        "kind": "closed",
+        "warmup_bars": len(prices),
+        "warmup_short": len(prices) < 100,
+    }
+    if timeframe is not None:
+        advanced = state.add(price)
+        next_end = bar_end(datetime.fromtimestamp(end, UTC), timeframe).timestamp()
+        cell["seed"] = [
+            advanced.last,
+            advanced.count,
+            advanced.gain,
+            advanced.loss,
+            end,
+            next_end,
+        ]
     return (
-        {
-            "value": value,
-            "bar_time": stamp,
-            "received_at": now,
-            "kind": "closed",
-            "warmup_bars": len(prices),
-            "warmup_short": len(prices) < 100,
-        },
+        cell,
         {"value": price, "source_time": end, "received_at": now},
     )
 
 
 def closed_observation(bars, timeframe, now, cutoff=None):
     """Use only complete source bars and the existing Wilder RSI definition."""
-    return _closed_rsi(_closed_prices(bars, timeframe, now if cutoff is None else cutoff), now)
+    return _closed_rsi(
+        _closed_prices(bars, timeframe, now if cutoff is None else cutoff),
+        now,
+        timeframe=timeframe,
+    )
 
 
 @dataclass(slots=True)
@@ -258,7 +274,7 @@ async def warm_crypto_catalog(gateway, cache, publish):
                     prices = _update_window(
                         windows, (symbol, period), closed, cutoff, limits[timeframe]
                     )
-                point = _closed_rsi(closed, now, prices)
+                point = _closed_rsi(closed, now, prices, timeframe=timeframe)
                 if prices is None and len(closed) < 15:
                     insufficient[period] = {
                         "closed_bars": len(closed),

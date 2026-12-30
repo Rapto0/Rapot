@@ -178,8 +178,9 @@ export function rsiDisplayStatus(cell: RsiCell | undefined, expired: boolean): s
         if (cell.last.source === "bist_intraday_archive") return cell.last.current ? "Kapanış" : "Eski seans"
         if (cell.last.source === "bist_archive") return cell.last.current ? "Kapanış" : "Eski kapanış"
         if (cell.last.source === "binance_spot" && cell.last.kind === "closed") return "Son kapanış"
+        if (cell.last.source === "binance_spot" && cell.last.kind === "candle") return "Gelişen · canlı"
         const label = cell.last.kind === "closed" ? "Son kapanış" : "Son mum kaydı"
-        return `${label} · ${RSI_CELL_STATUS[status]}`
+        return status === "candle" ? label : `${label} · ${RSI_CELL_STATUS[status]}`
     }
     if (cell?.closed_source === "bist_daily_only") return "Gün içi veri yok"
     if (cell?.closed_source === "bist_no_trade") return "Kayıt yok"
@@ -249,6 +250,7 @@ export function trackerNumber(value: number | undefined | null): string {
 
 export interface TrackerUrlState {
     market: TrackerMarket
+    mode?: "closed" | "developing"
     search: string
     descending: boolean
     page: number
@@ -272,6 +274,8 @@ export function parseTrackerUrlState(searchString: string): Partial<TrackerUrlSt
     const state: Partial<TrackerUrlState> = {}
     const rawMarket = params.get("market")
     if (rawMarket === "BIST" || rawMarket === "Kripto") state.market = rawMarket
+    const rawMode = params.get("mode")
+    if (rawMode === "closed" || rawMode === "developing") state.mode = rawMode
     const rawSearch = params.get("q")
     if (rawSearch !== null) state.search = rawSearch.slice(0, 32)
     if (params.get("desc") === "1") state.descending = true
@@ -310,6 +314,7 @@ export function parseTrackerUrlState(searchString: string): Partial<TrackerUrlSt
 export function serializeTrackerUrlState(state: TrackerUrlState): string {
     const params = new URLSearchParams()
     params.set("market", state.market)
+    if (state.mode === "developing") params.set("mode", "developing")
     if (state.search.trim()) params.set("q", state.search.trim().slice(0, 32))
     if (state.descending) params.set("desc", "1")
     if (state.page > 0) params.set("page", String(state.page))
@@ -359,7 +364,7 @@ export function summarizeRsiCells(
             const cell = row?.cells[period]
             const status = cell?.status ?? "waiting"
             if (rsiDisplayValue(cell) != null) numeric++
-            if (cell?.last && cell.value == null) retained++
+            if (cell?.last && cell.value == null && status !== "candle") retained++
             if (status === "ready" && quoteFresh) ready++
             else if (status === "stale" || status === "ready") stale++
             else if (status === "candle") candle++

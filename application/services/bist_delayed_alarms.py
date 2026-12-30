@@ -17,7 +17,12 @@ from application.services.custom_indicators.core import Bar, pine_rsi
 from application.services.custom_indicators.live import LiveEvaluator, compile_live
 from application.services.custom_indicators.score import _averages
 from domain.market_providers import BIST_DELAY_SECONDS
-from infrastructure.providers.bist_archive import PERIODS, _groups, expected_session
+from infrastructure.providers.bist_archive import (
+    PERIODS,
+    _groups,
+    expected_session,
+    unverified_corporate_action,
+)
 from infrastructure.providers.bist_intraday_archive import aggregate
 from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
 
@@ -301,6 +306,19 @@ class DelayedBistAlarms:
                 unknown("Gecikmeli BIST mumu bekleniyor. Son veri eski veya seans kapalı."),
                 hold=True,
             )
+        uses_daily = tf not in FAST or any(
+            canonical_timeframe(ref["timeframe"]) not in FAST for ref in plan.fields
+        )
+        if uses_daily and unverified_corporate_action(
+            daily,
+            session if not closed else None,
+            getattr(self.archive, "adjustment_warnings", ()),
+            symbol,
+        ):
+            return dict(
+                unknown("Fiyat ölçeği veya sermaye artırımı doğrulaması bekleniyor."),
+                hold=True,
+            )
         if closed and tf in FAST and not fresh(session, now):
             return dict(unknown("Gün içi kapanış bekleniyor."), hold=True)
         if closed and tf not in FAST and (not daily or daily["date"] != expected_session(now)):
@@ -344,7 +362,7 @@ class DelayedBistAlarms:
             and pair.end
             and stamp > pair.stamp
             and token[1:4] == pair.token[1:4]
-            and now - pair.end <= MAX_AGE
+            and stamp - pair.end < MAX_AGE
             and datetime.fromtimestamp(pair.end, ISTANBUL).date().isoformat() == session["date"]
             and (tf not in FAST or stamp - pair.stamp == 900)
         )

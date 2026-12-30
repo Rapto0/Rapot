@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import zipfile
+import zlib
 from contextlib import closing
 from datetime import UTC, date, datetime
 
@@ -218,3 +219,110 @@ def test_strategy_uses_archive_groups_without_making_up_volume(tmp_path, monkeyp
             pd.isna(v) if bar["volume"] is None else bar["volume"] == v
             for v, bar in zip(result.Volume, expected, strict=True)
         )
+
+
+def test_split_morning_rescales_archive_without_new_closed_day_and_guards_unverified_open(
+    tmp_path,
+):
+    from infrastructure.providers.bist_archive import project
+
+    archive = BistArchive(tmp_path / "cache.sqlite3")
+    dates = [
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-24",
+        "2026-12-25",
+    ]
+    daily_rows = [bar(d, 200.0 + i * 2.0) for i, d in enumerate(dates)]
+    monday_open = int(datetime(2026, 12, 28, 7, 0, tzinfo=UTC).timestamp())
+    now = monday_open + 2100
+    summary = project(daily_rows, monday_open - 86400)
+    with closing(sqlite3.connect(archive.path)) as db, db:
+        db.execute("CREATE TABLE records(symbol TEXT PRIMARY KEY,summary TEXT,bars BLOB)")
+        db.execute("CREATE TABLE meta(etag TEXT)")
+        db.execute("INSERT INTO meta VALUES('seed')")
+        db.execute(
+            "INSERT INTO records VALUES(?,?,?)",
+            ("DOAS", json.dumps(summary), zlib.compress(json.dumps(daily_rows).encode())),
+        )
+    archive.load()
+
+    # Case B first: Intraday split open (-50%) arrives before daily "d" rescales.
+    unscaled_d = [
+        [
+            int(datetime.fromisoformat(r["time"]).replace(tzinfo=UTC).timestamp()),
+            200,
+            215,
+            199,
+            r["close"],
+        ]
+        for r in daily_rows[-5:]
+    ]
+    unverified_wire = (
+        bist_delayed.PREFIX
+        + json.dumps(
+            {"DOAS.IS": {"d": unscaled_d, "i": [[monday_open, 106, 108, 105, 107]]}},
+            separators=(",", ":"),
+        )
+        + ";"
+    )
+    archive.install_sessions(
+        bist_delayed.validated(unverified_wire, {"DOAS"}, now), now, delayed=True
+    )
+    assert archive.developing(["DOAS"], ["1D"], now) == {}
+    quote = archive.quotes(["DOAS.IS"], now)[0]
+    assert quote["regularMarketChangePercent"] is None
+    assert "ölçek doğrulanmadı" in quote["message"]
+    snap = {"observed_at": now, "rows": {"DOAS": {"cells": {"1D": {"value": None}}}}}
+    archive.enrich(snap)
+    assert snap["rows"]["DOAS"]["adjustment_unverified"] is True
+    assert snap["rows"]["DOAS"]["change_pct"] is None
+
+    # Case A: "d" retroactively rescales last 5 sessions by 0.5 + today's witness bar (additions == []).
+    scaled_d = [
+        [
+            int(datetime.fromisoformat(r["time"]).replace(tzinfo=UTC).timestamp()),
+            r["open"] * 0.5,
+            r["high"] * 0.5,
+            r["low"] * 0.5,
+            r["close"] * 0.5,
+        ]
+        for r in daily_rows[-5:]
+    ] + [[int(datetime(2026, 12, 28, tzinfo=UTC).timestamp()), 106.0, 108.0, 105.0, 107.0]]
+    verified_wire = (
+        bist_delayed.PREFIX
+        + json.dumps(
+            {"DOAS.IS": {"d": scaled_d, "i": [[monday_open, 106, 108, 105, 107]]}},
+            separators=(",", ":"),
+        )
+        + ";"
+    )
+    tails = {}
+    adjustments = {}
+    warnings = set()
+    list(
+        bist_delayed.validated(
+            verified_wire,
+            {"DOAS"},
+            now,
+            prior=archive.records,
+            tails=tails,
+            history=archive.daily,
+            adjustments=adjustments,
+            warnings=warnings,
+        )
+    )
+    assert tails == {"DOAS": []} and adjustments["DOAS"] == pytest.approx(0.5)
+    assert not warnings
+    archive.extend_daily(
+        {"DOAS": ("2026-12-25", [], adjustments["DOAS"], archive.records["DOAS"]["data_epoch"])},
+        now,
+    )
+    assert archive.records["DOAS"]["last_price"]["value"] == pytest.approx(106.0)
+    assert archive.records["DOAS"]["adjustment_factor"] == pytest.approx(0.5)
+    verified_quote = archive.quotes(["DOAS.IS"], now)[0]
+    assert verified_quote["regularMarketChangePercent"] == pytest.approx((107 / 106 - 1) * 100)
+    assert "ölçek doğrulanmadı" not in verified_quote["message"]

@@ -447,9 +447,36 @@ test('row opens the summary while chart, alarm and AI shortcuts retain the selec
   assert.equal(nodes(app.render()).some(n => n.type === 'dialog'), false);
 });
 
-test('calculation mode changes the snapshot request and identifies short warmup', async () => {
-  const app = tracker({ rsiRows: { PAY00: { cells: { '4h': {status: 'waiting', value: null,
-    last: {kind: 'closed', value: 48, warmup_short: true, warmup_bars: 32} } } } } })
+test('calculation mode changes the snapshot request, preserves readiness/poll interval, and syncs URL', async () => {
+  const explicitCells = {
+    PAY00: {
+      cells: {
+        '4h': { status: 'candle', value: null, last: { kind: 'closed', source: 'binance_spot', value: 48, warmup_short: true, warmup_bars: 32 } },
+        '1D': { status: 'candle', value: null, last: { kind: 'candle', source: 'binance_spot', value: 52 } },
+      },
+    },
+  }
+  const summary = model.summarizeRsiCells(['PAY00'], { rows: explicitCells }, ['4h', '1D'])
+  assert.equal(summary.numeric, 2)
+  assert.equal(summary.candle, 2)
+  assert.equal(summary.retained, 0)
+  assert.equal(summary.waiting, 0)
+  assert.equal(summary.percent, 100)
+  assert.equal(model.trackerPollInterval({ rows: explicitCells }, 1_000, 6_000), 120_000)
+  assert.equal(model.rsiDisplayStatus(explicitCells.PAY00.cells['4h'], false), 'Son kapanış')
+  assert.equal(model.rsiDisplayStatus(explicitCells.PAY00.cells['1D'], false), 'Gelişen · canlı')
+
+  const devUrl = model.serializeTrackerUrlState({
+    market: 'Kripto', mode: 'developing', search: '', descending: false, page: 0, listId: '', filters: [], sort: null,
+  })
+  assert.equal(devUrl, 'market=Kripto&mode=developing')
+  assert.equal(model.parseTrackerUrlState(`?${devUrl}`).mode, 'developing')
+  const closedUrl = model.serializeTrackerUrlState({
+    market: 'BIST', mode: 'closed', search: '', descending: false, page: 0, listId: '', filters: [], sort: null,
+  })
+  assert.equal(closedUrl, 'market=BIST')
+
+  const app = tracker({ rsiRows: explicitCells })
   const tree = app.render()
   const selector = nodes(tree).find(node => node.props['aria-label'] === 'RSI hesap türü')
   assert.equal(selector.props.value, 'closed')

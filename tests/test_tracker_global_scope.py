@@ -331,6 +331,99 @@ def test_explicit_mode_uses_same_source_for_global_sort_and_cells(
             first = data["selection"]["symbols"][0]
             cell = data["rows"][first]["cells"]["1D"]
             if mode == "closed":
-                assert first == "BTCUSDT" and cell["value"] is None and cell["last"]["value"] == 20
+                assert (
+                    first == "BTCUSDT"
+                    and cell["status"] == "candle"
+                    and cell["value"] is None
+                    and cell["last"]["value"] == 20
+                )
             else:
                 assert first == "ETHUSDT" and cell["value"] == 79 and "last" not in cell
+
+
+def test_crypto_developing_mode_scores_all_unleased_pairs_from_seeds_and_tickers(
+    tmp_path, monkeypatch, api_auth_users
+):
+    from datetime import UTC
+
+    from application.services.crypto_tracker_warmup import closed_observation
+    from infrastructure.binance_market_gateway import market_gateway
+    from infrastructure.persistence.crypto_tracker_display import CryptoTrackerDisplay
+
+    base_day = datetime(2026, 12, 1, tzinfo=UTC)
+    now = datetime(2026, 12, 30, 10, 0, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(crypto_tracker_display, "time", lambda: now)
+    monkeypatch.setattr(rsi_tracker_routes, "time", lambda: now)
+
+    cache = CryptoTrackerDisplay(tmp_path)
+    symbols = [f"COIN{i:03d}USDT" for i in range(30)]
+    observed = {}
+    for symbol in symbols:
+        bars = [
+            {
+                "time": (base_day + pd.Timedelta(days=d)).strftime("%Y-%m-%d"),
+                "close": 100.0 + (d % 4) * 2.0,
+            }
+            for d in range(29)
+        ]
+        result = closed_observation(bars, "1d", now - 60, cutoff=now)
+        assert result is not None
+        point, quote = result
+        assert "seed" in point
+        observed[symbol] = {"cells": {"1D": point}, "last_price": quote}
+    cache.checkpoint(observed)
+
+    # COIN029USDT (outside the first 25-symbol lease!) drops sharply in live miniTicker.
+    tickers = dict.fromkeys(symbols, (now - 2, 103.0, now - 2))
+    tickers["COIN029USDT"] = (now - 2, 70.0, now - 2)
+    monkeypatch.setattr(market_gateway.stream, "screener_tickers", lambda _syms: tickers)
+
+    app = FastAPI()
+    app.add_middleware(PrivateDataAccessMiddleware)
+    app.include_router(rsi_tracker_routes.router)
+    app.state.crypto_tracker_display = cache
+
+    def snapshot(view, market, page, periods, *, warm):
+        return {
+            "observed_at": now,
+            "rows": {
+                s: {"cells": {p: {"status": "waiting", "value": None} for p in periods}}
+                for s in page
+            },
+        }
+
+    custom = SimpleNamespace(
+        tracker_saved_rows=lambda: {},
+        screener_rsi=lambda *args: {},
+        tracker_snapshot=snapshot,
+    )
+    monkeypatch.setattr(
+        advanced_alarm_market_data,
+        "get_advanced_market_data",
+        lambda: SimpleNamespace(custom=custom),
+    )
+    with TestClient(app) as client:
+        token = api_auth_users.create_access_token({"sub": "admin"})
+        response = client.post(
+            "/market/rsi-tracker",
+            headers={"Authorization": "Bearer " + token},
+            json={
+                "view": "test-global-developing-seeds",
+                "market": "Kripto",
+                "symbols": symbols,
+                "periods": ["1D"],
+                "mode": "developing",
+                "selection": {
+                    "size": 10,
+                    "filters": [{"period": "1D", "maximum": 30}],
+                    "sort": {"period": "1D", "descending": False},
+                },
+            },
+        )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["selection"]["evaluated"] == 30
+    assert data["selection"]["symbols"] == ["COIN029USDT"]
+    cell = data["rows"]["COIN029USDT"]["cells"]["1D"]
+    assert cell["status"] == "candle"
+    assert cell["last"]["kind"] == "candle" and cell["last"]["value"] < 30

@@ -322,3 +322,69 @@ def test_developing_seed_matches_direct_full_history(store, tmp_path):
             rsi_values([b["close"] for b in bars], 14)[-1], abs=1e-9
         )
     assert not archive.developing(["THYAO"], ["1D"], END + 3601)
+
+
+def test_two_slot_gap_survives_poll_jitter_without_losing_crossing(store):
+    feed = DelayedBistAlarms(store)
+    rule = payload(timeframe="1d", mode="once_per_bar")
+    store.records["THYAO"]["data_epoch"] = "original"
+    observe(store, END, 99)
+    first = sample(feed, rule, END + 900)
+    state, event = AdvancedAlarmEngine._evaluate(
+        rule, first, None, datetime.fromtimestamp(END + 900, UTC)
+    )
+    assert state["ready"] and event is None
+    # Two skipped 15m slots (gap=2700s) observed with +45s realistic 60s-loop poll jitter.
+    observe(store, END + 2700, 101)
+    jitter_now = END + 2700 + 945
+    second = sample(feed, rule, jitter_now)
+    _, event = AdvancedAlarmEngine._evaluate(
+        rule, second, state, datetime.fromtimestamp(jitter_now, UTC)
+    )
+    assert event is not None and event["value"] == 101
+
+
+def test_split_morning_holds_daily_rsi_alarm_until_archive_rescales(tmp_path):
+    from infrastructure.providers.bist_archive import project
+
+    archive = BistArchive(tmp_path / "cache.sqlite3")
+    dates = [
+        datetime(2026, 12, 29, tzinfo=UTC).date() - timedelta(days=i) for i in range(400, 0, -1)
+    ]
+    rows = [candle(d.isoformat(), 200.0 + (i % 5)) for i, d in enumerate(dates) if d.weekday() < 5]
+    summary = project(rows, END - 86400)
+    with closing(sqlite3.connect(archive.path)) as db, db:
+        db.execute("CREATE TABLE records(symbol TEXT PRIMARY KEY,summary TEXT,bars BLOB)")
+        db.execute("CREATE TABLE meta(etag TEXT)")
+        db.execute("INSERT INTO meta VALUES('seed')")
+        db.execute(
+            "INSERT INTO records VALUES(?,?,?)",
+            ("THYAO", json.dumps(summary), zlib.compress(json.dumps(rows).encode())),
+        )
+    archive.load()
+    feed = DelayedBistAlarms(archive)
+    rule = payload(
+        timeframe="1d",
+        mode="once_per_bar",
+        condition={"op": "lte", "left": {"field": "rsi", "period": 14}, "right": 15},
+    )
+    # Unadjusted 1:2 split morning open at 101 TL vs yesterday's 204 TL close.
+    observe(archive, END, 101.0)
+    held = sample(feed, rule, END + 900)
+    assert not held["ready"] and held.get("hold") is True
+    state, event = AdvancedAlarmEngine._evaluate(
+        rule, held, {"ready": True, "matched": False}, datetime.fromtimestamp(END + 900, UTC)
+    )
+    assert event is None
+
+    # Once extend_daily rescales history by 0.5, RSI returns ~50 (no false crash trigger).
+    archive.extend_daily(
+        {"THYAO": (rows[-1]["time"], [], 0.5, archive.records["THYAO"]["data_epoch"])},
+        END + 900,
+    )
+    rescaled = sample(feed, rule, END + 900)
+    assert rescaled["ready"] and rescaled["value"] > 35 and not rescaled["matched"]
+    _, event = AdvancedAlarmEngine._evaluate(
+        rule, rescaled, state, datetime.fromtimestamp(END + 900, UTC)
+    )
+    assert event is None

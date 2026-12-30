@@ -1,10 +1,19 @@
 # Frontend bağımlılık güvenliği
 
-İlk inceleme tarihi **13 Eylül 2026**. Son takip **1 Aralık 2026**. İlk kaynak sürümü
+İlk inceleme tarihi **13 Eylül 2026**. Son takip **30 Aralık 2026**. İlk kaynak sürümü
 `d79f4cc841b3de411777730eb91a245ade96cd6e`; frontend kodu ve lock,
 P3-1 dördüncü adım kapanışındaki durumdur. İş sırası ve üretim kabulü
 [devam planında](RAPOT_DEVAM_PLANI.md#p1-g2--frontend-bağımlılık-güvenliği-takibi)
 tutulur.
+
+## 30 Aralık 2026 — TypeScript ESLint minimatch güvenlik yaması (GHSA-p9q2-3w37-w9wr)
+
+Yayın öncesi zorunlu `npm run audit:dependencies` kontrolünde `@typescript-eslint/typescript-estree@8.72.0`
+altındaki `minimatch@11.0.10` geliştirme bağımlılığı için yeni yayımlanan
+[GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr) (`>=11.0.0 <11.0.25`, orta seviye
+`mergeRows` derleme zamanı CPU DoS) bildirimi görüldü. Mevcut dar override aynı `11.0.x` dalı içinde
+`11.0.31` sürümüne yükseltildi; `typescript-eslint-minimatch-compat.test.mjs` gerçek parser uyumluluğunu
+ve tam kilit denetimi sıfır bulguyu doğruladı.
 
 ## 1 Aralık 2026 — ESLint bağımlılığı cross-spawn
 

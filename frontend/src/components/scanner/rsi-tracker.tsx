@@ -224,6 +224,7 @@ export function RsiTracker() {
             }
         } catch { /* Ignore unavailable location search in non-browser harnesses. */ }
         setMarket(urlState.market ?? readTerminalPreferences().market)
+        if (urlState.mode !== undefined) setMode(urlState.mode)
         if (urlState.search !== undefined) setSearch(urlState.search)
         if (urlState.descending) setDescending(true)
         if (urlState.page !== undefined) setPage(urlState.page)
@@ -248,13 +249,13 @@ export function RsiTracker() {
         if (!preferencesLoaded) return
         try {
             if (typeof window.history?.replaceState === "function" && typeof window.location?.pathname === "string") {
-                const query = serializeTrackerUrlState({ market, search, descending, page, size, listId, filters, sort })
+                const query = serializeTrackerUrlState({ market, mode, search, descending, page, size, listId, filters, sort })
                 const nextUrl = query ? `${window.location.pathname}?${query}` : window.location.pathname
                 const currentUrl = `${window.location.pathname}${window.location.search ?? ""}`
                 if (nextUrl !== currentUrl) window.history.replaceState(null, "", nextUrl)
             }
         } catch { /* History synchronization is best-effort. */ }
-    }, [preferencesLoaded, market, search, descending, page, size, listId, filters, sort])
+    }, [preferencesLoaded, market, mode, search, descending, page, size, listId, filters, sort])
     useEffect(() => {
         const updatedAt = rsi.dataUpdatedAt
         if (!updatedAt) return

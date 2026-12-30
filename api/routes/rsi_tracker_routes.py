@@ -154,8 +154,14 @@ def rsi_tracker(
             (s, p): {**point, "source": "binance_spot"}
             for s, p, point in cache.closed_readings(payload.symbols, periods, now)
         }
-    if payload.mode == "developing" and archive:
-        chosen = archive.developing(payload.symbols, periods, now)
+    if payload.mode == "developing":
+        if archive:
+            chosen = archive.developing(payload.symbols, periods, now)
+        elif cache:
+            from infrastructure.binance_market_gateway import market_gateway
+
+            tickers = market_gateway.stream.screener_tickers(payload.symbols)
+            chosen = cache.developing(payload.symbols, periods, tickers, now)
     if payload.selection is None:
         snapshot = custom.tracker_snapshot(view, market, payload.symbols, payload.periods)
     else:
@@ -181,15 +187,18 @@ def rsi_tracker(
                 stored = {k: v for k, v in stored.items() if k[1][-1] in "mh"}
                 stored.update({k: v["value"] for k, v in chosen.items()})
             else:
-                stored = {
-                    key: point[0]
-                    for key, point in custom.screener_rsi(
-                        market,
-                        set(payload.symbols),
-                        {p: NATIVE_TIMEFRAMES[p] for p in periods},
-                        now,
-                    ).items()
-                }
+                stored = {k: v["value"] for k, v in chosen.items()}
+                stored.update(
+                    {
+                        key: point[0]
+                        for key, point in custom.screener_rsi(
+                            market,
+                            set(payload.symbols),
+                            {p: NATIVE_TIMEFRAMES[p] for p in periods},
+                            now,
+                        ).items()
+                    }
+                )
         members = set(payload.symbols)
         requested_columns = set(payload.periods)
         prepared = sum(
@@ -258,8 +267,19 @@ def rsi_tracker(
                     continue
                 if payload.mode == "developing" and market == "Kripto":
                     cell.pop("last", None)
-                    if cell["status"] not in ("ready", "candle"):
-                        cell["value"] = None
+                    if cell["status"] in ("ready", "candle"):
+                        continue
+                    point = chosen.get((symbol, period))
+                    if not point and cell["status"] == "insufficient":
+                        continue
+                    cell.clear()
+                    cell.update(
+                        value=None,
+                        bar_time=None,
+                        status="candle" if point else "waiting",
+                    )
+                    if point:
+                        cell["last"] = point
                     continue
                 point = chosen.get((symbol, period))
                 if (
@@ -271,7 +291,11 @@ def rsi_tracker(
                 if not point and cell["status"] == "insufficient":
                     continue
                 cell.clear()
-                cell.update(value=None, bar_time=None, status="waiting")
+                cell.update(
+                    value=None,
+                    bar_time=None,
+                    status="candle" if point else "waiting",
+                )
                 if point:
                     cell["last"] = point
     return snapshot

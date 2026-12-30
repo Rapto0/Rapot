@@ -163,9 +163,10 @@ def validated(
             )
             if warnings is not None and scale.get("unverified"):
                 warnings.add(symbol)
-            if additions and scale:
+            if scale.get("factor") is not None and adjustments is not None:
                 adjustments[symbol] = scale["factor"]
-            if additions:
+                tails[symbol] = additions
+            elif additions:
                 tails[symbol] = additions
         bars = data.get("i")
         if not isinstance(bars, list) or len(bars) > 500:

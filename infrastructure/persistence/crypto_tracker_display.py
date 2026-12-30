@@ -30,6 +30,19 @@ def _valid(point, time_key, now, *, price=False):
     )
 
 
+def _valid_seed(seed):
+    return (
+        isinstance(seed, (list, tuple))
+        and len(seed) == 6
+        and all(map(_finite, seed))
+        and seed[0] > 0
+        and int(seed[1]) == 14
+        and seed[2] >= 0
+        and seed[3] >= 0
+        and 0 < seed[4] < seed[5]
+    )
+
+
 def _valid_insufficient(point, now):
     return (
         isinstance(point, dict)
@@ -247,7 +260,51 @@ class CryptoTrackerDisplay:
             for period in periods:
                 point = cells.get(period)
                 if _valid(point, "bar_time", now) and point.get("kind") == "closed":
-                    yield symbol, period, point
+                    yield symbol, period, {**point, "source": point.get("source", "binance_spot")}
+
+    def developing(self, symbols, periods, tickers, now):
+        from application.services.rsi_tracker import WilderRsi
+
+        result = {}
+        rows = self.closed
+        for symbol in symbols:
+            ticker = tickers.get(symbol)
+            if not ticker or len(ticker) < 2:
+                continue
+            quote_time, price = ticker[0], ticker[1]
+            if (
+                not _finite(quote_time)
+                or not _finite(price)
+                or price <= 0
+                or not (-5 <= now - quote_time <= 120)
+            ):
+                continue
+            cells = {
+                **self.rows.get(symbol, {}).get("cells", {}),
+                **rows.get(symbol, {}).get("cells", {}),
+            }
+            for period in periods:
+                point = cells.get(period)
+                if not (_valid(point, "bar_time", now) and point.get("kind") == "closed"):
+                    continue
+                seed = point.get("seed")
+                if not _valid_seed(seed) or not (seed[4] <= quote_time < seed[5]):
+                    continue
+                value = WilderRsi(seed[0], int(seed[1]), seed[2], seed[3]).value(price)
+                if value is not None:
+                    warmup = int(point.get("warmup_bars", 240)) + 1
+                    result[symbol, period] = {
+                        "kind": "candle",
+                        "value": value,
+                        "source": "binance_spot",
+                        "current": True,
+                        "bar_time": seed[4],
+                        "bar_end": quote_time,
+                        "received_at": now,
+                        "warmup_bars": warmup,
+                        "warmup_short": warmup < 100,
+                    }
+        return result
 
     def ranking(self, periods, now):
         return {
