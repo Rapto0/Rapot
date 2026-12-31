@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { FlashPrice, SymbolSummary } from "./symbol-summary"
 import { useQuery } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
@@ -12,10 +12,10 @@ import {
     SCREENER_LABELS, screenerColumns, screenerKey, screenerMetric, screenerPeriods,
     type ScreenerCriterion, type ScreenerField, type ScreenerMetric, type ScreenerRequest,
 } from "@/lib/market-screener"
-import { rsiSourceTime, trackerNumber, type TrackerMarket } from "@/lib/rsi-tracker"
+import { rsiSourceTime, trackerNumber, TRACKER_PAGE_SIZES, type TrackerMarket } from "@/lib/rsi-tracker"
 
 const initialRequest: ScreenerRequest = {
-    market: "BIST", search: "", filters: [], sort: null, descending: false, page: 1,
+    market: "BIST", search: "", filters: [], sort: null, descending: false, page: 1, limit: 25,
 }
 const fields = Object.entries(SCREENER_LABELS) as [ScreenerField, string][]
 const labelClass = "grid min-w-0 gap-1 text-xs text-muted-foreground"
@@ -55,25 +55,53 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
     const [settings, setSettings] = useState(request)
     const [filters, setFilters] = useState<DraftCriterion[]>([])
     const [nextFilterId, setNextFilterId] = useState(1)
-    const [detail, setDetail] = useState("")
+    const [detail, showDetail] = useState("")
+    const [selected, setSelected] = useState("")
+    const setDetail = (symbol: string) => { showDetail(symbol); if (symbol) setSelected(symbol) }
     const [formError, setFormError] = useState("")
+    const interval = request.market === "BIST" ? 120_000 : 30_000
     const scan = useQuery({
         queryKey: ["market-screener", sessionKey, request],
-        queryFn: ({ signal }) => fetchMarketScreener(request, signal),
+        queryFn: async ({ signal }) => {
+            try {
+                return await fetchMarketScreener(request, signal)
+            } catch (error) {
+                if (request.snapshot_id && !signal.aborted && (error as {status?: number})?.status === 409) {
+                    setRequest(current => current === request ? { ...current, page: 1, snapshot_id: undefined } : current)
+                }
+                throw error
+            }
+        },
         enabled: allowed,
         retry: false,
         staleTime: 0,
-        refetchInterval: request.market === "BIST" ? 120_000 : 30_000,
+        refetchInterval: request.snapshot_id ? false : interval,
+        gcTime: 0,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
     })
+    const { isFetching: fetchingScan, refetch: refetchScan } = scan
+    useEffect(() => {
+        if (!allowed) return
+        const changed = () => {
+            if (document.hidden) return
+            if (request.snapshot_id) setRequest({ ...request, page: 1, snapshot_id: undefined })
+            else if (!fetchingScan) void refetchScan()
+        }
+        const timer = request.snapshot_id ? window.setTimeout(changed, interval) : undefined
+        if (request.market === "BIST") window.addEventListener("rapot:bist-version", changed)
+        return () => {
+            window.clearTimeout(timer)
+            window.removeEventListener("rapot:bist-version", changed)
+        }
+    }, [allowed, request, interval, fetchingScan, refetchScan])
     const columns = screenerColumns(request)
     const result = allowed ? scan.data : undefined
 
     function sortRows(sort: ScreenerMetric | null) {
         const same = sort && request.sort ? screenerKey(sort) === screenerKey(request.sort) : sort === request.sort
         const descending = same ? !request.descending : false
-        setRequest({ ...request, sort, descending, page: 1 })
+        setRequest({ ...request, sort, descending, page: 1, snapshot_id: undefined })
         if (settings.market === request.market) setSettings({ ...settings, sort, descending })
     }
 
@@ -104,7 +132,7 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
             active.push({ metric: filter.metric, minimum, maximum })
         }
         setFormError("")
-        const next = { ...settings, search: settings.search.trim(), filters: active, page: 1 }
+        const next = { ...settings, search: settings.search.trim(), filters: active, page: 1, snapshot_id: undefined }
         if (JSON.stringify(next) === JSON.stringify(request)) void scan.refetch()
         else setRequest(next)
     }
@@ -155,7 +183,7 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
             {scan.isFetching && <span>Tarama yapılıyor…</span>}
             {scan.isError && <span role="alert">Tarama alınamadı. Yeniden denemek için Tara’ya basın.</span>}
             {result && <><span>{result.matched} eşleşme · {result.candidates} incelenen · {result.universe} {result.market} sembolü</span>
-                <span>Tarama {rsiSourceTime(result.observed_at)} TSİ</span></>}
+                <span>Tarama {rsiSourceTime(result.observed_at)} TSİ{result.snapshot_id && ` · sürüm ${result.snapshot_id.slice(0, 6)}`}{selected && ` · seçili ${selected}`}</span></>}
             {result && result.candidates > 0 && result.coverage.price === 0 && <span>Seçimde hazır güncel fiyat yok.</span>}
         </div>
         <div className="overflow-x-auto">
@@ -179,15 +207,16 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
                     })}
                 </tr></thead>
                 <tbody>
-                    {result?.rows.map(row => <tr key={request.market + row.symbol} onClick={() => setDetail(row.symbol)} className="cursor-pointer border-b border-border even:bg-raised/30 hover:bg-raised">
+                    {result?.rows.map(row => <tr key={request.market + row.symbol} aria-selected={selected === row.symbol} onClick={() => setDetail(row.symbol)} className="cursor-pointer border-b border-border even:bg-raised/30 hover:bg-raised aria-selected:outline aria-selected:outline-brand">
                         <th scope="row" className="px-4 py-2 text-left"><button type="button" className="inline-flex min-h-9 items-center underline-offset-4 hover:underline" onClick={() => setDetail(row.symbol)} aria-label={row.symbol + " özetini aç"}>{row.symbol}</button></th>
                         {columns.map(metric => {
                             const key = screenerKey(metric)
                             const reading = row.values[key]
-                            return <td key={key} className="px-4 py-2 text-right font-mono tabular-nums" title={reading ? `${rsiSourceTime(reading.as_of)} TSİ · ${reading.source}` : "Hazır veri yok"}>
+                            return <td key={key} className="px-4 py-2 text-right font-mono tabular-nums" title={reading ? `${reading.kind === "closed" ? "Mum sonu" : "İşlem"} ${rsiSourceTime(reading.as_of)} TSİ · ${reading.source}${reading.warmup_bars ? ` · ${reading.warmup_bars} mum` : ""}` : "Hazır veri yok"}>
                                 {metric.field === "price" ? <FlashPrice price={reading?.value}>{trackerNumber(reading?.value)}</FlashPrice>
                                     : reading && metric.field === "ema_trend" ? reading.value > 0 ? "Üstünde (+1)" : reading.value < 0 ? "Altında (−1)" : "Eşit (0)"
                                     : trackerNumber(reading?.value)}{reading && metric.field === "change_pct" ? "%" : ""}
+                                {reading?.kind === "live" && <span className="block font-sans text-[10px] text-muted-foreground">{metric.period ? "Gelişen" : "Kesit"} · {rsiSourceTime(reading.as_of)}</span>}
                                 {reading?.kind === "closed" && <span className="block font-sans text-[10px] text-muted-foreground">{request.market === "BIST" ? (reading.source === "bist_delayed" ? "Gecikmeli" : "Kapanış") + " · " + rsiSourceTime(reading.as_of) : reading.source === "binance_checkpoint" ? "Son kapanış · " + rsiSourceTime(reading.as_of) : "Kapanmış mum"}</span>}
                             </td>
                         })}
@@ -196,10 +225,15 @@ export function MarketScreener({ initialMarket }: { initialMarket: TrackerMarket
                 </tbody>
             </table>
         </div>
-        {result && <nav aria-label="Tarama sayfaları" className="flex items-center justify-end gap-3 border-t border-border p-3 text-xs">
-            <Button type="button" variant="outline" disabled={result.page <= 1 || scan.isFetching} onClick={() => setRequest({ ...request, page: result.page - 1 })}>Önceki</Button>
+        {result && <nav aria-label="Tarama sayfaları" className="flex flex-wrap items-center justify-end gap-3 border-t border-border p-3 text-xs">
+            <label>Sayfada <Select aria-label="Sayfa başına sembol" value={request.limit} onChange={event => {
+                const limit = Number(event.target.value)
+                setSettings({ ...settings, limit })
+                setRequest({ ...request, page: 1, limit, snapshot_id: undefined })
+            }}>{TRACKER_PAGE_SIZES.map(size => <option key={size} value={size}>{size}</option>)}</Select></label>
+            <Button type="button" variant="outline" disabled={result.page <= 1 || scan.isFetching} onClick={() => setRequest({ ...request, page: result.page - 1, snapshot_id: result.snapshot_id })}>Önceki</Button>
             <span>{result.page} / {result.pages}</span>
-            <Button type="button" variant="outline" disabled={result.page >= result.pages || scan.isFetching} onClick={() => setRequest({ ...request, page: result.page + 1 })}>Sonraki</Button>
+            <Button type="button" variant="outline" disabled={result.page >= result.pages || scan.isFetching} onClick={() => setRequest({ ...request, page: result.page + 1, snapshot_id: result.snapshot_id })}>Sonraki</Button>
         </nav>}
     </section>
 }

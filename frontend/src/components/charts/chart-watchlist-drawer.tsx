@@ -235,12 +235,12 @@ function LocalChartWatchlist({ symbol, marketType, onSelect, local, actions, lay
                                 : local.bistQuotes.get(row.rawSymbol)
                         const displaySymbol =
                             row.marketType === "Kripto"
-                                ? row.rawSymbol.replace("USDT", "/USD")
+                                ? row.rawSymbol.replace(/USDT$/, "/USDT")
                                 : row.rawSymbol
                         const change = quote?.change ?? Number.NaN
                         const priceText = quote?.priceText ?? "---"
-                        const quoteStatus = row.marketType === "Kripto" ? "Binance · USDT" : local.bistQuotes.get(row.rawSymbol)?.status || "BIST veri kaynağı yok"
-                        const quoteTime = row.marketType === "BIST" ? local.bistQuotes.get(row.rawSymbol)?.providerTime : null
+                        const quoteStatus = quote?.status || (row.marketType === "Kripto" ? "Binance bekleniyor" : "BIST veri kaynağı yok")
+                        const quoteTime = quote?.providerTime
 
                         return (
                             <div

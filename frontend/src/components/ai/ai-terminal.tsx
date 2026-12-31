@@ -1,5 +1,6 @@
 "use client"
 
+import { marketDataLabel } from "@/lib/market-data-label"
 import Link from "next/link"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Brain, Loader2, RefreshCw } from "lucide-react"
@@ -17,7 +18,7 @@ import { Input } from "@/components/ui/input"
 import { cn, getTimeAgo } from "@/lib/utils"
 import { usePrivateMarket } from "@/lib/hooks/use-private-market"
 import { ApiError } from "@/lib/api/core"
-import { analysisHref, analysisSymbol, archivedAnalysisContext, DEFAULT_ANALYSIS_CONTEXT, type AnalysisContext } from "@/lib/ai-analysis-context"
+import { analysisHref, analysisSymbol, archivedAnalysisContext, DEFAULT_ANALYSIS_CONTEXT, resolveAnalysisContext, type AnalysisContext } from "@/lib/ai-analysis-context"
 
 type DisplayedAnalysis = { kind: "manual"; report: StructuredAIAnalysisResponse } | { kind: "archive"; report: ApiAIAnalysisDetail }
 const quickSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "THYAO", "ASELS", "GARAN"] as const
@@ -158,6 +159,10 @@ function ManualAITerminal({ initialContext = DEFAULT_ANALYSIS_CONTEXT }: { initi
   const reportTime = manual?.updated_at ?? archive?.created_at
   const reportStrategy = manual?.strategy ?? savedContext?.strategy
   const reportTimeframe = manual?.timeframe ?? savedContext?.timeframe
+  const chosen = resolveAnalysisContext({ timeframe: reportTimeframe }).timeframe
+  const selectedRows = inspectionRows.filter(row => chosen === "ALL" || resolveAnalysisContext({ timeframe: row.code }).timeframe === chosen)
+  const dataSummary = selectedRows.length > 1 ? "Kaynak ve zamanlar periyot matrisinde"
+    : selectedRows.length ? marketDataLabel(selectedRows[0]) : "Bu periyot için veri kaynağı ve sürümü kayıtlı değil"
   const confidence = structured?.confidence_score ?? archive?.confidence_score
   const risk = structured?.risk_level ?? archive?.risk_level
   const sentiment = structured?.sentiment_label ?? archive?.sentiment_label
@@ -187,6 +192,7 @@ function ManualAITerminal({ initialContext = DEFAULT_ANALYSIS_CONTEXT }: { initi
   async function copyReport() {
     if (!result) return
     const report = [`# ${result.report.symbol}`, `${result.report.market_type} · ${reportStrategy ?? "—"} · Güven ${confidence ?? "—"}`,
+      ...(selectedRows.length ? selectedRows.map(row => row.label + " · " + marketDataLabel(row)) : [dataSummary]),
       structured?.explanation ?? archive?.analysis_text ?? "", ...(structured?.summary.map(item => "- " + item) ?? [])].join("\n\n")
     try {
       await navigator.clipboard.writeText(report)
@@ -356,6 +362,7 @@ function ManualAITerminal({ initialContext = DEFAULT_ANALYSIS_CONTEXT }: { initi
                       <div>{result.report.symbol} / {result.report.market_type}</div>
                       {reportStrategy && reportTimeframe && <div>{reportStrategy} · {timeframeLabel(reportTimeframe)}</div>}
                       {reportTime && Number.isFinite(Date.parse(reportTime)) && <div>Analiz zamanı {new Date(reportTime).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}</div>}
+                      <div className="break-words">{archive ? "Arşiv verisi" : "Analiz verisi"} · {dataSummary}</div>
                       {savedContext && <Button type="button" size="sm" variant="outline" className="mt-2 min-h-10"
                         disabled={isLoading || loadingArchive !== null} onClick={() => runAnalysis(savedContext)}>Yeniden yorumla</Button>}
                     </div>
@@ -557,6 +564,7 @@ function TimeframeMatrixCard({ timeframe }: { timeframe: ApiStrategyInspectorTim
       <div className="mt-3 grid gap-1 text-[11px]">
         <MatrixRow label="Fiyat" value={formatTimeframePrice(timeframe.price)} />
         <MatrixRow label="Tarih" value={timeframe.date || "--"} />
+          <p className="break-words text-muted-foreground">{marketDataLabel(timeframe)}</p>
         <MatrixRow label={timeframe.primary_score_label} value={timeframe.primary_score || "--"} />
         <MatrixRow label={timeframe.secondary_score_label} value={timeframe.secondary_score || "--"} />
         <MatrixRow label="Aktif" value={timeframe.active_indicators || "--"} />

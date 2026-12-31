@@ -47,6 +47,9 @@ export interface ServerWatchlist {
 }
 export interface AdvancedAlarmEvent {
     id: number
+    event_ref?: string
+    revision?: number
+    delivery_uncertain?: number
     rule_id: string
     rule_name: string
     category: AlarmCategory
@@ -68,7 +71,7 @@ export interface AdvancedAlarmStatus {
     evaluation: { total: number; checked: number; ready: number; backlog: number; cursor?: number[]; cycle_ms: number }
     live_evaluation?: { updates: number; checked: number; last_update_at: string | null; last_duration_ms: number | null; last_error: string | null; indexed_symbols: number; membership_groups: number }
     market: Record<string, unknown>
-    delivery: { pending: number; failed: number; sent: number }
+    delivery: { pending: number; failed: number; sent: number; uncertain?: number }
     limits: Record<string, number>
     usage: Record<AlarmCategory, number>
     telegram_configured?: boolean

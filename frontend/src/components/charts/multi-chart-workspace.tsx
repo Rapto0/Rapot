@@ -24,6 +24,7 @@ export function comparisonHeight(layout: ChartLayout, fullscreen: boolean) {
 }
 
 interface ChartComparisonGridProps {
+    bistLegacyEnabled?: boolean
     layout: ChartLayout
     primary: ComparisonInstrument
     heightClass: string | undefined
@@ -34,7 +35,7 @@ interface ChartComparisonGridProps {
     children: ReactNode
 }
 
-export function ChartComparisonGrid({ layout, primary, heightClass, cursor, session, catalogs, onPromote, children }: ChartComparisonGridProps) {
+export function ChartComparisonGrid({ layout, primary, heightClass, cursor, session, catalogs, onPromote, children, bistLegacyEnabled }: ChartComparisonGridProps) {
     const [slots, setSlots] = useState(DEFAULT_SLOTS)
     const compare = comparisonCount(layout)
     const updateSlot = (index: number, patch: Partial<ComparisonSlot>) => {
@@ -53,6 +54,7 @@ export function ChartComparisonGrid({ layout, primary, heightClass, cursor, sess
             {heightClass && slots.slice(0, compare).map((slot, index) => {
                 const instrument = slot.instrument ?? primary
                 return <ChartComparisonPanel key={index} panel={index + 2} instrument={instrument} linked={slot.instrument === null}
+                    bistLegacyEnabled={bistLegacyEnabled}
                     timeframe={instrument.market === "BIST" && !BIST_ALLOWED_TIMEFRAMES.has(slot.timeframe) ? "1d" : slot.timeframe}
                     onInstrumentChange={value => updateSlot(index, { instrument: value })}
                     onTimeframeChange={value => updateSlot(index, { timeframe: value })}

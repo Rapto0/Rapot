@@ -112,6 +112,7 @@ class PublicAlarmDataProvider:
                 or timeframe != "1d"
                 or settings.app_env != "production"
                 or not settings.bist_archive_enabled
+                or not market_providers.bist_archive.permits("alarm")
             ):
                 raise AlarmEvaluationError("BIST alarmı için veri kaynağı yapılandırılmadı.")
             rows = market_providers.bist_archive.daily(symbol)[-301:]

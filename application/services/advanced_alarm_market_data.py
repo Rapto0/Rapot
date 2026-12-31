@@ -381,11 +381,11 @@ class AdvancedMarketData:
                 self.enabled
                 and not self._stop.is_set()
                 and self._bist_unavailable()
-                and self._delayed is None
+                and not self.delayed_bist_enabled()
             )
 
     def delayed_bist_enabled(self):
-        return self._delayed is not None
+        return self._delayed is not None and self._delayed.permitted()
 
     def _forget_series(self, key: Key) -> None:
         self._series.pop(key, None)
@@ -947,6 +947,13 @@ class AdvancedMarketData:
         }
 
     def snapshot(self, rule: dict, symbol: dict, now: datetime | None = None) -> dict[str, Any]:
+        result, commit = self.staged_snapshot(rule, symbol, now)
+        if commit:
+            commit()
+        return result
+
+    def staged_snapshot(self, rule: dict, symbol: dict, now: datetime | None = None):
+        """Delayed consumers advance only after their DB transaction succeeds."""
         current_time = now.timestamp() if now is not None else self._clock()
         if now is not None and now.tzinfo is None:
             raise ValueError("Gözlem zamanı saat dilimli olmalı.")
@@ -964,9 +971,9 @@ class AdvancedMarketData:
                 if plan and plan[0] == rule["condition"]
                 else prepare_condition(rule["condition"], timeframe)
             )
-            return self._delayed.snapshot(rule, name, prepared, current_time)
+            return self._delayed.prepare(rule, name, prepared, current_time)
         with self._lock:
-            return self._snapshot(rule, market, name, timeframe, current_time)
+            return self._snapshot(rule, market, name, timeframe, current_time), None
 
     def screener_inputs(self, market, members, timeframes):
         """Copy published observations without creating a chart or alarm demand."""
@@ -1501,9 +1508,12 @@ class AdvancedMarketData:
                 fresh, valid_series = 0, []
             tracked = len(self._subscriptions) + len(self._crypto)
             delayed = self._delayed.status(now) if self._delayed and self._running else None
+            rights_pending = delayed is not None and not delayed["permitted"]
             paused = self._bist_unavailable() and not delayed
             state = (
-                "delayed"
+                "rights_pending"
+                if rights_pending
+                else "delayed"
                 if delayed
                 else "provider_paused"
                 if paused
@@ -1523,6 +1533,8 @@ class AdvancedMarketData:
                 "delayed": delayed,
                 "message": "Piyasa geçmişi diske kaydedilemiyor; kapasite ve disk rezervi kontrol edilmeli."
                 if self._storage_error
+                else "BIST alarmları değerlendirme ve bildirim için kaynak izni bekliyor."
+                if rights_pending
                 else "BIST alarmları en az 15 dakika gecikmeli mumlarla otomatik değerlendirilir."
                 if delayed
                 else "BIST canlı alarmı veri bekliyor. Gecikmeli kapanışlar simülasyonda kullanılabilir."

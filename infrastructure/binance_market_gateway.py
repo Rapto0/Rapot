@@ -6,6 +6,7 @@ import asyncio
 import math
 from collections import defaultdict
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from time import monotonic
 
 import httpx
@@ -35,6 +36,11 @@ class BinanceMarketGateway:
         self._catalog = None
         self._catalog_until = 0.0
         self._catalog_lock = None
+        self._slots = None
+
+    @property
+    def retry_in(self):
+        return max(0, self._blocked_until - monotonic())
 
     def diagnostics(self):
         now = monotonic()
@@ -57,6 +63,7 @@ class BinanceMarketGateway:
             await self._client.aclose()
             self._client = None
         self._catalog_lock = None
+        self._slots = None
 
     async def symbol_catalog(self):
         if self._catalog is not None and monotonic() < self._catalog_until:
@@ -100,6 +107,14 @@ class BinanceMarketGateway:
             return self._catalog
 
     async def _request(self, path, params):
+        # Never let requests queue behind HTTPX's four connections after
+        # admission. Each waiter checks the latest cooldown before dispatch.
+        if self._slots is None:
+            self._slots = asyncio.Semaphore(4)
+        async with self._slots:
+            return await self._dispatch(path, params)
+
+    async def _dispatch(self, path, params):
         # One event loop owns admission. No await between refill and debit.
         while True:
             now = monotonic()
@@ -126,10 +141,14 @@ class BinanceMarketGateway:
             if weight.isascii() and weight.isdigit() and len(weight) < 10 and int(weight) > 1500:
                 self._slow_until = monotonic() + 60
             if response.status_code in (418, 429):
-                retry = response.headers.get("Retry-After", "")
-                delay = (
-                    int(retry) if retry.isascii() and retry.isdigit() and len(retry) < 10 else 60
-                )
+                retry = response.headers.get("Retry-After", "").strip()
+                if retry.isascii() and retry.isdigit() and len(retry) < 10:
+                    delay = int(retry)
+                else:
+                    try:
+                        delay = (parsedate_to_datetime(retry) - datetime.now(UTC)).total_seconds()
+                    except (ValueError, TypeError, OverflowError):
+                        delay = 60
                 self._blocked_until = max(self._blocked_until, monotonic() + max(1, delay))
                 raise BinanceUnavailable("Binance istek kotası doldu.")
             if response.status_code == 400:
@@ -253,6 +272,7 @@ class BinanceMarketGateway:
             remaining -= len(page)
         bars = []
         last_open = -1
+        last_base = None
         for page in reversed(selected_pages):
             for row in page:
                 stamp = row[0]
@@ -284,8 +304,10 @@ class BinanceMarketGateway:
                     bar[3] = min(bar[3], low)
                     bar[4] = c
                     bar[5] += v
+                if factor > 1 and interval in ("1d", "1w", "1M"):
+                    last_base = {"last_base_open_ms": stamp, "last_base_volume": v}
         fmt = "%Y-%m-%d %H:%M" if interval.endswith(("h", "m")) else "%Y-%m-%d"
-        return [
+        result = [
             {
                 "time": datetime.fromtimestamp(t / 1000, UTC).strftime(fmt),
                 "open": o,
@@ -296,6 +318,9 @@ class BinanceMarketGateway:
             }
             for t, o, h, low, c, v in bars[-limit:]
         ]
+        if last_base and result and before is None:
+            result[-1].update(last_base)
+        return result
 
 
 def candle_interval(timeframe):

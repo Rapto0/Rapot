@@ -4,10 +4,13 @@ import json
 import math
 import os
 import tempfile
+import threading
+from copy import copy
+from datetime import UTC, datetime
 from pathlib import Path
 from time import time
 
-from application.services.rsi_tracker import DISPLAY_SECONDS, NATIVE_TIMEFRAMES
+from application.services.rsi_tracker import DISPLAY_SECONDS, HISTORY_BARS, NATIVE_TIMEFRAMES
 from domain.tracker_symbols import CRYPTO_PAIR
 
 MAX_SYMBOLS = 1200
@@ -47,7 +50,13 @@ def _valid_insufficient(point, now):
     return (
         isinstance(point, dict)
         and type(point.get("closed_bars")) is int
-        and 0 <= point["closed_bars"] < 15
+        and (
+            0 <= point["closed_bars"] < 15
+            or (
+                point.get("reason") == "constant_series"
+                and 15 <= point["closed_bars"] <= HISTORY_BARS
+            )
+        )
         and _finite(point.get("received_at"))
         and -5 <= now - point["received_at"] <= DISPLAY_SECONDS
     )
@@ -59,6 +68,10 @@ def _prefer(point, prior):
     if point["kind"] != prior["kind"]:
         if point["bar_time"] == prior["bar_time"]:
             return point["kind"] == "closed"
+        if point["received_at"] == prior["received_at"]:
+            # Simultaneous publications retain the newer open bar here and
+            # the preceding close in the independent closed checkpoint.
+            return point["bar_time"] > prior["bar_time"]
         if point["kind"] == "closed":
             return (
                 point["bar_time"] > prior["bar_time"]
@@ -71,8 +84,14 @@ def _prefer(point, prior):
 class CryptoTrackerDisplay:
     def __init__(self, directory: Path):
         self.path = directory / "crypto-tracker-display.json"
+        self._publication = threading.Lock()
         self.rows = {}
         self.closed = {}
+
+    def snapshot(self):
+        """Pin both published dictionaries. Checkpoint writes always replace them."""
+        with self._publication:
+            return copy(self)
 
     def load(self):
         if not self.path.exists():
@@ -104,11 +123,12 @@ class CryptoTrackerDisplay:
     def _closed_only(rows):
         return {
             s: {
+                "insufficient": row.get("insufficient", {}),
                 "cells": {
                     p: c
                     for p, c in row.get("cells", {}).items()
                     if isinstance(c, dict) and c.get("kind") == "closed"
-                }
+                },
             }
             for s, row in rows.items()
             if isinstance(row, dict) and isinstance(row.get("cells", {}), dict)
@@ -148,9 +168,12 @@ class CryptoTrackerDisplay:
                     prior = cells.get(period)
                     if prior is None or _prefer(point, prior):
                         cells[period] = point
-            insufficient = {
-                period: point for period, point in insufficient.items() if period not in cells
-            }
+            for period in list(insufficient.keys() & cells.keys()):
+                point = cells[period]
+                if point["received_at"] >= insufficient[period]["received_at"]:
+                    del insufficient[period]
+                elif point["kind"] == "closed":
+                    del cells[period]
             if cells or insufficient:
                 merged[symbol] = {"cells": cells, "insufficient": insufficient, "last_price": price}
         if len(merged) > MAX_SYMBOLS:
@@ -176,11 +199,12 @@ class CryptoTrackerDisplay:
                 "rows": current,
                 "closed": {
                     s: {
+                        "insufficient": row["insufficient"],
                         "cells": {
                             p: c
                             for p, c in row["cells"].items()
                             if current.get(s, {}).get("cells", {}).get(p) != c
-                        }
+                        },
                     }
                     for s, row in closed.items()
                 },
@@ -202,8 +226,9 @@ class CryptoTrackerDisplay:
             temporary.replace(self.path)
         finally:
             temporary.unlink(missing_ok=True)
-        self.rows = current
-        self.closed = closed
+        with self._publication:
+            self.rows = current
+            self.closed = closed
 
     def enrich(self, snapshot):
         now = snapshot["observed_at"]
@@ -225,17 +250,16 @@ class CryptoTrackerDisplay:
                     and _valid(point, "bar_time", now)
                     and (not cell.get("last") or _prefer(point, cell["last"]))
                 ):
-                    cell["last"] = {**point, "source": "binance_spot"}
-                short = saved.get("insufficient", {}).get(period)
-                if (
-                    cell["value"] is None
-                    and not cell.get("last")
-                    and _valid_insufficient(short, now)
-                ):
+                    cell["last"] = {k: v for k, v in point.items() if k != "seed"}
+                    cell["last"]["source"] = "binance_spot"
+                short = self.closed.get(symbol, saved).get("insufficient", {}).get(period)
+                if _valid_insufficient(short, now):
                     cell["closed_status"] = "insufficient"
                     cell["closed_source"] = "binance_spot"
                     cell["closed_bars"] = short["closed_bars"]
-                    if cell["status"] in {"waiting", "capacity"}:
+                    if short.get("reason"):
+                        cell["closed_reason"] = short["reason"]
+                    if not cell.get("last") and cell["status"] in {"waiting", "capacity"}:
                         cell["status"] = "insufficient"
 
     def prefer_observation(self, symbol, period, point, now):
@@ -245,13 +269,17 @@ class CryptoTrackerDisplay:
     def insufficient(self, periods, now):
         return {
             (symbol, period)
-            for symbol, row in self.rows.items()
+            for symbol, row in self.closed.items()
             for period, point in row.get("insufficient", {}).items()
             if period in periods and _valid_insufficient(point, now)
         }
 
-    def closed_readings(self, symbols, periods, now):
+    def closed_readings(self, symbols, periods, now, *, include_stale=False):
+        from application.services.crypto_tracker_warmup import bar_end
+        from infrastructure.providers.binance_native_indicators import chart_timeframe
+
         rows = self.closed
+        frames = {period: chart_timeframe(NATIVE_TIMEFRAMES[period]) for period in periods}
         for symbol in symbols:
             cells = {
                 **self.rows.get(symbol, {}).get("cells", {}),
@@ -260,7 +288,24 @@ class CryptoTrackerDisplay:
             for period in periods:
                 point = cells.get(period)
                 if _valid(point, "bar_time", now) and point.get("kind") == "closed":
-                    yield symbol, period, {**point, "source": point.get("source", "binance_spot")}
+                    timeframe = frames[period]
+                    end = bar_end(datetime.fromtimestamp(point["bar_time"], UTC), timeframe)
+                    timestamp = end.timestamp()
+                    if timestamp > min(now, point["received_at"]):
+                        continue
+                    current = now < bar_end(end, timeframe).timestamp()
+                    if not current and not include_stale:
+                        continue
+                    yield (
+                        symbol,
+                        period,
+                        {
+                            **{k: v for k, v in point.items() if k != "seed"},
+                            "source": "binance_spot",
+                            "bar_end": timestamp,
+                            "current": current,
+                        },
+                    )
 
     def developing(self, symbols, periods, tickers, now):
         from application.services.rsi_tracker import WilderRsi
@@ -276,7 +321,7 @@ class CryptoTrackerDisplay:
                 not _finite(quote_time)
                 or not _finite(price)
                 or price <= 0
-                or not (-5 <= now - quote_time <= 120)
+                or not (-5 <= now - quote_time <= 30)
             ):
                 continue
             cells = {
@@ -288,7 +333,9 @@ class CryptoTrackerDisplay:
                 if not (_valid(point, "bar_time", now) and point.get("kind") == "closed"):
                     continue
                 seed = point.get("seed")
-                if not _valid_seed(seed) or not (seed[4] <= quote_time < seed[5]):
+                if not _valid_seed(seed) or not (
+                    seed[4] <= quote_time < seed[5] and seed[4] <= now < seed[5]
+                ):
                     continue
                 value = WilderRsi(seed[0], int(seed[1]), seed[2], seed[3]).value(price)
                 if value is not None:
@@ -299,7 +346,8 @@ class CryptoTrackerDisplay:
                         "source": "binance_spot",
                         "current": True,
                         "bar_time": seed[4],
-                        "bar_end": quote_time,
+                        "source_time": quote_time,
+                        "bar_end": seed[5],
                         "received_at": now,
                         "warmup_bars": warmup,
                         "warmup_short": warmup < 100,

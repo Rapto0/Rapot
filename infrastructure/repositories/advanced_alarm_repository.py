@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select, text, tuple_, update
+from sqlalchemy import case, delete, func, select, text, tuple_, update
 
 from db_session import get_session_factory
 from infrastructure.time import utc_now_naive
@@ -35,6 +35,11 @@ HISTORY_DAYS = 30
 MAX_TERMINAL_EVENTS = 100000
 DISK_RESERVE_BYTES = (528 + 64) * 1024**2
 DELIVERY_PAUSE_KEY = "advanced_alarm_delivery_pause"
+# Keep the audit trail in the existing, bounded outbox field. A pending lease
+# with no final result differs from a provider-confirmed rejection (e.g. 429).
+IN_FLIGHT = "Telegram yanıtı bekleniyor."
+UNCERTAIN = " teyitsiz deneme. Aynı olay birden fazla kez ulaşabilir."
+CANCELLED = "Alarm değiştirildi veya durduruldu."
 _generation = 0
 _storage_cache = None
 
@@ -140,10 +145,29 @@ def _watchlist(row):
     }
 
 
+def _uncertain(error):
+    count, _, message = (error or "").partition(" ")
+    return int(count) if count.isdecimal() and message.startswith(UNCERTAIN.strip()) else 0
+
+
+def _delivery_note(count, note=""):
+    warning = f"{count}{UNCERTAIN}" if count else ""
+    return " ".join(filter(None, [warning, note])) or None
+
+
+def _public_delivery_error(status, error):
+    # A cancellation stops retries, but an already leased request may still
+    # reach Telegram. Until its final response arrives, expose this risk.
+    if status == "cancelled" and (error or "").endswith(IN_FLIGHT):
+        return _delivery_note(_uncertain(error) + 1, CANCELLED)
+    return (error or "").removesuffix(IN_FLIGHT).strip() or None
+
+
 def _event(row):
     names = (
         "id",
         "rule_id",
+        "revision",
         "rule_name",
         "category",
         "symbol",
@@ -153,11 +177,14 @@ def _event(row):
         "bar_time",
         "observed_at",
         "delivery_status",
-        "delivery_error",
         "delivery_attempts",
     )
+    error = _public_delivery_error(row.delivery_status, row.delivery_error)
     return {
         **{name: getattr(row, name) for name in names},
+        "event_ref": f"#{row.id}",
+        "delivery_uncertain": _uncertain(error),
+        "delivery_error": error,
         "values": json.loads(row.values_json),
         "created_at": iso(row.created_at),
         "next_attempt_at": iso(row.next_attempt_at),
@@ -177,10 +204,25 @@ def _invalidate(session, row):
     row.revision += 1
     row.updated_at = utc_now_naive()
     session.execute(delete(State).where(State.rule_id == row.id))
+    reason = case(
+        (Event.delivery_error.endswith(IN_FLIGHT), f"{CANCELLED} {IN_FLIGHT}"),
+        else_=CANCELLED,
+    )
     session.execute(
         update(Event)
         .where(Event.rule_id == row.id, Event.delivery_status == "pending")
-        .values(delivery_status="cancelled", delivery_error="Alarm değiştirildi veya durduruldu.")
+        .values(
+            delivery_status="cancelled",
+            delivery_error=case(
+                (
+                    Event.delivery_error.like(f"%{UNCERTAIN}%"),
+                    func.substr(Event.delivery_error, 1, len(UNCERTAIN) + 1)
+                    .concat(" ")
+                    .concat(reason),
+                ),
+                else_=reason,
+            ),
+        )
     )
 
 
@@ -554,21 +596,25 @@ def events(owner, after_id=None, limit=100):
 
 
 def delivery_status(owner):
+    # A bounded set of provider-independent notes, grouped in the same scan
+    # as the status counts. An uncertain attempt is not a separate event.
+    counts = dict.fromkeys(
+        ("pending", "sent", "failed", "cancelled", "not_requested", "uncertain"), 0
+    )
     with get_session_factory()() as session:
-        counts = dict(
-            session.execute(
-                select(Event.delivery_status, func.count())
-                .where(Event.owner == owner)
-                .group_by(Event.delivery_status)
-            ).all()
-        )
-    return {
-        key: counts.get(key, 0)
-        for key in ("pending", "sent", "failed", "cancelled", "not_requested")
-    }
+        for status, error, total in session.execute(
+            select(Event.delivery_status, Event.delivery_error, func.count())
+            .where(Event.owner == owner)
+            .group_by(Event.delivery_status, Event.delivery_error)
+        ):
+            counts[status] = counts.get(status, 0) + total
+            counts["uncertain"] += _uncertain(_public_delivery_error(status, error)) * total
+    return counts
 
 
 def claim_delivery(now=None):
+    from infrastructure.providers.market_registry import market_providers
+
     now = now or utc_now_naive()
     with get_session_factory()() as session:
         _write(session)
@@ -579,6 +625,9 @@ def claim_delivery(now=None):
             select(Event)
             .where(
                 Event.delivery_status == "pending",
+                True
+                if market_providers.bist_archive.permits("delivery")
+                else Event.market_type != "BIST",
                 (Event.next_attempt_at.is_(None)) | (Event.next_attempt_at <= now),
             )
             .order_by(Event.id)
@@ -586,6 +635,11 @@ def claim_delivery(now=None):
         )
         if row is None:
             return None
+        expired = bool(
+            row.delivery_attempts
+            and (not row.delivery_error or row.delivery_error.endswith(IN_FLIGHT))
+        )
+        uncertain = _uncertain(row.delivery_error) + int(expired)
         if row.owner.startswith("__acceptance__:"):
             row.delivery_status, row.delivery_error, row.next_attempt_at = (
                 "cancelled",
@@ -598,26 +652,32 @@ def claim_delivery(now=None):
         if rule is None or rule.deleted_at or not rule.enabled or rule.revision != row.revision:
             row.delivery_status, row.delivery_error = (
                 "cancelled",
-                "Alarm değiştirildi veya durduruldu.",
+                _delivery_note(uncertain, CANCELLED),
             )
             session.commit()
             return None
         if row.delivery_attempts >= MAX_ATTEMPTS:
-            row.delivery_status, row.delivery_error = "failed", "Teslim deneme sınırına ulaşıldı."
+            row.delivery_status = "failed"
+            row.delivery_error = _delivery_note(uncertain, "Teslim deneme sınırına ulaşıldı.")
             session.commit()
             return None
         row.delivery_attempts += 1
         row.next_attempt_at = now + timedelta(seconds=120)
+        row.delivery_error = _delivery_note(uncertain, IN_FLIGHT)
         session.commit()
         return _event(row)
 
 
-def finish_delivery(event_id, *, sent=False, retry_after=None):
+def finish_delivery(event_id, *, sent=False, retry_after=None, uncertain=False, attempt=None):
     with get_session_factory()() as session:
         _write(session)
         row = session.get(Event, event_id)
         if row is None:
             return
+        active = (row.delivery_error or "").endswith(IN_FLIGHT)
+        if not sent and attempt is not None and (attempt != row.delivery_attempts or not active):
+            return
+        count = _uncertain(row.delivery_error) + int(uncertain)
         if retry_after is not None:
             pause_until = utc_now_naive() + timedelta(seconds=min(86400, max(1, retry_after)))
             pause = session.scalar(select(BotStat).where(BotStat.stat_name == DELIVERY_PAUSE_KEY))
@@ -629,19 +689,25 @@ def finish_delivery(event_id, *, sent=False, retry_after=None):
                 pause.stat_value = pause_until.isoformat()
         if sent and row.delivery_attempts:
             # An edit cannot retract an HTTP request already accepted by Telegram.
-            row.delivery_status, row.delivery_error, row.next_attempt_at = "sent", None, None
+            row.delivery_status, row.delivery_error, row.next_attempt_at = (
+                "sent",
+                _delivery_note(count),
+                None,
+            )
+        elif row.delivery_status == "cancelled" and active:
+            row.delivery_error = _delivery_note(count, CANCELLED)
         elif row.delivery_status != "pending":
             session.commit()
             return
         elif row.delivery_attempts >= MAX_ATTEMPTS:
             row.delivery_status, row.delivery_error = (
                 "failed",
-                "Telegram teslimi 5 denemede doğrulanamadı.",
+                _delivery_note(count, "Telegram teslimi 5 denemede doğrulanamadı."),
             )
         else:
             delay = min(86400, max(2**row.delivery_attempts * 30, retry_after or 0))
             row.next_attempt_at = utc_now_naive() + timedelta(seconds=delay)
-            row.delivery_error = "Telegram gönderimi başarısız; yeniden denenecek."
+            row.delivery_error = _delivery_note(count, "Telegram gönderimi yeniden denenecek.")
         session.commit()
 
 

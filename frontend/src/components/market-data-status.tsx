@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { usePrivateMarket } from "@/lib/hooks/use-private-market"
 import type { MarketSourceMetadata } from "@/lib/api/types"
+import { marketDataLabel } from "@/lib/market-data-label"
 
 export function MarketDataStatus({ metadata, compact = false }: { metadata?: MarketSourceMetadata; compact?: boolean }) {
     const pathname = usePathname()
@@ -33,6 +34,9 @@ export function MarketDataStatus({ metadata, compact = false }: { metadata?: Mar
                     <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />
                     <span>{message}</span>
                 </p>
+                {allowed && compact && metadata?.source && (
+                    <p className="mono-numbers break-words pl-3.5 text-[11px]">{marketDataLabel(metadata)}</p>
+                )}
                 {!compact && metadata?.provider_time && (
                     <p className="mono-numbers pl-3.5 text-[11px]">Sağlayıcı zamanı: {metadata.provider_time}</p>
                 )}

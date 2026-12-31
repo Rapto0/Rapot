@@ -195,6 +195,7 @@ test('global Providers starts cleanup and clears old session data without replac
   const session = load('../src/lib/auth/session.ts', {}, { setTimeout, clearTimeout });
   const queryProvider = ({ children }) => children;
   const tickerContext = React.createContext(null);
+  const events = new EventTarget();
   const provider = load('../src/components/providers.tsx', {
     'react/jsx-runtime': jsxRuntime,
     react: { ...state.react, useEffect: callback => effects.push(callback) },
@@ -205,11 +206,19 @@ test('global Providers starts cleanup and clears old session data without replac
     '@/lib/binance-ticker-feed': { BinanceTickerFeed: class { reset() { tickersReset++; } } },
     '@/lib/hooks/use-binance-ticker': { BinanceTickerContext: tickerContext },
     '@/lib/realtime/store': { useRealtimeStore: { getState: () => ({ resetPrivateData: () => realtimeResets++ }) } },
-  });
+  }, { window: events, document: { hidden: false } });
   const shell = React.createElement('header', null, 'shell');
   const before = provider.Providers({ children: shell });
   const dispose = effects[0]();
   const client = before.props.client;
+  const bist = ['chart-candles', 'DOAS', 'BIST', '1d', 'admin', 123, 1000];
+  const watch = ['private-market-snapshot', 'admin:123', ['DOAS.IS']];
+  const legacy = [...watch, 'legacy'];
+  const crypto = ['chart-candles', 'BTCUSDT', 'Kripto'];
+  for (const key of [bist, watch, legacy, crypto]) client.setQueryData(key, 'prior-sample');
+  events.dispatchEvent(new Event('rapot:bist-version'));
+  for (const key of [bist, watch]) assert.equal(client.getQueryState(key).isInvalidated, true);
+  for (const key of [legacy, crypto]) assert.equal(client.getQueryState(key).isInvalidated, false);
   assert.equal(storage.data.size, 0);
   assert.equal(hydrated, 1);
   client.setQueryData(['prior'], 'private');

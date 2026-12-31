@@ -19,7 +19,8 @@ import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
 import { useChartCandles } from "@/lib/hooks/use-chart-candles"
 import { useChartBackfill } from "@/lib/hooks/use-chart-backfill"
 import { useChartKline } from "@/lib/hooks/use-chart-kline"
-import { binanceChartInterval, candleOpen, mergeChartKlines, chartBarEnd, isDerived, withChartPrice } from "@/lib/chart-candle-data"
+import { binanceChartInterval, candleOpen, mergeChartKlines, chartBarEnd, chartMetadata, isDerived, withChartPrice } from "@/lib/chart-candle-data"
+import { marketDataLabel, marketTime } from "@/lib/market-data-label"
 import { candleAtCursor, ChartCursorSync, type ChartLayout } from "@/lib/chart-comparison"
 import { useLastMarketQuote, useMarketSnapshot } from "@/lib/hooks/use-market-snapshot"
 import { useSession, useSessionChecked } from "@/lib/hooks/use-session"
@@ -38,10 +39,8 @@ import { chartTimeZone, createChartTimeFormatters } from "@/lib/chart-time"
 import { cn } from "@/lib/utils"
 import { ChartWatchlistDialog } from "./chart-watchlist-dialog"
 import { useToast } from "@/components/ui/toast"
-import {
-    AVAILABLE_INDICATORS,
-    type Candle,
-} from "@/lib/indicators"
+import { AVAILABLE_INDICATORS } from "@/lib/indicators"
+import type { Candle } from "@/lib/api/types"
 import type {
     IndicatorWorkerComputeRequest,
     IndicatorWorkerComputeResponse,
@@ -530,7 +529,7 @@ export function AdvancedChartPage({
     } = history
     const isCandlesLoading = historySupported && history.isPending
     const { candles: candleHistory, status: backfillStatus, loadOlder } = useChartBackfill(
-        symbol, marketType, timeframe, chartScope, historySupported ? candlesResponse?.candles : undefined, chartSource,
+        symbol, marketType, timeframe, chartScope, historySupported ? candlesResponse?.candles : undefined, chartSource, candlesResponse,
     )
     const nativeInterval = historySupported && !isBist ? binanceChartInterval(timeframe) : null
     const kline = useChartKline(symbol, nativeInterval, chartScope)
@@ -616,6 +615,10 @@ export function AdvancedChartPage({
     const lastOpen = lastCandle && candleOpen(lastCandle.time)
     const liveCandle = kline.live && lastOpen !== undefined && liveOpen !== undefined &&
         (lastOpen === liveOpen || (isDerived(timeframe) && liveOpen > lastOpen && liveOpen < chartBarEnd(lastOpen, timeframe)))
+    const tickerApplied = sharedStamp && lastOpen !== undefined && sharedStamp >= lastOpen &&
+        sharedStamp < chartBarEnd(lastOpen, timeframe) && lastCandle?.forming === true
+    const metadata = chartMetadata(candlesResponse, lastCandle, tickerApplied ? sharedStamp : undefined,
+        tickerApplied ? cryptoFeed.receivedAtBySymbol[symbol] : liveCandle ? kline.bars.at(-1)?.receivedAt : undefined)
     // Query keys include symbol, market, timeframe and session; only this selection's
     // history may keep a failed refresh from covering the chart.
     const hasChartCandles = useMemo(() => hasDisplayableCandles(candles), [candles])
@@ -1346,22 +1349,24 @@ export function AdvancedChartPage({
     )
 
     const cryptoQuoteMap = useMemo(() => {
-        const map = new Map<string, { priceText: string; change: number }>()
+        const map = new Map<string, { priceText: string; change: number; status: string; providerTime?: string | null }>()
         for (const [sym, payload] of Object.entries(cryptoPrices)) {
             map.set(sym, {
+                status: cryptoFeed.liveBySymbol[sym] ? "Binance · 24 saat" : "Binance · Son kayıt",
+                providerTime: marketTime(cryptoFeed.sourceTimeBySymbol[sym]),
                 priceText: payload?.price ? payload.price.toFixed(2) : "---",
                 change: payload?.change ?? Number.NaN,
             })
         }
         return map
-    }, [cryptoPrices])
+    }, [cryptoPrices, cryptoFeed.liveBySymbol, cryptoFeed.sourceTimeBySymbol])
 
     const bistQuoteMap = useMemo(() => {
         const map = new Map<string, { priceText: string; change: number; status?: string; providerTime?: string | null }>()
-        for (const ticker of bistTickers || []) {
+        for (const ticker of bistLegacyEnabled ? [] : bistTickers || []) {
             const quote = {
                 status: ticker.message || ticker.source || "BIST veri kaynağı yok",
-                providerTime: ticker.provider_time,
+                providerTime: marketDataLabel(ticker, ticker.forming != null),
                 priceText: ticker.price?.toFixed(2) || "---",
                 change: ticker.changePercent ?? Number.NaN,
             }
@@ -1372,7 +1377,7 @@ export function AdvancedChartPage({
             const normalized = raw.endsWith(".IS") ? raw.slice(0, -3) : raw
             const payload = {
                 status: quote.message || quote.source || "BIST veri kaynağı yok",
-                providerTime: quote.provider_time,
+                providerTime: marketDataLabel(quote, quote.forming != null),
                 priceText: quote.value?.toFixed(2) ?? "---",
                 change: quote.change ?? Number.NaN,
             }
@@ -1380,7 +1385,7 @@ export function AdvancedChartPage({
             if (normalized) map.set(normalized, payload)
         }
         return map
-    }, [bistTickers, activeWatchlistBistQuotes])
+    }, [bistLegacyEnabled, bistTickers, activeWatchlistBistQuotes])
 
     const bistSymbolSet = useMemo(
         () => new Set((bistSymbols?.symbols || []).map((s) => s.toUpperCase())),
@@ -2001,6 +2006,7 @@ export function AdvancedChartPage({
 
             {ticker && <div className="flex flex-wrap items-center gap-x-4 border-b border-border px-4 py-1 font-mono text-xs tabular-nums">
                 <span className="text-muted-foreground">24 saat · {cryptoFeed.liveBySymbol[cryptoSymbol] ? "Binance" : "Son kayıt"}</span>
+                <span>Fiyat zamanı {marketTime(cryptoFeed.sourceTimeBySymbol[cryptoSymbol]) ?? "bilinmiyor"}</span>
                 <span>Değişim %{ticker.change?.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) ?? "—"}</span>
                 <span>Yüksek {ticker.high24h?.toLocaleString("tr-TR", { maximumFractionDigits: 8 }) ?? "—"}</span>
                 <span>Düşük {ticker.low24h?.toLocaleString("tr-TR", { maximumFractionDigits: 8 }) ?? "—"}</span>
@@ -2044,6 +2050,7 @@ export function AdvancedChartPage({
             )}
 
             <ChartComparisonGrid layout={chartLayout} primary={{ symbol, market: marketType }} heightClass={comparisonSize} cursor={cursor}
+                bistLegacyEnabled={bistLegacyEnabled}
                 catalogs={{ bist: bistSymbols?.symbols ?? EMPTY_SYMBOLS, crypto: binanceSymbols ?? EMPTY_SYMBOLS }}
                 session={isAdmin && session ? { username: session.user.username, expiresAt: session.expiresAt } : null}
                 onPromote={(instrument, period) => { handleSymbolSelect(instrument.symbol, instrument.market); setTimeframe(period) }}>
@@ -2128,17 +2135,20 @@ export function AdvancedChartPage({
                     <CustomIndicatorPanel symbol={symbol} market={marketType} timeframe={timeframe} />
 
                     {/* Status Bar */}
-                    <MarketDataStatus compact metadata={marketType === "Kripto" ? { ...candlesResponse, source: "Binance" } : { message: dataSource }} />
+                    <MarketDataStatus compact metadata={{ ...metadata, message: dataSource }} />
                     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-border/30 text-xs text-muted-foreground">
                         <div className="flex flex-wrap items-center gap-4">
                             <span className="flex items-center gap-1.5">{candleStatus}</span>
                             <span>{candles.length} mum</span>
+                            {candles.length > 0 && <span>Hesap başlangıcı {candles[0].time}</span>}
                             <span>Periyot: {currentTimeframeLabel}</span>
                             {activeIndicators.length > 0 && <span className="flex items-center gap-1"><LineChart className="h-3 w-3 text-primary" />{activeIndicators.length} indikatör</span>}
                         </div>
                         <div className="flex items-center gap-4">
                             {hasFullHistory && (backfillStatus === "end" || backfillStatus === "limit"
                                 ? <span>{backfillStatus === "end" ? "Daha eski mum yok" : "Bu görünümün geçmiş sınırına ulaşıldı"}</span>
+                                : backfillStatus === "changed" ? <button type="button" className="text-warning underline"
+                                    disabled={isCandlesFetching} onClick={() => void refetchCandles()}>Kaynak veya sürüm değişti · Geçmişi yenile</button>
                                 : <button type="button" disabled={backfillStatus === "loading"} onClick={() => void loadOlder(true)}
                                     className="rounded border border-border/50 px-2 py-1.5 hover:bg-muted disabled:opacity-50">
                                     {backfillStatus === "loading" ? "Eski mumlar yükleniyor…" : backfillStatus === "error"

@@ -428,6 +428,8 @@ def evaluate_votes(
                 sell_votes += value >= settings[f"topThr{slot}"]
             if value is None and reason is None:
                 reason = "insufficient_history"
+            buy = value is not None and value <= settings[f"dipThr{slot}"]
+            sell = value is not None and value >= settings[f"topThr{slot}"]
             rows.append(
                 {
                     "slot": slot,
@@ -437,8 +439,19 @@ def evaluate_votes(
                     family: value,
                     "ready": value is not None,
                     "reason": reason,
-                    "buy_vote": bool(value is not None and value <= settings[f"dipThr{slot}"]),
-                    "sell_vote": bool(value is not None and value >= settings[f"topThr{slot}"]),
+                    "buy_vote": bool(buy),
+                    "sell_vote": bool(sell),
+                    "vote_reason": reason
+                    or (
+                        "both_thresholds"
+                        if buy and sell
+                        else "buy_threshold"
+                        if buy
+                        else "sell_threshold"
+                        if sell
+                        else "between_thresholds"
+                    ),
+                    "seed_policy": "native-confirmed-v1",
                     "buy_threshold": settings[f"dipThr{slot}"],
                     "sell_threshold": settings[f"topThr{slot}"],
                 }

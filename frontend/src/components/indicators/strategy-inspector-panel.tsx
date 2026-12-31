@@ -1,5 +1,6 @@
 "use client"
 
+import { marketDataLabel } from "@/lib/market-data-label"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Download, Loader2, Search, Target } from "lucide-react"
 
@@ -98,6 +99,7 @@ export function StrategyInspectorPanel({
     if (!report) return
     const headers = ["Gösterge / Metrik", ...timeframes.map((tf) => `${tf.label} (${tf.code})`)]
     const lines: string[] = [headers.map(csvSafeCell).join(",")]
+    lines.push(["Veri kaynağı ve zaman", ...timeframes.map(tf => marketDataLabel(tf))].map(csvSafeCell).join(","))
     for (const row of SUMMARY_ROWS) {
       const cells = timeframes.map((tf) => summaryPlainValue(row.key, tf))
       lines.push([row.label, ...cells].map(csvSafeCell).join(","))
@@ -337,6 +339,7 @@ export function StrategyInspectorPanel({
                       </span>
                     </div>
                   </div>
+                  <p className="mt-2 break-words text-[11px] text-muted-foreground">{marketDataLabel(timeframe)}</p>
                   {!timeframe.available && timeframe.reason ? (
                     <div className="mt-2 rounded-sm border border-border bg-surface px-2 py-1 text-[10px] text-muted-foreground">
                       {timeframe.reason}

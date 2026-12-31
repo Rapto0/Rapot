@@ -38,9 +38,25 @@ export function Providers({ children }: { children: React.ReactNode }) {
             queryClient.clear();
         };
         const unsubscribe = subscribeSessionChange(reset);
+        // A single WS notice can concern the primary chart, comparison panels
+        // and several watchlists. React Query coalesces matching observers.
+        const refreshBist = () => {
+            void queryClient.invalidateQueries({
+                predicate: ({ queryKey: key }) => {
+                    if (key.includes("legacy")) return false;
+                    if (key[0] === "chart-candles") return key[2] === "BIST";
+                    if (key[0] === "watchlist-ticker") return true;
+                    return key[0] === "private-market-snapshot" && Array.isArray(key[2]) &&
+                        key[2].some(symbol => typeof symbol === "string" && symbol.endsWith(".IS"));
+                },
+                refetchType: document.hidden ? "none" : "active",
+            });
+        };
+        window.addEventListener("rapot:bist-version", refreshBist);
         cleanupLegacyBrowserSettings();
         void hydrateSession();
         return () => {
+            window.removeEventListener("rapot:bist-version", refreshBist);
             unsubscribe();
             reset();
         };

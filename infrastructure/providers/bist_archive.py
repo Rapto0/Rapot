@@ -24,11 +24,18 @@ from urllib.parse import quote
 
 import httpx
 
+from infrastructure.market_metrics import measure
 from infrastructure.providers import bist_delayed
 from infrastructure.providers.bist_cached_history import DAILY_TIMEFRAMES, _close_timestamp
 from infrastructure.providers.bist_daily import daily_bars, last_day_for_history
 from infrastructure.providers.bist_user_history import FILE, join_history, read_bars, scaled_history
-from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
+from infrastructure.providers.exchange_calendar import (
+    ISTANBUL,
+    bist_fresh,
+    bist_slot,
+    session_calendar,
+)
+from infrastructure.providers.market_rights import MarketRights
 
 logger = logging.getLogger(__name__)
 ARCHIVE = "bist_archive"
@@ -39,6 +46,7 @@ URL = "https://raw.githubusercontent.com/labyrinthmomenta/labyrinth-momentum-v2/
 MAX_BYTES = 128 * 1024 * 1024
 PERIODS = {tf: name for name, tf in DAILY_TIMEFRAMES.items()}
 PERIODS["3mo"] = "3M"
+CALC_VERSION = "bist-session-v3"
 
 
 def expected_session(now):
@@ -57,7 +65,11 @@ def unverified_corporate_action(record, session, warnings=(), symbol=""):
         return False
     if record.get("adjustment_unverified") or symbol in warnings:
         return True
-    if not session or record.get("date") != expected_session(session["end"]):
+    if (
+        not session
+        or "end" not in session
+        or record.get("date") != expected_session(session["end"])
+    ):
         return False
     prior_close = record.get("last_price", {}).get("value")
     today_open = session.get("today", {}).get("open")
@@ -86,6 +98,21 @@ def _key(day, unit):
     return day.year, day.month - 1
 
 
+@lru_cache(maxsize=16)
+def _session_indices(year):
+    """Known cash days keep their ordinal even when a stock did not trade."""
+    day = date(year, 1, 1)
+    result = {}
+    while day.year == year:
+        kind = session_calendar.day_type("BIST", day)
+        if kind == "unknown":
+            return {}
+        if kind in ("regular", "half"):
+            result[day] = len(result)
+        day += timedelta(days=1)
+    return result
+
+
 def period_keys(days, period, *, crypto=False):
     """Calendar groups shared by the full archive and strategy data frames."""
     step, unit = int(period[:-1]), period[-1]
@@ -95,7 +122,8 @@ def period_keys(days, period, *, crypto=False):
             if day.year != year:
                 year = day.year
                 start = index
-            offset = (day - date(year, 1, 1)).days if crypto else index - start
+                indices = {} if crypto else _session_indices(year)
+            offset = (day - date(year, 1, 1)).days if crypto else indices.get(day, index - start)
         else:
             year, offset = _key(day, unit)
         yield year, offset // step
@@ -107,7 +135,10 @@ def _groups(rows, period, *, include_partial=False):
     bars = []
     prior = None
     days = [_day(r["time"]) for r in rows]
-    for row, group in zip(rows, period_keys(days, period), strict=True):
+    for i, (row, group) in enumerate(zip(rows, period_keys(days, period), strict=True)):
+        missing = (
+            i > 0 and _next_day(days[i - 1]) < days[i] and bool(_session_indices(days[i].year))
+        )
         if group != prior:
             bars.append(row.copy())
             prior = group
@@ -122,6 +153,10 @@ def _groups(rows, period, *, include_partial=False):
                 else bar["volume"] + row["volume"]
             )
         bars[-1]["end"] = row["time"]
+        if missing:
+            bars[-1]["incomplete"] = True
+        if row.get("forming"):
+            bars[-1]["forming"] = True
     if bars:
         following = _next_day(days[-1])
         partial = next_group(days, following, period) == prior
@@ -143,6 +178,8 @@ def _next_day(day):
 
 def next_group(days, following, period):
     if period.endswith("D"):
+        if (offset := _session_indices(following.year).get(following)) is not None:
+            return following.year, offset // int(period[:-1])
         count = 0
         for d in reversed(days):
             if d.year != following.year:
@@ -172,11 +209,21 @@ def project(rows, received):
     last = rows[-1]
     day = last["time"]
     days = [_day(row["time"]) for row in rows]
+    last_gap = max(
+        (
+            i
+            for i in range(1, len(days))
+            if _session_indices(days[i].year) and _next_day(days[i - 1]) < days[i]
+        ),
+        default=0,
+    )
     cells, short, seeds = {}, {}, {}
     for period in DAILY_TIMEFRAMES:
         state = None
         count = 0
         for opening, end in _closed_ranges(days, period):
+            if opening < last_gap:
+                continue
             first_time = rows[opening]["time"]
             price = rows[end]["close"]
             state = state.add(price) if state else WilderRsi(price)
@@ -208,9 +255,13 @@ def project(rows, received):
         }
     change = (last["close"] / rows[-2]["close"] - 1) * 100 if len(rows) > 1 else None
     return {
+        "calculation_version": CALC_VERSION,
+        "history_gap": rows[last_gap]["time"] if last_gap else None,
         "volume": last.get("volume"),
         "rsi_seeds": seeds,
-        "data_epoch": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
+        "data_epoch": hashlib.sha256(
+            CALC_VERSION.encode() + json.dumps(rows, separators=(",", ":")).encode()
+        ).hexdigest(),
         "strip": {
             "regularMarketDayLow": last["low"],
             "regularMarketDayHigh": last["high"],
@@ -308,7 +359,16 @@ def historical_trades():
 class BistArchive:
     source = ARCHIVE
 
-    def __init__(self, path):
+    def __init__(self, path, *, rights=None):
+        self.rights = rights or MarketRights(synthetic=os.environ.get("APP_ENV") == "test")
+        self.generation = 0
+        # Internal study checkpoints do not invalidate every visible table.
+        self.market_generation = 0
+        self._daily_inputs = set()
+        self._session_inputs = set()
+        self._protected_daily = False
+        self._protected_sessions = False
+        self._pending_received = {}
         self._publication = threading.RLock()
         self.path = Path(path).with_name("bist-daily-v2.sqlite3")
         self.seed = self.path.with_name(FILE)
@@ -326,6 +386,24 @@ class BistArchive:
         self.etag = None
         self.latest = None
 
+    def permits(self, purpose, *, sources=None):
+        if purpose in ("delivery", "alarm", "analysis") and (
+            self._protected_daily or self._protected_sessions
+        ):
+            return False
+        inputs = sources or self._inputs()
+        required = {
+            "alarm": ("derive", "alarm"),
+            "delivery": ("derive", "alarm", "delivery"),
+            "poll": ("acquire", "store", "derive"),
+            "scan": ("derive", "display"),
+        }
+        return self.rights.allows(inputs, *required.get(purpose, (purpose,)))
+
+    def _inputs(self):
+        sources = self._daily_inputs | self._session_inputs
+        return sources or {"labyrinth", "pano"}
+
     def _read(self):
         location = quote(self.path.resolve().as_posix(), safe="/:")
         return sqlite3.connect(f"file:{location}?mode=ro", uri=True)
@@ -338,18 +416,40 @@ class BistArchive:
                 s: json.loads(row) for s, row in db.execute("SELECT symbol,summary FROM records")
             }
             etag = db.execute("SELECT etag FROM meta").fetchone()[0]
+        # Old mixed snapshots have no complete provenance. Keep files untouched.
+        count = len(records)
+        records = {
+            s: r
+            for s, r in records.items()
+            if self.rights.allows(
+                r.get("inputs", ("labyrinth", "local", "historical", "pano", "yahoo")),
+                "display",
+                received=r.get("last_price", {}).get("received_at", 0),
+            )
+        }
+        self._protected_daily = len(records) != count
+        self._daily_inputs = {
+            v
+            for r in records.values()
+            for v in r.get("inputs", ("labyrinth", "local", "historical", "pano", "yahoo"))
+        }
         self.latest = max((r["date"] for r in records.values()), default=None)
         self.records = records
-        self.etag = etag
+        self.etag = etag if records else None
+        self.generation += 1
+        self.market_generation += 1
 
     def daily(self, symbol):
-        if symbol not in self.records:
+        if symbol not in self.records or not self.permits("derive"):
             return []
         with self._publication, closing(self._read()) as db:
             row = db.execute("SELECT bars FROM records WHERE symbol=?", (symbol,)).fetchone()
         return json.loads(zlib.decompress(row[0])) if row else []
 
     async def candles(self, symbol, timeframe, limit, before=None):
+        if not self.permits("scan"):
+            return []
+
         def read():
             if timeframe in FAST_PERIODS:
                 from infrastructure.providers.bist_intraday_archive import aggregate
@@ -371,8 +471,15 @@ class BistArchive:
                 return bars[-limit:]
             daily = self.daily(symbol)
             session = self.active(symbol, time.time())
-            if session and daily and session["date"] > daily[-1]["time"]:
-                daily.append(session["today"])
+            if (
+                session
+                and daily
+                and session["date"] > daily[-1]["time"]
+                and not unverified_corporate_action(
+                    self.records.get(symbol), session, self.adjustment_warnings, symbol
+                )
+            ):
+                daily.append({**session["today"], "forming": True})
             result = _groups(daily, PERIODS[timeframe], include_partial=True)
             if before is not None:
                 cutoff = datetime.fromtimestamp((before - 1) / 1000, UTC).date().isoformat()
@@ -385,12 +492,31 @@ class BistArchive:
         """Verify before replacing, preserving the previous generation on error."""
         from application.services.bist_share_universe import share_universe
 
+        inputs = {"labyrinth"} | self._daily_inputs
+        if (
+            self._protected_daily
+            or not self.permits("poll", sources={"labyrinth"})
+            or not self.rights.allows(inputs, "store", "derive")
+        ):
+            return
+        use_seed = (
+            self.seed.is_file()
+            and self.permits("scan", sources=inputs | {"local"})
+            and self.permits("store", sources=inputs | {"local"})
+        )
+        if use_seed:
+            inputs.add("local")
+        if legacy and not (
+            self.permits("scan", sources=inputs | {"yahoo"})
+            and self.permits("store", sources=inputs | {"yahoo"})
+        ):
+            legacy = None
         cutoff = _day(expected_session(now))
         catalog = set(share_universe().symbols)
         with (
             tempfile.TemporaryDirectory(dir=self.path.parent) as folder,
             closing(inspect_source(source)) as db,
-            closing(_open_readonly(self.seed)) if self.seed.is_file() else nullcontext() as seed,
+            closing(_open_readonly(self.seed)) if use_seed else nullcontext() as seed,
         ):
             target = Path(folder) / "result.sqlite3"
             with closing(sqlite3.connect(target)) as output, output:
@@ -407,7 +533,11 @@ class BistArchive:
                         if symbol in names or type(key) is not int:
                             raise ValueError("Duplicate ticker")
                         names[symbol] = key
-                historical = historical_trades()
+                historical = (
+                    historical_trades()
+                    if self.rights.allows(inputs | {"historical"}, "display", "derive", "store")
+                    else {}
+                )
                 for symbol in historical.keys() & catalog:
                     names.setdefault(symbol, None)
                 if seed is not None:
@@ -416,6 +546,7 @@ class BistArchive:
                             names.setdefault(symbol, None)
                 days = []
                 for symbol, key in names.items():
+                    origins = set(inputs)
                     rows = _series(db, key, cutoff) if key is not None else []
                     prior = self.records.get(symbol)
                     history = read_bars(seed, symbol)
@@ -430,6 +561,7 @@ class BistArchive:
                         rows = self.daily(symbol)
                     if not rows:
                         rows = historical.get(symbol, [])
+                        origins.add("historical")
                     if not rows:
                         continue
                     old = []
@@ -437,6 +569,7 @@ class BistArchive:
                         old = self.daily(symbol)
                     elif not history and legacy and symbol in legacy.records:
                         old, _ = legacy.read_daily(symbol)
+                        origins.add("yahoo")
                     if old and old[0]["time"] < rows[0]["time"]:
                         # Keep only a prefix of matching, unadjusted history.
                         overlap = {r["time"]: r["close"] for r in old[-500:]}
@@ -445,7 +578,9 @@ class BistArchive:
                             abs(r["close"] / overlap[r["time"]] - 1) < 0.001 for r in common[-5:]
                         ):
                             rows = [r for r in old if r["time"] < rows[0]["time"]] + rows
-                    summary = project(rows, now)
+                    with measure("bist.daily.project", count=len(rows)):
+                        summary = project(rows, now)
+                    summary["inputs"] = sorted(origins)
                     if history:
                         summary.update(metadata)
                         summary["csv_through"] = history[-1]["time"]
@@ -475,6 +610,8 @@ class BistArchive:
                 self.load()
 
     def update(self, legacy):
+        if self._protected_daily or not self.permits("poll", sources={"labyrinth"}):
+            return
         if self.latest == expected_session(time.time()) and not any(
             row.get("supplement") for row in self.records.values()
         ):
@@ -501,6 +638,7 @@ class BistArchive:
         """Atomically fill only verified missing dates. Keep the user's seed untouched."""
         if (
             not tails
+            or not self.rights.allows(self._daily_inputs | {"pano"}, "derive", "store")
             or not self.path.exists()
             or shutil.disk_usage(self.path.parent).free < 850 * 1024 * 1024
         ):
@@ -521,6 +659,7 @@ class BistArchive:
                 continue
             rows.extend(tail)
             summary = project(rows, now)
+            summary["inputs"] = sorted(set(record.get("inputs", ["labyrinth"])) | {"pano"})
             summary["adjustment_factor"] = record.get("adjustment_factor", 1) * factor
             summary["supplement"] = "bist_delayed"
             if "csv_through" in record:
@@ -544,10 +683,15 @@ class BistArchive:
             self.load()
             self.adjustment_warnings.difference_update(scaled_symbols)
 
-    def publish_summaries(self, original, changes):
+    def publish_summaries(self, original, changes, *, studies_only=False):
         """Update computed summaries only, never change the source bars."""
         with self._publication:
-            if original is not self.records or not changes:
+            if (
+                original is not self.records
+                or not changes
+                or not self.permits("store")
+                or not self.permits("derive")
+            ):
                 return
             if self.path.is_file():
                 with closing(sqlite3.connect(self.path)) as db, db:
@@ -556,6 +700,8 @@ class BistArchive:
                         [(json.dumps(record), symbol) for symbol, record in changes.items()],
                     )
             self.records = {**original, **changes}
+            if not studies_only:
+                self.generation += 1
 
     def stage_study(self, symbol, epoch, key, payload):
         with self._publication:
@@ -578,14 +724,28 @@ class BistArchive:
                 if valid:
                     saved = {**record.get("study_seeds", {}), **valid}
                     changes[symbol] = {**record, "study_seeds": dict(list(saved.items())[-8:])}
-            self.publish_summaries(self.records, changes)
+            self.publish_summaries(self.records, changes, studies_only=True)
 
     def load_sessions(self):
-        self.intraday = bist_delayed.restore(self.session_path, time.time())
+        sessions = bist_delayed.restore(self.session_path, time.time())
+        self.intraday = {
+            s: r
+            for s, r in sessions.items()
+            if self.rights.allows(
+                r.get("inputs", ("bist_veri", "pano")), "display", received=r.get("received", 0)
+            )
+            and bist_slot(datetime.fromtimestamp(r["end"] - 900, ISTANBUL))
+        }
+        self._session_inputs = {
+            v for r in self.intraday.values() for v in r.get("inputs", ("pano", "bist_veri"))
+        }
+        self._protected_sessions = len(sessions) != len(self.intraday)
+        self.generation += 1
+        self.market_generation += 1
 
     def active(self, symbol, now):
         record = self.intraday.get(symbol)
-        if not record or record["date"] != datetime.fromtimestamp(now, ISTANBUL).date().isoformat():
+        if not bist_fresh(record, now) or not self.permits("display"):
             return None
         if (
             record["date"] <= self.records.get(symbol, {}).get("date", "")
@@ -594,10 +754,13 @@ class BistArchive:
             return None
         return record
 
-    def install_sessions(self, sessions, now, *, delayed=False):
+    def install_sessions(self, sessions, now, *, delayed=False, received=None):
         from application.services.bist_share_universe import share_universe
         from infrastructure.providers.bist_intraday_archive import project_intraday
 
+        inputs = self._session_inputs | ({"pano"} if delayed else {"bist_veri"})
+        if self._protected_sessions or not self.rights.allows(inputs, "store", "derive"):
+            return
         allowed = set(share_universe().symbols)
         prepared = dict(self.intraday)
         changed = False
@@ -605,11 +768,16 @@ class BistArchive:
             if symbol not in allowed or not rows:
                 continue
             previous = prepared.get(symbol)
+            revision = previous.get("revision", 0) if previous else 0
             if previous:
                 old = json.loads(zlib.decompress(previous["packed"]))
                 rows = bist_delayed.merge(old, rows)
                 if rows == old:
                     continue
+                prior_by_time = {r[0]: r[1:5] for r in old}
+                if any(r[0] <= old[-1][0] and prior_by_time.get(r[0]) != r[1:5] for r in rows):
+                    revision += 1
+            rows = [r for r in rows if bist_slot(datetime.fromisoformat(r[0]))]
             if not rows:
                 continue
             day = rows[-1][0][:10]
@@ -618,8 +786,29 @@ class BistArchive:
                 continue
             if not delayed and day > expected_session(now) and not previous:
                 continue
-            cells, short = project_intraday(rows, now)
+            received_complete = (
+                self._pending_received.get((symbol, end + 900), now)
+                if received is None
+                else received
+            )
+            with measure("bist.session.project", count=len(rows)):
+                cells, short = project_intraday(rows, received_complete)
+            packed = zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1)
             latest = [r for r in rows[-32:] if r[0][:10] == day]
+            arrivals = (previous or {}).get("arrivals", {})
+            arrivals = {
+                r[0]: arrivals.get(
+                    r[0],
+                    [
+                        self._pending_received.get(
+                            (symbol, datetime.fromisoformat(r[0]).timestamp() + 1800),
+                            received_complete,
+                        ),
+                        now,
+                    ],
+                )
+                for r in latest[-4:]
+            }
             today = {
                 "time": day,
                 "open": latest[0][1],
@@ -638,24 +827,48 @@ class BistArchive:
                 "history": [r[4] for r in latest],
                 "end": end,
                 "received": now,
-                "packed": zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), 1),
+                "received_complete": received_complete,
+                "arrivals": arrivals,
+                "revision": revision,
+                "eligible": end + 900,
+                "inputs": sorted(inputs),
+                "source": "bist_delayed" if delayed else INTRADAY,
+                "calculation_version": CALC_VERSION,
+                "data_epoch": hashlib.sha256(packed).hexdigest(),
+                "packed": packed,
             }
         if changed:
-            bist_delayed.store(self.session_path, prepared)
+            with measure("bist.session.store", count=len(prepared)):
+                bist_delayed.store(self.session_path, prepared)
+            self._session_inputs = inputs
             self.intraday = prepared
+            self.generation += 1
+            self.market_generation += 1
 
     def refresh_feed(self, revision, now):
         from application.services.bist_share_universe import share_universe
 
-        text, tag = bist_delayed.download(
-            self.path.parent,
-            revision,
-            self.session_etag if revision == "main" else None,
-            metadata=self.feed_metadata,
-        )
-        if text:
+        if self._protected_sessions or not self.permits("poll", sources={"pano"}):
+            return
+        self.feed_metadata = {"request_at": time.time()}
+        with measure("bist.feed.download"):
+            text, tag = bist_delayed.download(
+                self.path.parent,
+                revision,
+                self.session_etag if revision == "main" else None,
+                metadata=self.feed_metadata,
+            )
+        if not text:
+            with measure("bist.feed.unchanged"):
+                return
+        with measure("bist.feed.parse_and_publish", size=self.feed_metadata.get("size", 0)):
+            now = self.feed_metadata.get("received", now)
             pending = dict(self.pending_bars)
-            prior = self.records
+            prior = (
+                self.records
+                if self.rights.allows(self._daily_inputs | {"pano"}, "derive", "store")
+                else {}
+            )
             tails = {}
             adjustments = {}
             warnings = set()
@@ -673,7 +886,11 @@ class BistArchive:
                 ),
                 now,
                 delayed=True,
+                received=now,
             )
+            for key, row in pending.items():
+                if self.pending_bars.get(key) != row:
+                    self._pending_received[key] = now
             self.pending_bars = pending
             if revision == "main":
                 self.session_etag = tag
@@ -686,6 +903,8 @@ class BistArchive:
     def update_sessions(self):
         from infrastructure.providers.bist_intraday_archive import fetch_sessions
 
+        if self._protected_sessions:
+            return
         now = time.time()
         active = bist_delayed.in_window(now)
         if self.session_bootstrap:
@@ -704,8 +923,14 @@ class BistArchive:
             if eligible <= now:
                 ready.setdefault(symbol, []).append(row)
         if ready:
-            self.install_sessions(ready.items(), now, delayed=True)
+            with measure("bist.pending.release", count=len(ready)):
+                self.install_sessions(ready.items(), now, delayed=True)
             self.pending_bars = {key: r for key, r in self.pending_bars.items() if key[1] > now}
+            self._pending_received = {
+                key: self._pending_received[key]
+                for key in self.pending_bars
+                if key in self._pending_received
+            }
         if now < self.session_refresh:
             return
         self.session_refresh = now + (60 if active else 3600)
@@ -716,7 +941,11 @@ class BistArchive:
                 logger.warning("Delayed BIST feed unavailable; keeping prior series", exc_info=True)
                 if active:
                     return
-        if not active and self.intraday_count(now) < 95:
+        if (
+            not active
+            and self.intraday_count(now) < 95
+            and self.permits("poll", sources={"bist_veri"})
+        ):
             sessions = fetch_sessions(self.path.parent, _day(expected_session(now)))
             self.install_sessions(sessions, now)
 
@@ -739,8 +968,15 @@ class BistArchive:
             try:
                 if self._pending_studies:
                     await asyncio.to_thread(self.flush_studies)
-                if any(
-                    "indicators" not in r or "rsi_seeds" not in r for r in self.records.values()
+                if (
+                    self.permits("derive")
+                    and self.permits("store")
+                    and any(
+                        "indicators" not in r
+                        or "rsi_seeds" not in r
+                        or r.get("calculation_version") != CALC_VERSION
+                        for r in self.records.values()
+                    )
                 ):
                     await asyncio.to_thread(warm_legacy_summaries, self, limit=12)
                     await asyncio.sleep(0.25)
@@ -789,6 +1025,8 @@ class BistArchive:
             await asyncio.sleep(60)
 
     def quotes(self, symbols, now):
+        if not self.permits("display"):
+            return []
         expected = expected_session(now)
         result = []
         for symbol in symbols:
@@ -813,6 +1051,9 @@ class BistArchive:
                             if row["date"] == expected and not unverified
                             else None,
                             "source": "bist_delayed",
+                            "data_version": session.get("data_epoch"),
+                            "forming": False,
+                            "candle_end": datetime.fromtimestamp(session["end"], UTC).isoformat(),
                             "state": "stale",
                             "message": datetime.fromtimestamp(session["end"], ISTANBUL).strftime(
                                 "Gecikmeli · %H:%M TSİ"
@@ -822,7 +1063,7 @@ class BistArchive:
                                 session["end"], UTC
                             ).isoformat(),
                             "received_at": datetime.fromtimestamp(
-                                session["received"], UTC
+                                session.get("received_complete", session["received"]), UTC
                             ).isoformat(),
                         }
                     )
@@ -833,7 +1074,12 @@ class BistArchive:
                         "shortName": key,
                         "regularMarketPrice": price["value"],
                         **row.get("strip", {}),
-                        "regularMarketChangePercent": row["change_pct"],
+                        "regularMarketChangePercent": None
+                        if unverified_corporate_action(row, None, self.adjustment_warnings, key)
+                        else row["change_pct"],
+                        "data_version": row.get("data_epoch"),
+                        "forming": False,
+                        "candle_end": datetime.fromtimestamp(price["source_time"], UTC).isoformat(),
                         "source": price["source"],
                         "state": "stale",
                         "message": ("Gün sonu" if row["date"] == expected else "Eski kapanış")
@@ -850,12 +1096,17 @@ class BistArchive:
         return result
 
     def current(self, now):
+        if not self.permits("scan"):
+            return {}
         day = expected_session(now)
         result = {s: r for s, r in self.records.items() if r["date"] == day}
         for s, session in self.intraday.items():
             if session["date"] != day and not self.active(s, now):
                 continue
             daily = result.get(s, {"cells": {}, "short": {}})
+            if unverified_corporate_action(daily, session, self.adjustment_warnings, s):
+                result[s] = {**daily, "cells": {}, "indicators": {}, "change_pct": None}
+                continue
             fresh = {
                 p: point
                 for p, point in session["cells"].items()
@@ -871,6 +1122,8 @@ class BistArchive:
     def developing(self, symbols, periods, now):
         from application.services.rsi_tracker import WilderRsi
 
+        if not self.permits("scan"):
+            return {}
         result = {}
         for symbol in symbols:
             session = self.active(symbol, now)
@@ -899,7 +1152,7 @@ class BistArchive:
                         .replace(tzinfo=UTC)
                         .timestamp(),
                         "bar_end": session["end"],
-                        "received_at": session["received"],
+                        "received_at": session.get("received_complete", session["received"]),
                         "warmup_bars": bars + 1,
                         "warmup_short": bars + 1 < 100,
                     }
@@ -915,7 +1168,7 @@ class BistArchive:
 
     def enrich(self, snapshot):
         now = snapshot["observed_at"]
-        if not self.records:
+        if not self.records or not self.permits("scan"):
             return
         expected = expected_session(now)
         snapshot["archive_date"] = self.latest
@@ -942,13 +1195,13 @@ class BistArchive:
                 or saved["last_price"]["source_time"] >= row["last_price"]["source_time"]
             ):
                 row["last_price"] = saved["last_price"]
-                row["change_pct"] = saved["change_pct"]
+                row["change_pct"] = None if unverified else saved["change_pct"]
             if active:
                 value = active["today"]["close"]
                 row["last_price"] = {
                     "value": value,
                     "source_time": active["end"],
-                    "received_at": active["received"],
+                    "received_at": active.get("received_complete", active["received"]),
                     "kind": "closed",
                     "source": "bist_delayed",
                 }
@@ -964,8 +1217,11 @@ class BistArchive:
                     if point := session["cells"].get(p):
                         cell["last"] = {
                             **point,
-                            "current": point["date"] == expected
-                            or bool(active and point["date"] == active["date"]),
+                            "current": not unverified
+                            and (
+                                point["date"] == expected
+                                or bool(active and point["date"] == active["date"])
+                            ),
                         }
                     elif p in session["short"] and not cell.get("last"):
                         cell.update(
@@ -978,7 +1234,10 @@ class BistArchive:
                 if p not in DAILY_TIMEFRAMES and not cell.get("last"):
                     cell.update(status="unavailable", closed_source="bist_daily_only")
                 if point := saved["cells"].get(p):
-                    cell["last"] = {**point, "current": saved["date"] == expected}
+                    cell["last"] = {
+                        **point,
+                        "current": not unverified and saved["date"] == expected,
+                    }
                 elif p in saved["short"] and not cell.get("last"):
                     cell.update(
                         closed_status="insufficient",

@@ -86,6 +86,7 @@ def _closed_rsi(closed, now, prices=None, timeframe=None):
     cell = {
         "value": value,
         "bar_time": stamp,
+        "bar_end": end,
         "received_at": now,
         "kind": "closed",
         "warmup_bars": len(prices),
@@ -161,7 +162,9 @@ def _update_window(windows, key, closed, cutoff, limit):
 def _due(row, group, cutoff):
     current = {}
     for period, timeframe in group.items():
-        point = row.get("cells", {}).get(period) or row.get("insufficient", {}).get(period)
+        point = row.get("cells", {}).get(period)
+        if not point or point.get("kind") != "closed":
+            point = row.get("insufficient", {}).get(period)
         if point is None:
             current[period] = timeframe
         elif step := SHORT_SECONDS.get(period):
@@ -183,15 +186,22 @@ def _due(row, group, cutoff):
     return current
 
 
+def _completed(cache, symbol):
+    """Developing observations and closed checkpoints have independent lifetimes."""
+    return getattr(cache, "closed", {}).get(symbol) or cache.rows.get(symbol, {})
+
+
 def _ordered(symbols, group, cache):
     def age(symbol):
-        row = cache.rows.get(symbol, {})
-        return min(
-            (row.get("cells", {}).get(p) or row.get("insufficient", {}).get(p, {})).get(
-                "received_at", 0
-            )
-            for p in group
-        )
+        row = _completed(cache, symbol)
+
+        def received(period):
+            point = row.get("cells", {}).get(period)
+            if not point or point.get("kind") != "closed":
+                point = row.get("insufficient", {}).get(period, {})
+            return point.get("received_at", 0)
+
+        return min(map(received, group))
 
     return sorted(symbols, key=age)
 
@@ -205,7 +215,7 @@ def _schedule(symbols, cache, groups=None):
         (symbol, group)
         for group in regular
         for symbol in _ordered(symbols, group, cache)
-        if _due(cache.rows.get(symbol, {}), group, time() - CLOSE_GRACE)
+        if _due(_completed(cache, symbol), group, time() - CLOSE_GRACE)
     )
     urgent = deque()
     slot = None
@@ -218,7 +228,7 @@ def _schedule(symbols, cache, groups=None):
                 [
                     (s, g)
                     for s in _ordered(symbols, g, cache)
-                    if _due(cache.rows.get(s, {}), g, cutoff)
+                    if _due(_completed(cache, s), g, cutoff)
                 ]
                 for g in fast
             ]
@@ -233,13 +243,18 @@ def _schedule(symbols, cache, groups=None):
 
 async def warm_crypto_catalog(gateway, cache, publish):
     """Bound parallel groups behind the existing shared request budget."""
+    from infrastructure.providers.market_registry import market_providers
+
+    def authorized():
+        return market_providers.rights.allows(("binance",), "acquire", "store", "derive", "display")
+
     pending = {}
     windows = {}
     next_publish = monotonic() + PUBLISH_SECONDS
 
     async def flush():
         nonlocal next_publish
-        if pending:
+        if pending and authorized():
             await publish(pending)
             pending.clear()
         next_publish = monotonic() + PUBLISH_SECONDS
@@ -252,8 +267,8 @@ async def warm_crypto_catalog(gateway, cache, publish):
 
     async def prepare(symbol, group):
         cutoff = time() - CLOSE_GRACE
-        due = _due(cache.rows.get(symbol, {}), group, cutoff)
-        if not due:
+        due = _due(_completed(cache, symbol), group, cutoff)
+        if not due or not authorized():
             return
         limits = dict.fromkeys(due.values(), HISTORY_BARS + 1)
         for period, timeframe in due.items():
@@ -275,10 +290,12 @@ async def warm_crypto_catalog(gateway, cache, publish):
                         windows, (symbol, period), closed, cutoff, limits[timeframe]
                     )
                 point = _closed_rsi(closed, now, prices, timeframe=timeframe)
-                if prices is None and len(closed) < 15:
+                if point is None:
+                    bars = len(prices) if prices is not None else min(len(closed), HISTORY_BARS)
                     insufficient[period] = {
-                        "closed_bars": len(closed),
+                        "closed_bars": bars,
                         "received_at": now,
+                        **({"reason": "constant_series"} if bars >= 15 else {}),
                     }
                 if point is not None:
                     cells[period], quote = point
@@ -305,7 +322,7 @@ async def warm_crypto_catalog(gateway, cache, publish):
     try:
         # Give the user-facing startup and active alarm workers the first network turns.
         await asyncio.sleep(STARTUP_DELAY)
-        while True:
+        while authorized():
             try:
                 catalog = await gateway.symbol_catalog()
             except BinanceUnavailable:
@@ -315,6 +332,11 @@ async def warm_crypto_catalog(gateway, cache, publish):
             active = set(symbols)
             windows = {key: value for key, value in windows.items() if key[0] in active}
             for batch in batched(_schedule(symbols, cache, groups), concurrency):
+                if not authorized():
+                    return
+                if wait := getattr(gateway, "retry_in", 0):
+                    await flush()
+                    await asyncio.sleep(wait)
                 async with asyncio.TaskGroup() as tasks:
                     for symbol, group in batch:
                         tasks.create_task(prepare(symbol, group))

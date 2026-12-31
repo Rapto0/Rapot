@@ -18,6 +18,8 @@ from infrastructure.providers.bist_intraday_archive import aggregate
 
 class ClosedBistReplay:
     def __init__(self, archive, symbol, now):
+        if hasattr(archive, "permits") and not archive.permits("scan"):
+            raise ValueError("BIST gösterim ve hesap izni bekleniyor.")
         self.daily = [
             row for row in archive.daily(symbol) if _close_timestamp(_day(row["time"])) + 900 <= now
         ]

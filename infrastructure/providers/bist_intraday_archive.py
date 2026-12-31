@@ -14,12 +14,18 @@ import tempfile
 import time
 import zlib
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
 
 from infrastructure.providers.bist_daily import last_day_for_history
-from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
+from infrastructure.providers.exchange_calendar import (
+    ISTANBUL,
+    bist_regular_end,
+    bist_slot,
+    session_calendar,
+)
 
 ARCHIVE = "bist_intraday_archive"
 URL = "https://raw.githubusercontent.com/altuguven-lab/bist-veri/main/data/arsiv/intraday15"
@@ -47,8 +53,8 @@ def _parse(data, day, symbols):
         or len(obj["veri"]) > 150
     ):
         raise ValueError("Unexpected intraday metadata")
-    count = 12 if session_calendar.day_type("BIST", day) == "half" else 32
     opening = datetime(day.year, day.month, day.day, 10, tzinfo=ISTANBUL)
+    count = (bist_regular_end(day) - opening) // timedelta(minutes=15)
     slots = {}
     for i in range(count):
         dt = opening + timedelta(minutes=15 * i)
@@ -190,20 +196,28 @@ def aggregate(rows, period: str, *, observations_only=False) -> list[dict]:
         stamp = row[0]
         start = datetime.fromisoformat(stamp).astimezone(ISTANBUL)
         minute = (start.hour - 10) * 60 + start.minute
-        if not 0 <= minute < 480 or minute % 15 or start.second or start.microsecond:
+        if not bist_slot(start):
             continue
         bucket = start - timedelta(minutes=minute % (15 * n))
         buckets.setdefault(bucket, []).append(row)
     for bucket, group in buckets.items():
         # Inputs are validated and ordered. Never create a bar in an empty bucket.
-        complete = len(group) == n and all(
+        expected = min(n, (bist_regular_end(bucket.date()) - bucket) // timedelta(minutes=15))
+        contiguous = len(group) == expected and all(
             datetime.fromisoformat(row[0]) == bucket + timedelta(minutes=15 * i)
             for i, row in enumerate(group)
         )
+        complete = contiguous and expected == n
         if complete or observations_only:
             bars.append(
                 {
-                    **({} if complete else {"incomplete": True}),
+                    **(
+                        {}
+                        if complete
+                        else {"scheduled_short": True}
+                        if contiguous
+                        else {"incomplete": True}
+                    ),
                     "time": group[0][0]
                     if complete
                     else bucket.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -219,23 +233,53 @@ def aggregate(rows, period: str, *, observations_only=False) -> list[dict]:
     return bars
 
 
+@lru_cache(maxsize=1024)
+def _slot(stamp):
+    start = datetime.fromisoformat(stamp).astimezone(ISTANBUL)
+    if not bist_slot(start):
+        return None
+    return start, (start.hour - 10) * 4 + start.minute // 15
+
+
+def _completed_closes(rows):
+    """Build only RSI inputs. A missing or duplicate slot invalidates its group."""
+    days = {}
+    for row in rows:
+        location = _slot(row[0])
+        if location is None:
+            continue
+        start, index = location
+        day = start.date()
+        if day not in days:
+            days[day] = [None] * 32
+        slots = days[day]
+        slots[index] = (start, row[4]) if slots[index] is None else False
+    for period, width in PERIODS.items():
+        prices = []
+        last = None
+        for slots in days.values():
+            for offset in range(0, 32, width):
+                if all(slots[offset : offset + width]):
+                    last = slots[offset][0]
+                    prices.append(slots[offset + width - 1][1])
+        yield period, width, prices, last
+
+
 def project_intraday(rows: list, received: float) -> tuple[dict, dict]:
     from application.services.rsi_tracker import HISTORY_BARS, WilderRsi
 
     cells, short = {}, {}
-    for period, width in PERIODS.items():
-        bars = aggregate(rows, period)
-        if len(bars) < 15:
-            short[period] = len(bars)
+    for period, width, prices, dt in _completed_closes(rows):
+        if len(prices) < 15:
+            short[period] = len(prices)
             continue
-        prices = [b["close"] for b in bars[-HISTORY_BARS:]]
+        prices = prices[-HISTORY_BARS:]
         state = WilderRsi(prices[0])
         for price in prices[1:-1]:
             state = state.add(price)
         value = state.value(prices[-1])
         if value is None:
             continue
-        dt = datetime.fromisoformat(bars[-1]["time"])
         cells[period] = {
             "kind": "closed",
             "warmup_bars": len(prices),
@@ -244,7 +288,10 @@ def project_intraday(rows: list, received: float) -> tuple[dict, dict]:
             "received_at": received,
             "value": value,
             "bar_time": dt.timestamp(),
-            "bar_end": dt.timestamp() + 900 * width,
+            "bar_end": min(
+                dt.timestamp() + 900 * width,
+                bist_regular_end(dt.astimezone(ISTANBUL).date()).timestamp(),
+            ),
             "date": dt.astimezone(ISTANBUL).date().isoformat(),
         }
     return cells, short

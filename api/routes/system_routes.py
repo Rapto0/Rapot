@@ -52,16 +52,19 @@ def _resources(proc=Path("/proc")):
 @limiter.limit("30/minute")
 def telemetry(request: Request) -> dict:
     from infrastructure.binance_market_gateway import market_gateway
+    from infrastructure.market_metrics import market_metrics
 
     stream = market_gateway.stream
     archive = getattr(request.app.state, "bist_archive", None)
     now = time.time()
     sessions = archive.intraday if archive else {}
     daily = archive.records if archive else {}
+    waiting_rights = archive is not None and not archive.permits("display")
     active = [r for s, r in sessions.items() if archive.active(s, now)]
     end = max((r["end"] for r in active), default=None)
     return {
         **_resources(),
+        "market_metrics": market_metrics(),
         "cache_entries": stream.ticker_count + len(daily) + len(sessions),
         "providers": [
             market_gateway.diagnostics(),
@@ -72,14 +75,24 @@ def telemetry(request: Request) -> dict:
             },
             {
                 "name": "BIST gün içi",
-                "status": "Gecikmeli" if active else "Seans arşivi" if sessions else "Bekliyor",
+                "status": "Kullanım izni bekleniyor"
+                if waiting_rights
+                else "Gecikmeli"
+                if active
+                else "Seans arşivi"
+                if sessions
+                else "Bekliyor",
                 "quota": f"{len(active)} sembol · son mum {int((now - end) / 60)} dk önce"
                 if end
                 else f"{len(sessions)} kayıt",
             },
             {
                 "name": "BIST kapanış",
-                "status": str(archive.latest) if daily else "Bekliyor",
+                "status": "Kullanım izni bekleniyor"
+                if waiting_rights
+                else str(archive.latest)
+                if daily
+                else "Bekliyor",
                 "quota": f"{len(daily)} kayıt",
             },
         ],

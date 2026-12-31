@@ -4,7 +4,8 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { MoveUpRight } from "lucide-react"
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts"
 import { useBinanceTickerFeed } from "@/lib/hooks/use-binance-ticker"
-import { candleOpen, chartBarEnd, mergeCandleHistory, withChartPrice } from "@/lib/chart-candle-data"
+import { candleOpen, chartBarEnd, chartMetadata, mergeCandleHistory, withChartPrice } from "@/lib/chart-candle-data"
+import { marketDataLabel } from "@/lib/market-data-label"
 import { candleAtCursor, type ChartCursorSync } from "@/lib/chart-comparison"
 import { paintPriceBars, type PriceBar } from "@/lib/chart-price-series"
 import { chartTimeZone, createChartTimeFormatters } from "@/lib/chart-time"
@@ -15,6 +16,7 @@ import { BIST_ALLOWED_TIMEFRAMES, chartColors, formatTime, normalizeHorzTimeToUn
 
 export interface ComparisonInstrument { symbol: string; market: MarketType }
 export interface ChartComparisonPanelProps {
+    bistLegacyEnabled?: boolean
     panel: number
     instrument: ComparisonInstrument
     linked: boolean
@@ -74,11 +76,11 @@ function ComparisonSymbolForm({ panel, instrument, catalogs, onChange }: {
 }
 
 export function ChartComparisonPanel({
-    panel, instrument, linked, timeframe, onInstrumentChange, onTimeframeChange, onPromote, catalogs, session, cursor, heightClass,
+    panel, instrument, linked, timeframe, onInstrumentChange, onTimeframeChange, onPromote, catalogs, session, cursor, heightClass, bistLegacyEnabled,
 }: ChartComparisonPanelProps) {
     const { symbol, market } = instrument
     const { history, bistStatus, historySupported, scope } = useChartCandles(
-        symbol, market, timeframe, session !== null, session?.username, session?.expiresAt, false, COMPARISON_LIMIT,
+        symbol, market, timeframe, session !== null, session?.username, session?.expiresAt, bistLegacyEnabled, COMPARISON_LIMIT,
     )
     const feed = useBinanceTickerFeed(market === "Kripto" && historySupported ? [symbol] : [], { paused: !session })
     const stamp = market === "Kripto" && feed.status === "connected" && feed.liveBySymbol[symbol] ? feed.sourceTimeBySymbol[symbol] : undefined
@@ -89,10 +91,12 @@ export function ChartComparisonPanel({
     const [chartFailed, setChartFailed] = useState(false)
     const timeZone = chartTimeZone(market)
     const formatters = useMemo(() => createChartTimeFormatters(timeZone), [timeZone])
-    const bars = useMemo<ComparisonBar[]>(() => historySupported && history.data
-        ? withChartPrice(mergeCandleHistory([], history.data.candles), timeframe, stamp, price).map(({ time, open, high, low, close }) => ({
+    const candles = useMemo(() => historySupported && history.data
+        ? withChartPrice(mergeCandleHistory([], history.data.candles), timeframe, stamp, price)
+        : [], [historySupported, history.data, timeframe, stamp, price])
+    const bars = useMemo<ComparisonBar[]>(() => candles.map(({ time, open, high, low, close }) => ({
             time: formatTime(time) as Time, openAt: candleOpen(time) / 1000, open, high, low, close,
-        })) : EMPTY_BARS, [historySupported, history.data, timeframe, stamp, price])
+        })), [candles])
 
     useEffect(() => {
         const container = containerRef.current
@@ -160,7 +164,9 @@ export function ChartComparisonPanel({
     }, [bars, cursor, panel, scope, timeframe, view])
 
     const lastBar = bars.at(-1)
-    const currentQuote = lastBar && stamp && price && stamp >= lastBar.openAt * 1000 && stamp < chartBarEnd(lastBar.openAt * 1000, timeframe)
+    const currentQuote = lastBar && stamp && price && candles.at(-1)?.forming && stamp >= lastBar.openAt * 1000 && stamp < chartBarEnd(lastBar.openAt * 1000, timeframe)
+    const metadata = chartMetadata(history.data, candles.at(-1), currentQuote ? stamp : undefined,
+        currentQuote ? feed.receivedAtBySymbol[symbol] : undefined)
     const status = !session ? "Grafik için yönetici oturumu açın."
         : chartFailed ? "Grafik bileşeni yüklenemedi."
         : market === "BIST" ? history.data?.session_end ? "BIST · En az 15 dk gecikmeli"
@@ -201,6 +207,7 @@ export function ChartComparisonPanel({
             </div>
             <div className="flex flex-wrap justify-between gap-1 border-t border-border/30 px-2 py-1.5 text-xs text-muted-foreground">
                 <span>{status}</span>
+                {metadata && <span className="basis-full break-words">{marketDataLabel(metadata)}</span>}
                 {lastBar && <span className="mono-numbers">{lastBar.close.toLocaleString("tr-TR", { maximumFractionDigits: 6 })} {market === "BIST" ? "TRY" : "USDT"} · {bars.length} mum</span>}
             </div>
         </section>

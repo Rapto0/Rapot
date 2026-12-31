@@ -312,6 +312,31 @@ def queued_event():
     return rule
 
 
+def test_bist_delivery_rights_skip_before_claim_without_blocking_crypto(alarm_clock, monkeypatch):
+    from infrastructure.providers.market_registry import market_providers
+
+    bist = {"market_type": "BIST", "symbol": "THYAO"}
+    rule = service.save_rule("admin", payload(symbols=[bist], timeframe="1d", notify_telegram=True))
+    repository.record_evaluation(rule, bist, evaluation())
+    event_id = service.list_events("admin")[0]["id"]
+    queued_event()
+    sender = AsyncMock()
+    monkeypatch.setattr(service, "telegram_configured", lambda: True)
+    monkeypatch.setattr(service, "send_telegram_message", sender)
+    permitted = False
+    monkeypatch.setattr(market_providers.bist_archive, "permits", lambda purpose: permitted)
+    assert asyncio.run(service.deliver_pending_notifications(max_deliveries=1)) == 1
+    assert "BTCUSDT" in sender.call_args.args[0]
+    assert repository.claim_delivery(event_id, allow_bist=False) is None
+    # Permission restoration can claim immediately. No denied lease or retry
+    # was consumed and the original event id remains unchanged.
+    permitted = True
+    assert asyncio.run(service.deliver_pending_notifications()) == 1
+    assert f"#{event_id}" in sender.call_args.args[0]
+    assert "THYAO" in sender.call_args.args[0]
+    assert all(event["delivery_status"] == "sent" for event in service.list_events("admin"))
+
+
 def test_delivery_retry_is_durable_bounded_and_sanitized(alarm_clock, monkeypatch):
     queued_event()
     sender = AsyncMock(side_effect=RuntimeError("https://api.telegram.org/botSECRET/sendMessage"))

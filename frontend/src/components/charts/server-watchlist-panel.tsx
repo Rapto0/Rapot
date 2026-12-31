@@ -1,5 +1,6 @@
 "use client"
 
+import { marketDataLabel, marketTime } from "@/lib/market-data-label"
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -190,15 +191,19 @@ export function ServerWatchlistPanel({symbol, market, onSelect, onLocal, catalog
                 const pct = isBist ? q?.change : tick?.change
                 const diff = isBist ? absoluteChange(price,pct) : tick?.priceChange ?? absoluteChange(price,pct)
                 const received = crypto.receivedAtBySymbol[row.symbol]
-                const stale = isBist ? refreshFailed || q?.message !== latest?.message || !q?.message || q.message.startsWith("Eski") || (q.state !== "ok" && !["bist_archive","bist_delayed"].includes(q.source ?? ""))
-                    : crypto.status !== "connected" || !crypto.liveBySymbol?.[row.symbol] || !received || now - received > 60_000
+                const sourceTime = crypto.sourceTimeBySymbol?.[row.symbol]
+                const stamp = marketTime(isBist ? q?.provider_time ?? q?.candle_end : sourceTime)
+                const stale = isBist ? refreshFailed || !q?.source || !stamp || q?.message !== latest?.message || !q?.message || q.message.startsWith("Eski") || (q.state !== "ok" && !["bist_archive","bist_delayed"].includes(q.source))
+                    : crypto.status !== "connected" || !crypto.liveBySymbol?.[row.symbol] || !received || !sourceTime || now - received >= 60_000 || now - sourceTime >= 60_000
                 const label = isBist ? q?.message || "Veri bekleniyor" : stale ? "Binance · Son kayıt" : "Binance · USDT"
                 const active = symbol === row.symbol && market === row.market_type
                 const hue = (row.symbol.charCodeAt(0) + row.symbol.charCodeAt(row.symbol.length-1)) % colors.length
                 const code = isBist ? row.symbol : row.symbol.replace(/USDT$/, "")
-                const title = [row.symbol, row.market_type, row.symbol === "DMLKT" && "Gayrimenkul sertifikası", label, q?.provider_time, numberLabel(price), numberLabel(diff,true), numberLabel(pct,true,true)].filter(v => v !== false && v != null).join(" · ")
+                const detail = isBist ? marketDataLabel(q ?? {}, q?.forming != null)
+                    : [stamp, received && "Alım " + marketTime(received)].filter(Boolean).join(" · ")
+                const title = [row.symbol, row.market_type, row.symbol === "DMLKT" && "Gayrimenkul sertifikası", label, detail, numberLabel(price), numberLabel(diff,true), numberLabel(pct,true,true)].filter(v => v !== false && v != null).join(" · ")
                 return <button type="button" key={memberId(row)} onClick={() => onSelect(row.symbol,row.market_type)} aria-pressed={active} title={title}
-                    className={cn(grid,"h-[35px] w-full border-b border-border/70 text-right text-[12px] font-medium tabular-nums hover:bg-raised 2xl:text-[13px]",active && "bg-brand/15 shadow-[inset_2px_0_0_var(--brand)]")}>
+                    className={cn(grid,"min-h-[47px] w-full border-b border-border/70 py-1 text-right text-[12px] font-medium tabular-nums hover:bg-raised 2xl:text-[13px]",active && "bg-brand/15 shadow-[inset_2px_0_0_var(--brand)]")}>
                     <span className="flex min-w-0 items-center gap-1.5 text-left">
                         <span className={cn("relative grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-bold",colors[hue])} aria-hidden>{code.slice(0,1)}
                             {stale && <span className="absolute -right-0.5 top-0 size-1.5 rounded-full bg-amber-400" />}</span>
@@ -207,6 +212,10 @@ export function ServerWatchlistPanel({symbol, market, onSelect, onLocal, catalog
                     <span className="truncate">{numberLabel(price)}</span>
                     <span className={cn("truncate",color(diff))}>{numberLabel(diff,true)}</span>
                     <span className={cn("truncate",color(pct))}>{numberLabel(pct,true,true)}</span>
+                    <span className={cn("col-span-full truncate text-left text-[10px]", stale ? "text-warning" : "text-muted-foreground")}>
+                        {isBist ? "Günlük" : "24 saat"} · {stamp ?? "Veri zamanı bilinmiyor"}
+                        {isBist && q?.forming != null && (q.forming ? " · Oluşan" : " · Kapalı")}
+                    </span>
                 </button>
             })}
         </div>

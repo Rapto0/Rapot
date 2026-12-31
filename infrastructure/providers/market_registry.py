@@ -4,6 +4,7 @@ from infrastructure.providers.bist_archive import FAST_PERIODS, BistArchive
 from infrastructure.providers.bist_cached_history import CachedBistHistory
 from infrastructure.providers.eodhd import EodhdBistHistory
 from infrastructure.providers.finnhub_calendar import FinnhubCalendar
+from infrastructure.providers.market_rights import MarketRights
 from infrastructure.providers.twelve_data import TwelveDataBistHistory
 from settings import settings
 
@@ -39,11 +40,15 @@ class MarketProviderRegistry:
         self.crypto_history: CandleHistoryPort = market_gateway
         self.crypto_quotes: QuoteStreamPort = market_gateway
         self.bist_cache = CachedBistHistory(config.cache_database_path)
-        self.bist_archive = BistArchive(config.cache_database_path)
+        self.rights = MarketRights(
+            getattr(config, "market_data_rights", ""),
+            synthetic=getattr(config, "app_env", None) == "test",
+        )
+        self.bist_archive = BistArchive(config.cache_database_path, rights=self.rights)
         self.bist_history = None
-        if config.twelvedata_api_key:
+        if config.twelvedata_api_key and self.rights.allows(("twelvedata",), "acquire", "display"):
             self.bist_history = TwelveDataBistHistory(config.twelvedata_api_key)
-        elif config.eodhd_api_key:
+        elif config.eodhd_api_key and self.rights.allows(("eodhd",), "acquire", "display"):
             self.bist_history = EodhdBistHistory(config.eodhd_api_key)
         self.economic_feed = (
             FinnhubCalendar(config.finnhub_api_key) if config.finnhub_api_key else None

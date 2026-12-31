@@ -28,10 +28,12 @@ function load(path, imports = {}, globals = {}) {
 }
 
 const feed = load('../src/lib/market-feed.ts');
+const labels = load('../src/lib/market-data-label.ts');
 
 test('shared market status returns guests to the current page after login', () => {
   let pathname = '/scanner', allowed = false;
   const { MarketDataStatus } = load('../src/components/market-data-status.tsx', {
+    '@/lib/market-data-label': labels,
     'react/jsx-runtime': jsxRuntime,
     'next/link': { default: props => React.createElement('a', props) },
     'next/navigation': { usePathname: () => pathname },
@@ -44,6 +46,15 @@ test('shared market status returns guests to the current page after login', () =
   }
   allowed = true;
   assert.match(renderToStaticMarkup(React.createElement(MarketDataStatus)), /BIST canlı veri kaynağı yapılandırılmadı/);
+  const metadata = feed.normalizeMarketQuotes([{ symbol: 'DOAS.IS', regularMarketPrice: 125,
+    provider_time: '2026-12-30T10:14:08Z', received_at: '2026-12-30T10:30:11Z',
+    candle_end: '2026-12-30T10:15:00Z', source: 'bist_delayed', data_version: 'trial-45',
+    forming: true, incomplete_count: 2, warmup_reason: 'İlk değer bekleniyor' }], ['DOAS.IS'])['DOAS.IS'];
+  const compact = renderToStaticMarkup(React.createElement(MarketDataStatus, { metadata, compact: true }));
+  for (const term of ['bist_delayed','13:14:08','13:30:11','13:15:00','trial-45','Oluşan mum','2 eksik','İlk değer bekleniyor']) assert.ok(compact.includes(term), term);
+  assert.match(labels.marketDataLabel({}), /Kaynak bilinmiyor.*Kapanış teyitsiz.*Sürüm bilinmiyor/);
+  assert.equal(labels.marketTime('2026-12-30'), '2026-12-30');
+  assert.equal(labels.marketTime('2026-12-30T12:30:00'), null);
 });
 
 test('private market access is restricted to active admins and cache keys follow the session', () => {
@@ -247,7 +258,11 @@ test('BIST display schedule distinguishes weekends, official holidays, half days
   const label = value => sessionCalendar.bistSessionLabel(Date.parse(value));
   assert.match(label('2026-11-28T08:00:00Z'), /Hafta sonu/);
   assert.match(label('2026-10-29T08:00:00Z'), /Resmî tatil/);
-  assert.match(label('2026-10-28T09:59:00Z'), /Yarım gün/);
+  assert.match(label('2026-10-28T09:29:59Z'), /Yarım gün/);
+  assert.match(label('2026-10-28T09:30:00Z'), /Kapanış işlemleri/);
+  assert.match(label('2026-10-28T09:40:00Z'), /kapalı/);
+  assert.match(label('2027-03-08T09:59:00Z'), /kapalı/);
+  assert.match(label('2027-05-15T08:00:00Z'), /Hafta sonu/);
   assert.match(label('2026-10-28T10:00:00Z'), /kapalı/);
   assert.match(label('2026-11-30T06:39:00Z'), /kapalı/);
   assert.match(label('2026-11-30T06:40:00Z'), /Planlı seans/);

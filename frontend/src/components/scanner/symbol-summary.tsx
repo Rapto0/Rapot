@@ -55,7 +55,7 @@ const action = "inline-flex min-h-10 items-center justify-center rounded border 
 // One additional server view per browser document, reused across every summary.
 let summaryView = ""
 
-export function SymbolSummary({ symbol, market, onDismiss }: { symbol: string; market: TrackerMarket; onDismiss: () => void }) {
+export function SymbolSummary({ symbol, market, onDismiss, mode }: { symbol: string; market: TrackerMarket; onDismiss: () => void; mode?: "closed" | "developing" }) {
     const dialog = useRef<HTMLDialogElement>(null)
     const { allowed, sessionKey } = usePrivateMarket()
     const client = useQueryClient()
@@ -72,8 +72,8 @@ export function SymbolSummary({ symbol, market, onDismiss }: { symbol: string; m
         enabled: allowed && supported, retry: false, staleTime: 30_000, refetchInterval: 60_000,
     })
     const snapshot = useQuery({
-        queryKey: ["scanner-summary", sessionKey, market, symbol],
-        queryFn: ({signal}) => fetchRsiSnapshot(summaryView ||= window.crypto.randomUUID(), market, [symbol], [...ALL_RSI_COLUMNS], signal),
+        queryKey: ["scanner-summary", sessionKey, market, symbol, mode],
+        queryFn: ({signal}) => fetchRsiSnapshot(summaryView ||= window.crypto.randomUUID(), market, [symbol], [...ALL_RSI_COLUMNS], signal, undefined, mode),
         enabled: allowed, retry: false, refetchInterval: market === "Kripto" ? 15_000 : 60_000,
     })
     const lists = useQuery({
@@ -114,17 +114,20 @@ export function SymbolSummary({ symbol, market, onDismiss }: { symbol: string; m
             </div>
             {supported && <section aria-label="Günlük mum grafiği" className="rounded border border-border bg-base p-3">
                 <div className="flex justify-between"><strong>1G</strong><span className="text-muted-foreground">{candles[0]?.time.slice(0,10)} · {candles.at(-1)?.time.slice(0,10)} {chart.data?.forming && "· Açık mum"}</span></div>
+                {chart.data && <p className="text-muted-foreground">{[chart.data.source ?? "Kaynak bilinmiyor", chart.data.data_version && `sürüm ${chart.data.data_version}`, chart.data.candle_end && `mum sonu ${chart.data.candle_end}`].filter(Boolean).join(" · ")}</p>}
                 {chart.isPending ? <p className="py-6">Mumlar yükleniyor…</p> : chart.isError ? <p className="py-4">Grafik alınamadı.</p> : <MiniCandles candles={candles}/>}
             </section>}
             <section>
                 <h3 className="mb-2 font-semibold">RSI (14) · 16 zaman dilimi</h3>
+                {snapshot.data?.observed_at && <p className="mb-2 text-muted-foreground">Özet kesiti {rsiSourceTime(snapshot.data.observed_at)} TSİ</p>}
                 {snapshot.isError && <p role="alert" className="text-loss">RSI yenilenemedi.</p>}
                 <dl className="grid grid-cols-2 gap-1.5">
                     {RSI_TIMEFRAMES.map(item => {
                         const cell = row?.cells[item.id], value = rsiDisplayValue(cell)
                         const stamp = cell?.last?.bar_end ?? cell?.last?.bar_time ?? cell?.bar_time
                         const status = rsiDisplayStatus(cell, snapshot.isError || !trackerQuoteFresh(row?.source_time, snapshot.data?.observed_at ?? 0))
-                        return <div key={item.id} className="grid grid-cols-2 rounded bg-raised px-2.5 py-1.5" title={stamp ? rsiSourceTime(stamp) + " TSİ" : undefined}>
+                        const point = cell?.last ?? cell
+                        return <div key={item.id} className="grid grid-cols-2 rounded bg-raised px-2.5 py-1.5" title={[point?.source ?? cell?.closed_source ?? snapshot.data?.source, stamp && `${rsiSourceTime(stamp)} TSİ`, point?.warmup_bars && `${point.warmup_bars} mum`].filter(Boolean).join(" · ")}>
                             <dt>{item.label}</dt>
                             <dd className={"text-right font-mono " + (value == null ? "text-muted-foreground" : value <= 30 ? "text-profit" : value >= 70 ? "text-loss" : "")}>{value?.toFixed(2).replace(".",",") ?? "—"}</dd>
                             <dd className="col-span-2 text-[10px] text-muted-foreground">{status}</dd>

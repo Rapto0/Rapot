@@ -36,6 +36,7 @@ class _Seed:
     window_extremes: tuple[tuple[float, float], ...] = ()
     streak_gain: float | None = None
     streak_loss: float | None = None
+    first_sample: bool = False
     reason: str | None = None
 
 
@@ -128,6 +129,7 @@ def _compile_seed(family, bars, length, momentum=1, smooth_a=1, smooth_b=1):
             loss=loss,
             streak_gain=streak_gain,
             streak_loss=streak_loss,
+            first_sample=len(closed) == length - 1,
             reason=None if gain is not None and loss is not None else "insufficient_native_history",
         )
     if family == "smi":
@@ -160,6 +162,7 @@ def _compile_seed(family, bars, length, momentum=1, smooth_a=1, smooth_b=1):
         gain=gain,
         loss=loss,
         momentum_closes=tuple(bar.close for bar in closed[-momentum:]) if family == "rmi" else (),
+        first_sample=len(closed) - momentum == length - 1,
         reason=None
         if reference_index >= 0 and gain is not None and loss is not None
         else "insufficient_native_history",
@@ -227,6 +230,7 @@ def _advance_seed(seed, closed, current):
         gain=gain,
         loss=loss,
         momentum_closes=closes,
+        first_sample=False,
         streak_gain=streak_gain,
         streak_loss=streak_loss,
     ), pine_rsi(streak_gain, streak_loss)
@@ -495,6 +499,10 @@ class LiveEvaluator:
                     field: value,
                     "ready": value is not None,
                     "reason": reason,
+                    "seed_policy": "wilder-live-v1",
+                    "warmup_reason": "open_completes_first_seed"
+                    if row.seed and row.seed.first_sample and value is not None
+                    else reason,
                     "observed_at": as_of,
                     "native_time": native_bucket.time if native_bucket is not None else None,
                     "native_end": native_bucket.end if native_bucket is not None else None,
@@ -558,6 +566,16 @@ class LiveEvaluator:
                 public.update(
                     buy_vote=buy_vote,
                     sell_vote=sell_vote,
+                    vote_reason=public["reason"]
+                    or (
+                        "both_thresholds"
+                        if buy_vote and sell_vote
+                        else "buy_threshold"
+                        if buy_vote
+                        else "sell_threshold"
+                        if sell_vote
+                        else "between_thresholds"
+                    ),
                     buy_threshold=self.inputs[f"dipThr{slot}"],
                     sell_threshold=self.inputs[f"topThr{slot}"],
                 )

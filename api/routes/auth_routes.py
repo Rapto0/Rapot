@@ -200,6 +200,8 @@ async def get_session_status(request: Request, response: Response):
 
 @router.post("/auth/logout", response_model=LogoutResponse)
 async def logout(request: Request, response: Response):
+    from api.snapshot_pages import scanner_pages, session_key
+
     if (
         _extract_bearer(request) is None
         and request.cookies.get(SESSION_COOKIE_NAME)
@@ -212,6 +214,7 @@ async def logout(request: Request, response: Response):
             status_code=403,
             detail="CSRF doğrulaması başarısız.",
         )
+    scanner_pages.clear(session_key(request))
     _clear_session_cookies(response, request)
     return LogoutResponse(logged_out=True)
 

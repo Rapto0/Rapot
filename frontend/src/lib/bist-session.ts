@@ -3,7 +3,7 @@ import exchangeDays from "./exchange-days.json"
 type Exchange = keyof typeof exchangeDays
 type YearDays = { closed: string[]; half: string[] }
 const hours = {
-    BIST: ["Europe/Istanbul", 580, 1090, 780],
+    BIST: ["Europe/Istanbul", 580, 1090, 760],
     NYSE: ["America/New_York", 570, 960, 780],
     LSE: ["Europe/London", 480, 990, 750],
     TSE: ["Asia/Tokyo", 540, 930, 930],
@@ -29,6 +29,8 @@ export function exchangeSessionLabel(exchange: Exchange, now: number): string {
     const minutes = Number(hour) * 60 + Number(minute)
     if (exchange === "TSE" && minutes >= 690 && minutes < 750) return "Seans arası · Öğle molası"
     if (minutes < opens || minutes >= (halfDay ? earlyClose : closes)) return "Seans kapalı · Planlanan saatler dışında"
+    if (exchange === "BIST" && minutes >= (halfDay ? 750 : 1080)) return "Planlı seans · Kapanış işlemleri"
+    if (exchange === "BIST" && minutes < 600) return "Planlı seans · Açılış işlemleri"
     return halfDay ? "Planlı seans · Yarım gün" : "Planlı seans saatleri"
 }
 

@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { load, hooks, nodes, text, primitives } from './view-harness.mjs';
 const admin = { user: { username: 'admin', is_admin: true, disabled: false }, expiresAt: 123 };
 const aiContext = load('../src/lib/ai-analysis-context.ts');
+const labels = load('../src/lib/market-data-label.ts');
 const trackerContext = load('../src/lib/rsi-tracker.ts');
 const research = load('../src/lib/research-templates.ts', {
   '@/lib/ai-analysis-context': aiContext, '@/lib/rsi-tracker': trackerContext,
@@ -104,6 +105,7 @@ test('dashboard keeps previous list rows on refresh failure but clearly marks th
 function aiHarness(respond = async () => ({ inspection: { timeframes: [] }, structured_analysis: { error_code: 'generation_error' } }), options = {}) {
   const state = hooks(), calls = [], reads = [];
   const component = load('../src/components/ai/ai-terminal.tsx', { ...primitives, react: state.react, 'lucide-react': icons,
+    '@/lib/market-data-label': labels,
     '@/lib/ai-analysis-context': aiContext,
     '@/lib/api/client': {
       fetchAIAnalysis: async (params, signal) => { calls.push(params); return respond(signal); },
@@ -145,6 +147,7 @@ test('cancelling manual AI aborts the browser request and ignores its late model
 
 test('manual AI guest page does not mount private query or calculation components', () => {
   const component = load('../src/components/ai/ai-terminal.tsx', { ...primitives, react: React, 'lucide-react': icons,
+    '@/lib/market-data-label': labels,
     '@/lib/ai-analysis-context': aiContext,
     '@/lib/api/core': { ApiError: class ApiError extends Error {} },
     '@/lib/api/client': {}, '@/lib/hooks/use-analyses': { useRecentAnalyses() { throw Error('private query mounted'); } },
@@ -204,6 +207,7 @@ test('manual analysis history is session scoped and excludes legacy linked signa
 test('standalone COMBO/HUNTER inspection remains explicit and uses its current calculation endpoint', async () => {
   const state = hooks(), calls = [];
   const inspector = load('../src/components/indicators/strategy-inspector-panel.tsx', { ...primitives,
+    '@/lib/market-data-label': labels,
     react: state.react, 'lucide-react': icons,
     '@/lib/ai-analysis-context': aiContext,
     '@/lib/api/client': { fetchStrategyInspector: async params => { calls.push(params); return { timeframes: [], indicator_order: [], indicator_labels: {} }; } },

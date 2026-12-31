@@ -89,7 +89,7 @@ export interface ApiHealth {
     timestamp: string;
 }
 
-export interface ApiStrategyInspectorTimeframe {
+export interface ApiStrategyInspectorTimeframe extends MarketSourceMetadata {
     code: string;
     label: string;
     available: boolean;
@@ -163,6 +163,11 @@ export interface Candle {
     low: number;
     close: number;
     volume: number | null;
+    last_base_open_ms?: number | null;
+    last_base_volume?: number | null;
+    last_base_closed?: boolean;
+    volume_pending?: boolean;
+    forming?: boolean;
 }
 
 export interface VolumeQuality {
@@ -177,14 +182,17 @@ export interface MarketSourceMetadata {
     source?: string | null;
     provider_time?: string | null;
     received_at?: string | null;
+    data_version?: string | null;
+    candle_end?: string | null;
+    warmup_reason?: string | null;
+    forming?: boolean | null;
+    incomplete_count?: number | null;
     state?: 'ok' | 'waiting' | 'stale' | 'error' | 'auth_required' | 'unsupported';
     realtime_verified?: boolean;
     message?: string | null;
 }
 
 export interface CandlesResponse extends MarketSourceMetadata {
-    forming?: boolean;
-    incomplete_count?: number;
     last_session?: string | null;
     csv_through?: string | null;
     session_end?: number | null;

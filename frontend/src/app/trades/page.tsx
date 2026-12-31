@@ -106,12 +106,16 @@ export default function TradesPage() {
 
   function exportTrades() {
     const lines = [["Sembol", "Piyasa", "Yön", "Durum", "Para birimi", "Giriş", "Son fiyat",
-      "Miktar", "Gerçekleşmiş PnL", "Gerçekleşmemiş PnL", "Tarih"].map(csvCell).join(",")]
+      "Miktar", "Gerçekleşmiş PnL", "Gerçekleşmemiş PnL", "Tarih", "Fiyat kaynağı", "Fiyat zamanı (UTC)",
+      "Alım zamanı (UTC)", "Değerleme durumu"].map(csvCell).join(",")]
     for (const trade of shown) {
       const quote = trade.status === "OPEN" && trade.pricingSymbol ? readTradeQuote(crypto, trade.pricingSymbol, now) : null
       const value = isError ? null : valueOpenTrade(trade, quote)
       lines.push([trade.symbol, trade.marketType, trade.direction, trade.status, trade.currency, trade.entryPrice,
-        quote?.price ?? trade.currentPrice, trade.quantity, trade.pnl, value?.amount, trade.createdAt].map(csvCell).join(","))
+        quote?.price ?? trade.currentPrice, trade.quantity, trade.pnl, value?.amount, trade.createdAt,
+        quote ? "Binance" : "", quote?.sourceAt ? new Date(quote.sourceAt).toISOString() : "",
+        quote ? new Date(quote.receivedAt).toISOString() : "",
+        trade.status !== "OPEN" ? "İşlem arşivi" : value ? "Değerlendirildi" : "Değerlendirilmedi"].map(csvCell).join(","))
     }
     const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }))
     const link = document.createElement("a")
@@ -186,6 +190,10 @@ export default function TradesPage() {
             </dl>
             {current && <p className="text-xs text-muted-foreground">
               {current.positions === 0 ? "Açık pozisyon yok" : `${current.valued} / ${current.positions} açık pozisyon değerlendirildi`}
+            </p>}
+            {current?.firstQuoteAt != null && current.lastQuoteAt != null && <p className="text-xs text-muted-foreground">
+              Binance · Değerleme fiyatları {PRICE_TIME.format(current.firstQuoteAt)}
+              {current.lastQuoteAt !== current.firstQuoteAt && " – " + PRICE_TIME.format(current.lastQuoteAt)} TSİ
             </p>}
           </article>
         })}
@@ -287,7 +295,9 @@ export default function TradesPage() {
                   <TableCell className="mono-numbers text-right">
                     {amountLabel(quote?.price, trade.currency, 4)}
                     {trade.status === "OPEN" && trade.pricingSymbol && <div className={cn("text-xs", quote?.live ? "text-muted-foreground" : "text-warning")}>
-                      {quote ? `${quote.live ? "Binance" : "Son kayıt"} · ${PRICE_TIME.format(quote.sourceAt)} TSİ` : "Fiyat bekleniyor"}
+                      {quote ? <span title={`Alım ${PRICE_TIME.format(quote.receivedAt)} TSİ`}>
+                        {quote.live ? "Binance" : "Son kayıt · Binance"} · {quote.sourceAt === null ? "Fiyat zamanı bilinmiyor" : PRICE_TIME.format(quote.sourceAt) + " TSİ"}
+                      </span> : "Fiyat bekleniyor"}
                     </div>}
                   </TableCell>
                   <TableCell className="mono-numbers text-right">{formatMetric(trade.quantity, 4)}</TableCell>

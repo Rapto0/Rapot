@@ -68,7 +68,12 @@ def test_new_tokens_keep_compact_hs256_signature_and_expiry(auth):
         "alg": "HS256",
         "typ": "JWT",
     }
-    assert json.loads(base64.urlsafe_b64decode(payload + "==")) == {
+    decoded = json.loads(base64.urlsafe_b64decode(payload + "=="))
+    identifier = decoded.pop("jti")
+    assert isinstance(identifier, str) and len(identifier) == 32
+    other = auth.create_access_token(claims, timedelta(minutes=5))
+    assert jwt.decode(other, TEST_KEY, algorithms=["HS256"])["jti"] != identifier
+    assert decoded == {
         "sub": "user",
         "exp": NOW + 300,
     }

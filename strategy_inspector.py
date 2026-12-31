@@ -138,27 +138,46 @@ def normalize_market_type(market_type: str | None) -> str | None:
 
 
 def _load_market_data(symbol: str, market_type: str) -> tuple[str, str, pd.DataFrame | None]:
+    from infrastructure.providers.market_registry import market_providers
+
     if market_type == "BIST":
         normalized_symbol = symbol.replace(".IS", "")
-        from infrastructure.providers.market_registry import market_providers
 
         archive = market_providers.bist_archive
         if archive and normalized_symbol in archive.records:
+            if not archive.permits("scan"):
+                return normalized_symbol, "BIST", None
+            record = archive.records[normalized_symbol]
             rows = archive.daily(normalized_symbol)
+            if archive.records.get(normalized_symbol) is not record:
+                raise StrategyInspectorError("BIST arşivi değişti. Analizi yenileyin.")
             if rows:
                 frame = pd.DataFrame.from_records(rows)
                 frame.index = pd.to_datetime(frame.pop("time"))
                 frame.rename(columns=str.title, inplace=True)
                 frame["Volume"] = pd.to_numeric(frame["Volume"], errors="coerce")
-                frame.attrs.update(source="bist_archive", open_quality="provider")
+                from application.services.market_observation import iso
+
+                price = record.get("last_price", {})
+                frame.attrs.update(
+                    source=price.get("source", "bist_archive"),
+                    open_quality="provider",
+                    data_version=record.get("data_epoch"),
+                    received_at=iso(price.get("received_at")),
+                    provider_time=iso(price.get("source_time")),
+                )
                 return normalized_symbol, "BIST", frame
+        if not market_providers.rights.allows(("yahoo",), "acquire", "store", "derive", "display"):
+            return normalized_symbol, "BIST", None
         from price_cache import cached_get_bist_data
 
         return normalized_symbol, "BIST", cached_get_bist_data(normalized_symbol)
 
+    normalized_symbol = symbol
+    if not market_providers.rights.allows(("binance",), "acquire", "store", "derive", "display"):
+        return normalized_symbol, "Kripto", None
     from price_cache import cached_get_crypto_data
 
-    normalized_symbol = symbol
     if not normalized_symbol.endswith(("USDT", "BTC", "TRY")):
         normalized_symbol = f"{normalized_symbol}USDT"
     return normalized_symbol, "Kripto", cached_get_crypto_data(normalized_symbol)
@@ -281,6 +300,37 @@ def inspect_strategy_dataframe(
             }
         )
 
+    if not df_daily.empty and isinstance(df_daily.index, pd.DatetimeIndex):
+        from application.services.market_observation import iso
+        from infrastructure.providers.bist_archive import _next_day, period_keys
+        from infrastructure.providers.bist_cached_history import _close_timestamp
+
+        day = df_daily.index[-1].date()
+        crypto = market_type == "Kripto"
+        following = day + dt.timedelta(days=1) if crypto else _next_day(day)
+        close = (
+            dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), dt.UTC) if crypto else None
+        )
+        periods = {"1D": "1D", "W-FRI": "1W", "2W-FRI": "2W", "3W-FRI": "3W", "ME": "1M"}
+        for row in timeframe_results:
+            period = periods[row["code"]]
+            current, subsequent = period_keys((day, following), period, crypto=crypto)
+            forming = current == subsequent or (
+                close is not None and close > dt.datetime.now(dt.UTC)
+            )
+            row.update(
+                source=df_daily.attrs.get("source") or df_daily.attrs.get("source_hint"),
+                data_version=df_daily.attrs.get("data_version"),
+                forming=forming,
+                received_at=df_daily.attrs.get("received_at"),
+                provider_time=df_daily.attrs.get("provider_time"),
+                candle_end=None
+                if forming
+                else close.isoformat()
+                if crypto
+                else iso(_close_timestamp(day)),
+                warmup_reason=row["reason"] if not row["available"] else None,
+            )
     return {
         "symbol": symbol,
         "market_type": market_type,
@@ -326,6 +376,19 @@ def _normalize_timeframe_codes(codes: list[str] | tuple[str, ...] | None) -> lis
 
 def _copy_timeframe_payload(timeframe: dict[str, Any]) -> dict[str, Any]:
     return {
+        **{
+            k: timeframe[k]
+            for k in (
+                "source",
+                "provider_time",
+                "received_at",
+                "candle_end",
+                "data_version",
+                "forming",
+                "warmup_reason",
+            )
+            if k in timeframe
+        },
         "code": timeframe.get("code"),
         "label": timeframe.get("label"),
         "available": timeframe.get("available"),

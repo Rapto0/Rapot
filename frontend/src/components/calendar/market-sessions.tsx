@@ -19,7 +19,7 @@ const GLOBAL_EXCHANGES: readonly ExchangeSchedule[] = [
     name: "Borsa İstanbul Pay Piyasası",
     timezone: "Europe/Istanbul",
     hoursLabel: "09:40 – 18:10 TSİ",
-    note: "2026 resmî takvim. Sonraki yıllarda tatil günleri tahminidir.",
+    note: "2026 ve 2027 resmî takvimi. Sonraki yılların tatil günleri tahminidir.",
   },
   {
     code: "BINANCE",
@@ -51,23 +51,32 @@ const GLOBAL_EXCHANGES: readonly ExchangeSchedule[] = [
   },
 ]
 
-const BIST_2026_CALENDAR: readonly {
+const BIST_CALENDAR: readonly {
   date: string
   dayLabel: string
   title: string
-  type: "Tam Gün Tatil" | "Yarım Gün (13:00)"
+  type: "Tam Gün Tatil" | "Yarım Gün (12:30)"
 }[] = [
   { date: "2026-01-01", dayLabel: "1 Ocak 2026", title: "Yılbaşı", type: "Tam Gün Tatil" },
-  { date: "2026-03-19", dayLabel: "19 Mart 2026", title: "Ramazan Bayramı Arifesi", type: "Yarım Gün (13:00)" },
+  { date: "2026-03-19", dayLabel: "19 Mart 2026", title: "Ramazan Bayramı Arifesi", type: "Yarım Gün (12:30)" },
   { date: "2026-03-20", dayLabel: "20 Mart 2026", title: "Ramazan Bayramı (1. Gün)", type: "Tam Gün Tatil" },
   { date: "2026-04-23", dayLabel: "23 Nisan 2026", title: "Ulusal Egemenlik ve Çocuk Bayramı", type: "Tam Gün Tatil" },
   { date: "2026-05-01", dayLabel: "1 Mayıs 2026", title: "Emek ve Dayanışma Günü", type: "Tam Gün Tatil" },
   { date: "2026-05-19", dayLabel: "19 Mayıs 2026", title: "Atatürk'ü Anma, Gençlik ve Spor Bayramı", type: "Tam Gün Tatil" },
-  { date: "2026-05-26", dayLabel: "26 Mayıs 2026", title: "Kurban Bayramı Arifesi", type: "Yarım Gün (13:00)" },
+  { date: "2026-05-26", dayLabel: "26 Mayıs 2026", title: "Kurban Bayramı Arifesi", type: "Yarım Gün (12:30)" },
   { date: "2026-05-27", dayLabel: "27–29 Mayıs 2026", title: "Kurban Bayramı", type: "Tam Gün Tatil" },
   { date: "2026-07-15", dayLabel: "15 Temmuz 2026", title: "Demokrasi ve Millî Birlik Günü", type: "Tam Gün Tatil" },
-  { date: "2026-10-28", dayLabel: "28 Ekim 2026", title: "Cumhuriyet Bayramı Arifesi", type: "Yarım Gün (13:00)" },
+  { date: "2026-10-28", dayLabel: "28 Ekim 2026", title: "Cumhuriyet Bayramı Arifesi", type: "Yarım Gün (12:30)" },
   { date: "2026-10-29", dayLabel: "29 Ekim 2026", title: "Cumhuriyet Bayramı", type: "Tam Gün Tatil" },
+  { date: "2027-01-01", dayLabel: "1 Ocak 2027", title: "Yılbaşı", type: "Tam Gün Tatil" },
+  { date: "2027-03-08", dayLabel: "8 Mart 2027", title: "Ramazan Bayramı Arifesi", type: "Yarım Gün (12:30)" },
+  { date: "2027-03-09", dayLabel: "9–11 Mart 2027", title: "Ramazan Bayramı", type: "Tam Gün Tatil" },
+  { date: "2027-04-23", dayLabel: "23 Nisan 2027", title: "Ulusal Egemenlik ve Çocuk Bayramı", type: "Tam Gün Tatil" },
+  { date: "2027-05-17", dayLabel: "17–19 Mayıs 2027", title: "Kurban Bayramı ve 19 Mayıs", type: "Tam Gün Tatil" },
+  { date: "2027-07-15", dayLabel: "15 Temmuz 2027", title: "Demokrasi ve Millî Birlik Günü", type: "Tam Gün Tatil" },
+  { date: "2027-08-30", dayLabel: "30 Ağustos 2027", title: "Zafer Bayramı", type: "Tam Gün Tatil" },
+  { date: "2027-10-28", dayLabel: "28 Ekim 2027", title: "Cumhuriyet Bayramı Arifesi", type: "Yarım Gün (12:30)" },
+  { date: "2027-10-29", dayLabel: "29 Ekim 2027", title: "Cumhuriyet Bayramı", type: "Tam Gün Tatil" },
 ]
 
 const CANDLE_WINDOWS: readonly { code: string; label: string; durationMs: number }[] = [
@@ -272,15 +281,17 @@ export function MarketSessions() {
       <section className="terminal-panel overflow-hidden" aria-labelledby="bist-holidays-heading">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
           <h2 id="bist-holidays-heading" className="text-xs font-semibold uppercase tracking-[0.06em] text-foreground">
-            2026 Borsa İstanbul Resmî Tatil ve Yarım Gün Takvimi
+            2026–2027 Borsa İstanbul Resmî Tatil ve Yarım Gün Takvimi
           </h2>
           <span className="text-[11px] text-muted-foreground">
-            Pay Piyasası (09:40 – 18:10 · Yarım gün 09:40 – 13:00 TSİ)
+            Sürekli işlem 10:00–18:00, yarım gün 10:00–12:30 TSİ. Kapanış işlemleri 10 dakika sürer.
           </span>
         </div>
         <div className="grid gap-px bg-border/50 sm:grid-cols-2 lg:grid-cols-3">
-          {BIST_2026_CALENDAR.map((item) => {
-            const passed = istanbulDateIso !== "" && item.date < istanbulDateIso
+          {BIST_CALENDAR.map((item) => {
+            const until = ({ "2026-05-27": "2026-05-29", "2027-03-09": "2027-03-11",
+              "2027-05-17": "2027-05-19" } as Record<string, string>)[item.date] ?? item.date
+            const passed = istanbulDateIso !== "" && until < istanbulDateIso
             return (
               <div
                 key={item.date}
@@ -296,7 +307,7 @@ export function MarketSessions() {
                   <span
                     className={cn(
                       "rounded-sm border px-1.5 py-0.5 text-[10px] font-medium",
-                      item.type === "Yarım Gün (13:00)"
+                      item.type === "Yarım Gün (12:30)"
                         ? "border-warning/40 bg-warning/10 text-warning"
                         : "border-border bg-base text-muted-foreground"
                     )}
@@ -308,7 +319,7 @@ export function MarketSessions() {
                   <span className="text-muted-foreground">{item.title}</span>
                   {istanbulDateIso !== "" ? (
                     <span className="text-[10px] text-muted-foreground">
-                      {passed ? "Tamamlandı" : item.date === istanbulDateIso ? "Bugün" : "Planlı"}
+                      {passed ? "Tamamlandı" : item.date <= istanbulDateIso ? "Bugün" : "Planlı"}
                     </span>
                   ) : null}
                 </div>

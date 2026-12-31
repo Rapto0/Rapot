@@ -5,8 +5,9 @@ from time import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.auth import get_current_admin_user
+from api.auth import User, get_current_admin_user
 from api.rate_limit import limiter
+from api.snapshot_pages import scan_sources, scanner_pages, scope_key, session_key
 from application.services.advanced_alarm_market_data import read_screener_inputs
 from application.services.bist_share_universe import share_universe
 from application.services.market_screener import ScreenerQuery, ScreenerResult, scan_market
@@ -15,11 +16,27 @@ from infrastructure.binance_market_gateway import BinanceUnavailable, market_gat
 router = APIRouter(prefix="/market", tags=["Private market data"])
 
 
-@router.post(
-    "/screener", response_model=ScreenerResult, dependencies=[Depends(get_current_admin_user)]
-)
+def _pages(result):
+    common = result.model_dump(exclude={"rows"})
+    for page in range(1, result.pages + 1):
+        start = (page - 1) * result.limit
+        yield {
+            **common,
+            "page": page,
+            "rows": [row.model_dump() for row in result.rows[start : start + result.limit]],
+        }
+
+
+@router.post("/screener", response_model=ScreenerResult)
 @limiter.limit("30/minute")
-async def market_screener(request: Request, payload: ScreenerQuery) -> ScreenerResult:
+async def market_screener(
+    request: Request, payload: ScreenerQuery, user: User = Depends(get_current_admin_user)
+) -> ScreenerResult:
+    sources = scan_sources(request, payload)
+    session, scope = session_key(request), scope_key(user, payload, sources)
+    if payload.snapshot_id:
+        data = scanner_pages.read(session, scope, payload.snapshot_id, payload.page - 1)
+        return ScreenerResult.model_validate(data)
     if payload.market == "Kripto":
         try:
             catalog = await market_gateway.symbol_catalog()
@@ -30,13 +47,24 @@ async def market_screener(request: Request, payload: ScreenerQuery) -> ScreenerR
     else:
         universe = (await asyncio.to_thread(share_universe)).symbols
         tickers = {}
-    return await asyncio.to_thread(
+    archive = getattr(request.app.state, "bist_archive", None) if "archive" in sources else None
+    generation = getattr(archive, "generation", None)
+    display = getattr(request.app.state, "crypto_tracker_display", None)
+    result = await asyncio.to_thread(
         scan_market,
         payload,
         universe,
         tickers,
         read_screener_inputs,
         time(),
-        archive=getattr(request.app.state, "bist_archive", None),
-        crypto_display=getattr(request.app.state, "crypto_tracker_display", None),
+        archive=archive,
+        crypto_display=display.snapshot() if hasattr(display, "snapshot") else display,
+        all_rows=True,
     )
+    if (
+        getattr(archive, "generation", None) != generation
+        or scan_sources(request, payload) != sources
+    ):
+        raise HTTPException(409, "Veri hazırlanırken kesit değişti. İlk sayfayı yenileyin.")
+    key = await asyncio.to_thread(scanner_pages.put, session, scope, _pages(result))
+    return ScreenerResult.model_validate(scanner_pages.read(session, scope, key, payload.page - 1))

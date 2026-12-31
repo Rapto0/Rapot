@@ -18,9 +18,12 @@ export interface ScreenerRequest {
     sort: ScreenerMetric | null
     descending: boolean
     page: number
+    limit?: number
+    snapshot_id?: string
 }
-export interface ScreenerReading { value: number; as_of: number; kind: "live" | "closed"; source: string }
+export interface ScreenerReading { value: number; as_of: number; kind: "live" | "closed"; source: string; warmup_bars?: number }
 export interface ScreenerResult {
+    snapshot_id?: string; snapshot_age?: number
     market: TrackerMarket; observed_at: number; universe: number; candidates: number; matched: number
     coverage: Record<string, number>; page: number; pages: number; limit: number
     rows: { symbol: string; values: Record<string, ScreenerReading> }[]

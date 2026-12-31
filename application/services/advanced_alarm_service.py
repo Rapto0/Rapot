@@ -20,6 +20,7 @@ import aiohttp
 
 from application.services.alarm_acceptance_lease import PREFIX, AcceptanceLeaseGate
 from application.services.server_alarm_service import telegram_configured
+from infrastructure.market_metrics import measure
 from infrastructure.repositories import advanced_alarm_repository as repository
 from settings import settings
 
@@ -210,6 +211,10 @@ class AdvancedAlarmEngine:
         committed immediately; non-event state transitions share bounded batches.
         """
         with self._evaluation_lock:
+            if market == "BIST" and getattr(self.hub, "delayed_bist_enabled", lambda: False)():
+                # Delayed quotes are swept transactionally per rule by _tick.
+                # Never advance one rule's cursor via the shared live-plan cache.
+                return
             mask = self._live_index.get((market, symbol), 0)
             if not mask or self._generation != repository.generation():
                 return
@@ -544,6 +549,20 @@ class AdvancedAlarmEngine:
 
     @staticmethod
     def _evaluate(rule, snapshot, previous, now):
+        earlier = snapshot.get("earlier")
+        if not earlier:
+            return AdvancedAlarmEngine._evaluate_one(rule, snapshot, previous, now)
+        # The cooldown is measured at evaluation time (minimum 1s). Thus at
+        # most one emission per consumer can occur at this shared wall time.
+        # A later false observation still advances the state for the next tick.
+        event = None
+        for point in (*earlier, snapshot):
+            previous, current = AdvancedAlarmEngine._evaluate_one(rule, point, previous, now)
+            event = event or current
+        return previous, event
+
+    @staticmethod
+    def _evaluate_one(rule, snapshot, previous, now):
         """Baseline after creation/gaps; no invented crossing across a discontinuity."""
         ready = snapshot.get("ready") is True
         if not isinstance(snapshot.get("matched"), bool):
@@ -632,6 +651,7 @@ class AdvancedAlarmEngine:
             self._index_live_rules()
             jobs, total, bist_paused = self._evaluation_jobs(started)
             changes, ephemeral = [], []
+            stage = getattr(self.hub, "staged_snapshot", None)
             health = {}
             checked = ready_count = 0
             now = self._wall_clock()
@@ -664,14 +684,15 @@ class AdvancedAlarmEngine:
                     ):
                         break
                     previous = self._states.get(key)
-                    snapshot = self.hub.snapshot(rule, symbol, now=now)
-                    state, event = self._evaluate(rule, snapshot, previous, now)
+                    with measure("alarm.evaluate"):
+                        if stage:
+                            snapshot, commit = stage(rule, symbol, now=now)
+                        else:
+                            snapshot, commit = self.hub.snapshot(rule, symbol, now=now), None
+                        state, event = self._evaluate(rule, snapshot, previous, now)
                     checked += 1
                     ready = bool(state.get("ready") and not snapshot.get("hold"))
                     ready_count += int(ready)
-                    self._observe_rule(rule, snapshot, ready, observed_at)
-                    self._diagnostic_totals["checked"] += 1
-                    self._diagnostic_totals["ready"] += int(ready)
                     rule_key = (rule["id"], rule["revision"])
                     if rule_key not in health:
                         health[rule_key] = {
@@ -709,15 +730,14 @@ class AdvancedAlarmEngine:
                     )
                     if meaningful:
                         changes.append({"key": key, "state": state, "event": event})
-                    ephemeral.append((key, state))
+                    ephemeral.append((key, state, commit, rule, snapshot, ready))
                     if len(cursor) == 3 and cursor[2] == "custom":
                         self._custom_cursor = cursor[:2]
                         self._custom_remaining = max(0, self._custom_remaining - 1)
                     else:
                         self._cursor = cursor[:2]
-            accepted = repository.apply_batch(changes)
-            if any(change.get("event") and change["key"] in accepted for change in changes):
-                self._wake_delivery()
+            with measure("alarm.commit"):
+                accepted = repository.apply_batch(changes)
             for key, result in health.items():
                 result["state"] = (
                     "error"
@@ -728,10 +748,17 @@ class AdvancedAlarmEngine:
                 )
                 self._rule_health[key] = result
             changed = {item["key"] for item in changes}
-            for key, state in ephemeral:
+            for key, state, commit, rule, snapshot, ready in ephemeral:
                 if key not in changed or key in accepted:
+                    if commit:
+                        commit()
                     self._states[key] = state
                     self._states.move_to_end(key)
+                    self._observe_rule(rule, snapshot, ready, observed_at)
+                    self._diagnostic_totals["checked"] += 1
+                    self._diagnostic_totals["ready"] += int(ready)
+            if any(change.get("event") and change["key"] in accepted for change in changes):
+                self._wake_delivery()
             while len(self._states) > STATE_CACHE_LIMIT:
                 self._states.popitem(last=False)
             if self._paused_bist_signature is not None and self._paused_bist_remaining is not None:
@@ -784,16 +811,27 @@ class AdvancedAlarmEngine:
 
 
 class TelegramFailure(Exception):
-    def __init__(self, retry_after=None):
+    def __init__(self, retry_after=None, *, uncertain=False):
         self.retry_after = retry_after
+        self.uncertain = uncertain
         super().__init__("Telegram teslimi doğrulanamadı.")
 
 
 async def send_telegram(event):
     """No client request logger, redirects or provider error bodies enter logs/storage."""
+    if event["market_type"] == "BIST":
+        from infrastructure.providers.market_registry import market_providers
+
+        if not market_providers.bist_archive.permits("delivery"):
+            raise TelegramFailure()
     message = (
         f"Rapot alarmı #{event['id']}\n{event['rule_name']}\n"
         f"{event['symbol']} ({event['market_type']}) · {event['category']}\n"
+        + (
+            "Önceki teslim teyitsiz. Bu olay tekrar ulaşmış olabilir.\n"
+            if event.get("delivery_uncertain")
+            else ""
+        )
         + ("BIST · En az 15 dk gecikmeli veri\n" if event["market_type"] == "BIST" else "")
         + f"Değer: {event['value']}\nGözlem (UTC): {event['observed_at']}"
     )
@@ -808,24 +846,29 @@ async def send_telegram(event):
                 allow_redirects=False,
             ) as response,
         ):
-            raw = await response.content.read(65537)
-            if len(raw) > 65536:
-                raise TelegramFailure()
             try:
-                result = json.loads(raw)
-            except (ValueError, UnicodeError):
-                raise TelegramFailure() from None
+                raw = await response.content.read(65537)
+                result = json.loads(raw) if len(raw) <= 65536 else None
+            except (ValueError, UnicodeError, RecursionError, aiohttp.ClientError, TimeoutError):
+                result = None
             if response.status == 429:
-                delay = result.get("parameters", {}).get("retry_after")
-                if not _finite(delay):
-                    delay = None
-                raise TelegramFailure(min(86400, max(1, delay)) if delay is not None else 60)
+                # The status already proves rejection even when the JSON body
+                # was truncated. Respect the longest valid retry instruction.
+                params = result.get("parameters") if isinstance(result, dict) else None
+                delay = params.get("retry_after") if isinstance(params, dict) else None
+                header = getattr(response, "headers", {}).get("Retry-After")
+                delays = [delay] if _finite(delay) else []
+                if isinstance(header, str) and len(header) <= 10 and header.isdecimal():
+                    delays.append(int(header))
+                raise TelegramFailure(min(86400, max(1, max(delays, default=60))))
+            if not isinstance(result, dict):
+                raise TelegramFailure(uncertain=True)
             if response.status != 200 or result.get("ok") is not True:
-                raise TelegramFailure()
+                raise TelegramFailure(uncertain=result.get("ok") is not False)
     except TelegramFailure:
         raise
     except Exception:
-        raise TelegramFailure() from None
+        raise TelegramFailure(uncertain=True) from None
 
 
 async def deliver_one(sender: Callable | None = None):
@@ -835,16 +878,24 @@ async def deliver_one(sender: Callable | None = None):
     event = await asyncio.to_thread(repository.claim_delivery)
     if event is None:
         return False
+    attempt = event["delivery_attempts"]
     try:
-        await (sender or send_telegram)(event)
+        with measure("alarm.delivery"):
+            await (sender or send_telegram)(event)
     except TelegramFailure as error:
         if error.retry_after is not None:
             _delivery_retry_until = time.monotonic() + error.retry_after
         await asyncio.to_thread(
-            repository.finish_delivery, event["id"], retry_after=error.retry_after
+            repository.finish_delivery,
+            event["id"],
+            retry_after=error.retry_after,
+            uncertain=error.uncertain,
+            attempt=attempt,
         )
     except Exception:
-        await asyncio.to_thread(repository.finish_delivery, event["id"])
+        await asyncio.to_thread(
+            repository.finish_delivery, event["id"], uncertain=True, attempt=attempt
+        )
     else:
         await asyncio.to_thread(repository.finish_delivery, event["id"], sent=True)
     return True

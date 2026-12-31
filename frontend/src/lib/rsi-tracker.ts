@@ -91,15 +91,21 @@ export interface RsiCell {
     received_at?: number
     warmup_bars?: number
     warmup_short?: boolean
-    last?: { warmup_bars?: number; warmup_short?: boolean; value: number; bar_time: number; bar_end?: number; received_at: number; kind: "closed" | "candle"; source?: string; current?: boolean }
+    source?: string
+    source_time?: number
+    last?: { warmup_bars?: number; warmup_short?: boolean; value: number; bar_time: number; bar_end?: number; received_at: number; kind: "closed" | "candle"; source?: string; source_time?: number; current?: boolean }
     closed_status?: "insufficient"
     closed_bars?: number
     closed_source?: string
+    closed_reason?: "constant_series"
 }
 
 export interface RsiSnapshot {
     selection?: TrackerPageResult
-    universe_coverage?: { numeric: number; total: number; insufficient?: number }
+    universe_coverage?: { numeric: number; total: number; insufficient?: number; constant?: number }
+    snapshot_id?: string
+    snapshot_age?: number
+    mode?: "auto" | "closed" | "developing"
     snapshot_version?: number
     closed_source?: string
     archive_date?: string
@@ -177,13 +183,14 @@ export function rsiDisplayStatus(cell: RsiCell | undefined, expired: boolean): s
         if (cell.last.source === "bist_historical_trades") return "Tarihsel kayıt"
         if (cell.last.source === "bist_intraday_archive") return cell.last.current ? "Kapanış" : "Eski seans"
         if (cell.last.source === "bist_archive") return cell.last.current ? "Kapanış" : "Eski kapanış"
-        if (cell.last.source === "binance_spot" && cell.last.kind === "closed") return "Son kapanış"
-        if (cell.last.source === "binance_spot" && cell.last.kind === "candle") return "Gelişen · canlı"
+        if (cell.last.source === "binance_spot" && cell.last.kind === "closed") return cell.last.current === false ? "Eski kapanış" : "Son kapanış"
+        if (cell.last.source === "binance_spot" && cell.last.kind === "candle") return cell.last.current !== false && !expired ? "Gelişen · canlı" : "Gelişen · son kayıt"
         const label = cell.last.kind === "closed" ? "Son kapanış" : "Son mum kaydı"
         return status === "candle" ? label : `${label} · ${RSI_CELL_STATUS[status]}`
     }
     if (cell?.closed_source === "bist_daily_only") return "Gün içi veri yok"
     if (cell?.closed_source === "bist_no_trade") return "Kayıt yok"
+    if (cell?.closed_reason === "constant_series") return `Sabit fiyat · RSI tanımsız (${cell.closed_bars} mum)`
     if (cell?.closed_status === "insufficient" && cell.closed_bars != null) return `Yetersiz kapanış geçmişi (${cell.closed_bars}/15 mum)`
     if (cell?.closed_status === "insufficient" && status === "waiting") return "Kapanış geçmişi yetersiz · Veri hazırlanıyor"
     return expired && status === "ready" ? "Son alınan RSI" : RSI_CELL_STATUS[status]

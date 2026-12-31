@@ -40,9 +40,12 @@ function tracker({ allowed = true, responses = {}, bistQuote = {}, rsiRows = {},
     './symbol-summary': { SymbolSummary: 'dialog', FlashPrice: 'span' },
     '@/lib/terminal-preferences': { readTerminalPreferences: () => ({ market: 'BIST' }) },
     '@/lib/rsi-tracker': model,
-  }, `\nconst window = { crypto: { randomUUID: () => '12345678-test-1234-1234-123456789abc' } };`);
+  }, `\nconst window = { crypto: { randomUUID: () => '12345678-test-1234-1234-123456789abc' } };
+    const Blob = class { constructor(parts) { this.csv = parts.join(''); } };
+    const URL = { createObjectURL: blob => blob.csv, revokeObjectURL() {} };
+    const document = { createElement: () => ({click() { exports.download = this.href; }}) };`);
   state.reset(); source.RsiTracker(); mounted = true;
-  return { queries, requests, snapshots, streams, intervals, render() { state.reset(); return source.RsiTracker(); } };
+  return { queries, requests, snapshots, streams, intervals, csv: () => source.download, render() { state.reset(); return source.RsiTracker(); } };
 }
 
 const button = (tree, label) => nodes(tree).find(node => node.type === 'button' && text(node) === label);
@@ -401,6 +404,29 @@ test('persisted closes identify their source in the tracker and export', () => {
   const csv = model.buildTrackerCsv(['PAY00'], 'BIST', {}, snapshot, ['1D']);
   assert.match(csv, /RSI 1D Kaynak/);
   assert.ok(csv.includes(`23.00,Son kapanış · Veri hazırlanıyor,${model.rsiSourceTime(barEnd)},${source}`));
+});
+
+test('the BIST table and CSV pin prices and percentages despite another market summary', () => {
+  const row = { last_price: { value: 42, source_time: 1794651000, kind: 'closed' }, change_pct: 1.25, cells: {} };
+  const data = { snapshot_id: 'a'.repeat(32), observed_at: 1794651001, rows: {
+    PAY00: row, PAY01: { ...row, price: 74.5, change_pct: -50, adjustment_unverified: true },
+  } };
+  const bistQuote = {
+    'PAY00.IS': { value: 812.75, change: 5.34 }, 'PAY02.IS': { value: 999, change: 17 },
+  };
+  const app = tracker({ rsiQuery: { data }, bistQuote });
+  const view = app.render();
+  assert.match(text(view), /42Son kapanış1,25%/);
+  assert.doesNotMatch(text(view), /812,75|999|5,34%|17%|-50%/);
+  button(view, 'Gecikmeli günlük fiyat').props.onClick();
+  const withSummary = app.render();
+  assert.match(text(withSummary), /Gecikmeli özet 812,75/);
+  assert.doesNotMatch(text(withSummary), /5,34%|17%|-50%/);
+  button(withSummary, 'CSV indir').props.onClick();
+  assert.match(app.csv(), /PAY00,BIST,42,1\.25,/);
+  assert.match(app.csv(), /PAY01,BIST,74\.5,,/);
+  assert.match(app.csv(), /PAY02,BIST,,,/);
+  assert.doesNotMatch(app.csv(), /812\.75|999|-50\.00/);
 });
 
 test('Han Spot pairs are included in tracker results without an unsupported live stream', () => {

@@ -14,8 +14,24 @@ import { useCustomIndicatorCatalog } from "./custom-indicator-catalog"
 import { CustomIndicatorInputs, customDefaults, customPolicyLabel, customReceivedTime, customSeriesPath, validateCustomInputs } from "./custom-indicator-inputs"
 
 type Props = { symbol: string; market: "BIST" | "Kripto"; timeframe: string }
-const numberLabel = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("tr-TR", { maximumFractionDigits: 4 }) : typeof value === "boolean" ? value ? "Evet" : "Hayır" : value === null || value === undefined ? "—" : String(value)
-const rowLabels: Record<string, string> = { slot: "Satır", timeframe: "Periyot", enabled: "Etkin", value: "Gösterge değeri", rsi: "RSI", smi: "SMI", rmi: "RMI", weight: "Ağırlık", dip_streak: "DİP serisi", top_streak: "TEPE serisi", dip_score: "DİP puanı", top_score: "TEPE puanı", buy_vote: "AL oyu", sell_vote: "SAT oyu", buy_threshold: "DİP eşiği", sell_threshold: "TEPE eşiği", ready: "Veri hazır", reason: "Açıklama", native_time: "Native mum başlangıcı", native_end: "Native mum kapanışı", observed_at: "Fiyat zamanı" }
+const rowExplanations: Record<string, string> = {
+    confirmed_seed_required: "İlk hesap için kapanmış mum bekleniyor",
+    open_completes_first_seed: "İlk hesap oluşan mumu içeriyor",
+    insufficient_native_history: "Bu periyodun geçmişi yetersiz",
+    insufficient_history: "Geçmiş yetersiz",
+    disabled: "Devre dışı",
+    zero_weight: "Ağırlık sıfır",
+    both_thresholds: "İki eşik de sağlandı",
+    buy_threshold: "DİP eşiği sağlandı",
+    sell_threshold: "TEPE eşiği sağlandı",
+    between_thresholds: "İki eşik de sağlanmadı",
+    "wilder-live-v1": "Wilder · gelişen v1",
+    "wilder-confirmed-v1": "Wilder · kapanmış v1",
+    "snapshot-confirmed-zero-v1": "Snapshot · sıfır başlangıç v1",
+    "native-confirmed-v1": "Kapanmış periyot v1",
+}
+const numberLabel = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("tr-TR", { maximumFractionDigits: 4 }) : typeof value === "boolean" ? value ? "Evet" : "Hayır" : value === null || value === undefined ? "—" : rowExplanations[String(value)] ?? String(value)
+const rowLabels: Record<string, string> = { slot: "Satır", timeframe: "Periyot", enabled: "Etkin", value: "Gösterge değeri", rsi: "RSI", smi: "SMI", rmi: "RMI", weight: "Ağırlık", dip_streak: "DİP serisi", top_streak: "TEPE serisi", dip_score: "DİP puanı", top_score: "TEPE puanı", buy_vote: "AL oyu", sell_vote: "SAT oyu", buy_threshold: "DİP eşiği", sell_threshold: "TEPE eşiği", ready: "Veri hazır", reason: "Açıklama", seed_policy: "Başlangıç", warmup_reason: "Hazırlık", vote_reason: "Oy gerekçesi", native_time: "Native mum başlangıcı", native_end: "Native mum kapanışı", observed_at: "Fiyat zamanı" }
 const timeLabel = (time: number, market: Props["market"]) => new Date(time * 1000).toLocaleString("tr-TR", { timeZone: market === "BIST" ? "Europe/Istanbul" : "UTC", dateStyle: "short", timeStyle: "short" })
 
 function ResultRows({ latest, market }: { latest: CustomPoint; market: Props["market"] }) {

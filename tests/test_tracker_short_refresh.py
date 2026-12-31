@@ -3,12 +3,28 @@
 import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from application.services import crypto_tracker_warmup as warm
+from infrastructure.persistence import crypto_tracker_display as display
 
 BOUNDARY = datetime(2026, 12, 21, 12, tzinfo=UTC).timestamp()
+
+
+@pytest.mark.parametrize(("period", "timeframe"), [("2W", "2wk"), ("3W", "3wk")])
+def test_developing_observation_never_satisfies_missing_close(period, timeframe, monkeypatch):
+    monkeypatch.setattr(warm, "time", lambda: BOUNDARY + 2)
+    group = {period: timeframe}
+    current = {"kind": "candle", "received_at": BOUNDARY, "bar_time": BOUNDARY}
+    cache = SimpleNamespace(rows={"BTCUSDT": {"cells": {period: current}}}, closed={})
+    assert warm._due(cache.rows["BTCUSDT"], group, BOUNDARY) == group
+    assert list(warm._schedule(["BTCUSDT"], cache, [group])) == [("BTCUSDT", group)]
+    last = {"kind": "closed", "received_at": BOUNDARY, "bar_time": BOUNDARY - 21 * 86400}
+    cache.closed["BTCUSDT"] = {"cells": {period: last}}
+    assert not list(warm._schedule(["BTCUSDT"], cache, [group]))
 
 
 def history(step, count, end=BOUNDARY):
@@ -152,3 +168,114 @@ async def test_one_gateway_at_a_time_staggered_refresh_skips_open_candles(monkey
         with pytest.raises(asyncio.CancelledError):
             await worker
     assert calls == [("15m", 241), ("30m", 241), ("15m", 3), ("15m", 3), ("30m", 3)]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_simultaneous_close_and_next_open_survive_reload_without_moving_old_view(
+    tmp_path, monkeypatch, reverse
+):
+    monkeypatch.setattr(display, "time", lambda: BOUNDARY)
+    cache = display.CryptoTrackerDisplay(tmp_path)
+    previous = cache.snapshot()
+    closed = {"kind": "closed", "value": 35, "received_at": BOUNDARY, "bar_time": BOUNDARY - 900}
+    forming = {"kind": "candle", "value": 65, "received_at": BOUNDARY, "bar_time": BOUNDARY}
+    for point in (closed, forming) if reverse else (forming, closed):
+        cache.checkpoint({"BTCUSDT": {"cells": {"15m": point}}})
+    assert not previous.rows and not previous.closed
+    restored = display.CryptoTrackerDisplay(tmp_path)
+    restored.load()
+    assert restored.rows["BTCUSDT"]["cells"]["15m"]["value"] == 65
+    only = list(restored.closed_readings(["BTCUSDT"], ["15m"], BOUNDARY))
+    assert len(only) == 1 and only[0][2]["value"] == 35
+
+
+@pytest.mark.asyncio
+async def test_flat_240_closes_have_a_persistent_explanation(monkeypatch, tmp_path):
+    monkeypatch.setattr(warm, "time", lambda: BOUNDARY + 2)
+    monkeypatch.setattr(display, "time", lambda: BOUNDARY + 2)
+    monkeypatch.setattr(warm, "STARTUP_DELAY", 0)
+    monkeypatch.setattr(warm, "GROUP_SPACING", 0)
+    monkeypatch.setattr(warm, "GROUPS", [{"15m": "15m"}])
+    bars = [
+        {"time": datetime.fromtimestamp(t, UTC).isoformat(), "close": 100}
+        for t, _, _ in history(900, 240)
+    ]
+    gateway = SimpleNamespace(
+        symbol_catalog=AsyncMock(return_value={"symbols": ["BTCUSDT"]}),
+        candles_many=AsyncMock(return_value={"15m": bars}),
+    )
+    cache = display.CryptoTrackerDisplay(tmp_path)
+    done = asyncio.Event()
+
+    async def save(rows):
+        cache.checkpoint(rows)
+        done.set()
+
+    task = asyncio.create_task(warm.warm_crypto_catalog(gateway, cache, save))
+    try:
+        await asyncio.wait_for(done.wait(), timeout=2)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    restored = display.CryptoTrackerDisplay(tmp_path)
+    restored.load()
+    cell = {"value": None, "status": "waiting"}
+    restored.enrich({"observed_at": BOUNDARY + 2, "rows": {"BTCUSDT": {"cells": {"15m": cell}}}})
+    assert cell["status"] == "insufficient" and cell["closed_bars"] == 240
+    assert cell["closed_reason"] == "constant_series"
+    assert not list(restored.closed_readings(["BTCUSDT"], ["15m"], BOUNDARY + 2))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [418, 429])
+async def test_gateway_blocks_queued_calls_until_retry_after(monkeypatch, status):
+    from infrastructure import binance_market_gateway as market
+
+    clock = BOUNDARY
+    monkeypatch.setattr(market, "monotonic", lambda: clock)
+    gateway = market.BinanceMarketGateway()
+    arrived = asyncio.Event()
+    entered = []
+
+    async def mock(request):
+        entered.append(clock)
+        if len(entered) == 4:
+            arrived.set()
+        await arrived.wait()
+        delay = "120" if len(entered) == 4 and request.url.params["symbol"] == "AUSDT" else "10"
+        return httpx.Response(status, headers={"Retry-After": delay})
+
+    gateway._client = httpx.AsyncClient(
+        base_url="https://example.test", transport=httpx.MockTransport(mock)
+    )
+    try:
+        pending = [gateway.candles(f"{s}USDT", "15m", 1) for s in "ABCDEFGH"]
+        outcomes = await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), 3)
+        assert all(isinstance(result, market.BinanceUnavailable) for result in outcomes)
+        assert len(entered) == 4 and gateway.retry_in == 120
+        clock += 119.9
+        with pytest.raises(market.BinanceUnavailable):
+            await gateway.candles("BTCUSDT", "1m", 1)
+        assert len(entered) == 4
+        clock += 0.1
+        with pytest.raises(market.BinanceUnavailable):
+            await gateway.candles("BTCUSDT", "1m", 1)
+        assert entered == [BOUNDARY] * 4 + [BOUNDARY + 120]
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.asyncio
+async def test_unapproved_warmup_has_no_network_or_checkpoint(monkeypatch):
+    from infrastructure.providers.market_registry import market_providers
+    from infrastructure.providers.market_rights import MarketRights
+
+    monkeypatch.setattr(market_providers, "rights", MarketRights())
+    monkeypatch.setattr(warm, "STARTUP_DELAY", 0)
+    gateway = SimpleNamespace(symbol_catalog=AsyncMock(), candles_many=AsyncMock())
+    publish = AsyncMock()
+    await asyncio.wait_for(warm.warm_crypto_catalog(gateway, SimpleNamespace(rows={}), publish), 2)
+    gateway.symbol_catalog.assert_not_called()
+    gateway.candles_many.assert_not_called()
+    publish.assert_not_called()

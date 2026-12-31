@@ -42,6 +42,11 @@ export function normalizeMarketQuotes(payload: unknown, symbols: readonly string
       ...(typeof item.source === "string" ? { source: item.source } : {}),
       ...(typeof item.provider_time === "string" ? { provider_time: item.provider_time } : {}),
       ...(typeof item.received_at === "string" ? { received_at: item.received_at } : {}),
+      ...(typeof item.data_version === "string" ? { data_version: item.data_version } : {}),
+      ...(typeof item.candle_end === "string" ? { candle_end: item.candle_end } : {}),
+      ...(typeof item.forming === "boolean" ? { forming: item.forming } : {}),
+      ...(typeof item.warmup_reason === "string" ? { warmup_reason: item.warmup_reason } : {}),
+      ...(Number.isSafeInteger(item.incomplete_count) && item.incomplete_count >= 0 ? { incomplete_count: item.incomplete_count } : {}),
       ...(typeof item.message === "string" ? { message: item.message } : {}),
       ...(["ok", "waiting", "stale", "error", "auth_required", "unsupported"].includes(item.state) ? { state: item.state } : {}),
     }

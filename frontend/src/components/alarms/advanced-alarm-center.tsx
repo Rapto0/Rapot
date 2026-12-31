@@ -36,7 +36,7 @@ const csvSafeCell = (value: unknown): string => {
 }
 type WatchlistDraft = { name: string; bist: string; crypto: string; id?: string; revision?: number }
 type RuleStatusFilter = "all" | "enabled" | "paused" | "ready" | "waiting"
-type EventDeliveryFilter = "all" | "sent" | "pending" | "failed" | "not_requested"
+type EventDeliveryFilter = "all" | "sent" | "pending" | "failed" | "not_requested" | "uncertain"
 
 function AlarmSuiteNav({ active }: { active: "advanced" | "legacy" | "local" }) {
     const tabs = [
@@ -177,7 +177,10 @@ export function AdvancedAlarmCenter() {
         return latest
     }, [events.data])
     const market = runtime?.market ?? {}
-    const delayed = market.delayed as { eligible_symbols?: number; latest_end?: string | null } | undefined
+    const delayed = market.delayed as {
+        eligible_symbols?: number; latest_end?: string | null; permitted?: boolean
+        source?: string; data_version?: string; gaps?: number; overflows?: number; processed?: number
+    } | undefined
     const customStatus = market.custom_indicators !== null && typeof market.custom_indicators === "object" && !Array.isArray(market.custom_indicators) ? market.custom_indicators as Record<string, unknown> : {}
     const nativeLeases = customStatus.native_subscription_policy === "daily_anchor_native_leases"
 
@@ -258,13 +261,14 @@ export function AdvancedAlarmCenter() {
     const filteredEvents = useMemo(() => {
         const list = events.data?.events ?? []
         if (eventDeliveryFilter === "all") return list
+        if (eventDeliveryFilter === "uncertain") return list.filter(ev => (ev.delivery_uncertain ?? 0) > 0)
         if (eventDeliveryFilter === "pending") return list.filter(ev => ev.delivery_status === "pending" || ev.delivery_status === "sending")
         return list.filter(ev => ev.delivery_status === eventDeliveryFilter)
     }, [events.data, eventDeliveryFilter])
 
     function exportEventsCsv() {
         if (!filteredEvents.length) return
-        const header = "Olay ID,Kural Adı,Sembol,Değer,Teslim Durumu,Tetik Zamanı (TSİ),Teslim Hatası"
+        const header = "Olay ID,Kural Adı,Sembol,Değer,Teslim Durumu,Kayıt Zamanı (TSİ),Teslim Hatası,Gözlem (TSİ),Kural Sürümü,Teyitsiz Deneme"
         const lines = filteredEvents.map(ev => [
             csvSafeCell(ev.id),
             csvSafeCell(ev.rule_name),
@@ -273,6 +277,9 @@ export function AdvancedAlarmCenter() {
             csvSafeCell(deliveryLabels[ev.delivery_status] ?? ev.delivery_status),
             csvSafeCell(timeLabel(ev.created_at)),
             csvSafeCell(ev.delivery_error ?? ""),
+            csvSafeCell(ev.observed_at ? timeLabel(ev.observed_at) : ""),
+            csvSafeCell(ev.revision ?? ""),
+            csvSafeCell(ev.delivery_uncertain ?? ""),
         ].join(","))
         const csv = "\uFEFF" + [header, ...lines].join("\r\n")
         const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
@@ -347,16 +354,22 @@ export function AdvancedAlarmCenter() {
     return <PageShell label="Kalıcı izleme" title="Alarm merkezi" description="Fiyat, teknik ve izleme listesi alarmlarını buradan yönet. Etkin kurallar, tarayıcın kapalıyken de sunucuda çalışır.">
         <AlarmSuiteNav active="advanced" />
         {!allowed ? <section className="terminal-panel space-y-3 rounded-sm p-5"><p>{session ? "Alarm yönetimi için yönetici yetkisi gerekir." : "Kalıcı alarmlarını yönetmek için hesabına giriş yap."}</p><Link href="/login?next=%2Falarms" className="inline-flex min-h-10 items-center rounded-sm border border-brand/50 bg-brand/15 px-4 text-xs font-semibold text-foreground">Giriş yap</Link><p className="text-xs text-muted-foreground">Oturumun kapanması sunucudaki etkin kuralları durdurmaz.</p></section> : <>
-            {market.state === "delayed" && <div role="status" className="space-y-1 rounded-sm border border-sky-400/25 bg-sky-400/5 p-3 text-sm">
+            {delayed?.permitted === false && <p role="status" className="text-xs text-warning">BIST alarm verisi için kaynak izni bekleniyor.</p>}
+            {market.state === "delayed" && delayed?.permitted !== false && <div role="status" className="space-y-1 rounded-sm border border-sky-400/25 bg-sky-400/5 p-3 text-sm">
                 <p className="font-medium">BIST alarmları açık · En az 15 dk gecikmeli</p>
                 <p className="text-xs text-muted-foreground">Yeni 15 dakikalık mum geldikçe fiyat ve göstergeler otomatik kontrol edilir. Kapanış kuralları kendi periyodunun bitmesini bekler. İlk gözlem bildirim üretmez.</p>
                 <p className="text-xs">{delayed?.latest_end ? <>Son uygun mum {new Date(delayed.latest_end).toLocaleTimeString("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit" })} TSİ · {statistic(delayed.eligible_symbols)} sembolde fiyat var</> : "Yeni seans verisi bekleniyor. Eski fiyatla alarm çalıştırılmaz."}</p>
+                {delayed?.source && <p className="break-words text-xs text-muted-foreground">
+                    {delayed.source} · Sürüm {delayed.data_version || "bilinmiyor"} · İşlenen {statistic(delayed.processed)}
+                    {" · "}Kesinti {statistic(delayed.gaps)} · Taşma {statistic(delayed.overflows)}
+                </p>}
             </div>}
+            {!!runtime?.delivery?.uncertain && <p role="status" className="text-xs text-warning">Teyitsiz Telegram teslimi {runtime.delivery.uncertain} · Yinelenen bildirimleri olay numarasıyla karşılaştırın.</p>}
             {market.state === "provider_paused" && <p role="alert" className="rounded-sm border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">BIST canlı veri kaynağı yapılandırılmadı. Bu kaynağı bekleyen alarmlar değerlendirme yapamıyor.</p>}
             <section aria-label="Canlı alarm durumu" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <div className="terminal-panel rounded-sm p-4"><p className="flex items-center gap-2 text-xs text-muted-foreground"><Activity className="h-4 w-4 text-brand" />Sunucu</p><AlarmServiceStatus isError={status.isError} hasRuntime={Boolean(runtime)} running={runtime?.running} lastError={runtime?.last_error} lastCycleAt={runtime?.last_cycle_at} /><p className="mt-1 text-xs text-muted-foreground">Son tur: {timeLabel(runtime?.last_cycle_at)}</p></div>
                 <div className="terminal-panel rounded-sm p-4"><p className="text-xs text-muted-foreground">Son kontrol turu</p><p className="mt-2 text-sm font-semibold">{statistic(runtime?.evaluation?.ready)} hazır / {statistic(runtime?.evaluation?.checked)} kontrol</p><p className="mt-1 text-xs text-muted-foreground">Toplam {statistic(runtime?.evaluation?.total)} eşleşme · Bekleyen kontrol: {statistic(runtime?.evaluation?.backlog)}</p><p className="mt-1 text-xs text-muted-foreground">BIST · <BistSessionStatus /></p></div>
-                <div className="terminal-panel rounded-sm p-4"><p className="text-xs text-muted-foreground">Fiyat takibi</p><p className="mt-2 text-sm font-semibold">{statistic(market.fresh_symbols ?? market.ready_symbols)} {market.state === "delayed" ? "uygun" : "güncel"} / {statistic(market.tracked_symbols ?? market.symbol_count)} sembol</p><p className="mt-1 text-xs text-muted-foreground">{typeof market.state === "string" ? ({ ok: "Taze fiyat alınıyor", waiting: "İlk fiyat bekleniyor", warming: "Veri hazırlanıyor", auth_required: "Hesap bağlantısını doğrulayın", storage_error: "Veri kaydı bekletiliyor", error: "Bağlantı sorunu", running: "Veri takibi açık", connected: "Bağlantı açık", unavailable: "Veri bekleniyor", disabled: "Veri takibi kapalı", delayed: "BIST · En az 15 dk gecikmeli", provider_paused: "Hesap koruması için duraklatıldı", reconnecting: "Yeniden bağlanıyor" }[market.state] ?? "Durum ayrıntılarını inceleyin") : "İlk veri bekleniyor"}</p></div>
+                <div className="terminal-panel rounded-sm p-4"><p className="text-xs text-muted-foreground">Fiyat takibi</p><p className="mt-2 text-sm font-semibold">{statistic(market.fresh_symbols ?? market.ready_symbols)} {market.state === "delayed" ? "uygun" : "güncel"} / {statistic(market.tracked_symbols ?? market.symbol_count)} sembol</p><p className="mt-1 text-xs text-muted-foreground">{typeof market.state === "string" ? ({ ok: "Taze fiyat alınıyor", waiting: "İlk fiyat bekleniyor", warming: "Veri hazırlanıyor", auth_required: "Hesap bağlantısını doğrulayın", storage_error: "Veri kaydı bekletiliyor", error: "Bağlantı sorunu", running: "Veri takibi açık", connected: "Bağlantı açık", unavailable: "Veri bekleniyor", disabled: "Veri takibi kapalı", rights_pending: "BIST · Kaynak izni bekleniyor", delayed: "BIST · En az 15 dk gecikmeli", provider_paused: "Hesap koruması için duraklatıldı", reconnecting: "Yeniden bağlanıyor" }[market.state] ?? "Durum ayrıntılarını inceleyin") : "İlk veri bekleniyor"}</p></div>
                 <div className="terminal-panel rounded-sm p-4"><p className="text-xs text-muted-foreground">Telegram kuyruğu</p><p className="mt-2 text-sm font-semibold">{statistic(runtime?.delivery?.pending)} bekleyen · {statistic(runtime?.delivery?.failed)} başarısız</p><p className="mt-1 text-xs text-muted-foreground">{runtime?.telegram_configured ? "Sunucudaki Telegram hedefi hazır" : "Telegram bağlantı durumu bekleniyor"}</p></div>
             </section>
             <p className="text-xs leading-relaxed text-muted-foreground">Yeni tetikler canlı akıştan gelir. Ekran durumu ve olay geçmişi ayrıca beş saniyede bir kontrol edilir. Beş özel gösterge ve bunlara bağlı liste alarmları gelen fiyat olaylarıyla değerlendirilir. Standart RSI ve EMA gibi mum koşullarında geçmiş yenileme hedefi 1 dakikalık mumlarda 30 saniye, diğer periyotlarda 60 saniyedir. Seans dışında BIST’te yeni işlem fiyatı oluşmayabilir.</p>
@@ -510,6 +523,7 @@ export function AdvancedAlarmCenter() {
                                 { id: "sent", label: "Telegram Gönderildi" },
                                 { id: "pending", label: "Kuyrukta" },
                                 { id: "failed", label: "Başarısız" },
+                                { id: "uncertain", label: "Teyitsiz" },
                                 { id: "not_requested", label: "Yalnız Kayıt" },
                             ] as const).map(opt => (
                                 <button
@@ -542,7 +556,9 @@ export function AdvancedAlarmCenter() {
                             <p className="font-semibold text-foreground">{event.rule_name} · <span className="font-mono">{event.symbol}</span></p>
                             <p className="mono-numbers text-muted-foreground">{timeLabel(event.created_at)}</p>
                         </div>
-                        <p className="text-muted-foreground">Değer: <span className="mono-numbers text-foreground">{typeof event.value === "number" && Number.isFinite(event.value) ? event.value.toLocaleString("tr-TR", { maximumFractionDigits: 5 }) : "—"}</span> · {deliveryLabels[event.delivery_status] ?? event.delivery_status} · #{event.id}</p>
+                        <p className="text-muted-foreground">Değer: <span className="mono-numbers text-foreground">{typeof event.value === "number" && Number.isFinite(event.value) ? event.value.toLocaleString("tr-TR", { maximumFractionDigits: 5 }) : "—"}</span> · {deliveryLabels[event.delivery_status] ?? event.delivery_status} · {event.event_ref || "#" + event.id}</p>
+                        <p className="text-muted-foreground">Gözlem {timeLabel(event.observed_at)} · Kural sürümü {event.revision ?? "bilinmiyor"}</p>
+                        {!!event.delivery_uncertain && <p className="text-warning">{event.delivery_uncertain} gönderim denemesi teyit edilemedi. Aynı olay birden fazla kez ulaşmış olabilir.</p>}
                         {event.delivery_error && <p className="text-loss">{event.delivery_error}</p>}
                         <Link href={alarmChartHref(event.symbol, event.market_type, event.timeframe) ?? "/chart"} className="inline-flex min-h-9 items-center text-primary underline" aria-label={`${event.symbol} grafiğini aç`}>Grafiği aç</Link>
                     </article>

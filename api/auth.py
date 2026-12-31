@@ -268,6 +268,8 @@ def authenticate_user(username: str, password: str) -> dict | None:
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create JWT access token."""
     to_encode = data.copy()
+    # Distinguish sessions opened by the same account within one JWT expiry second.
+    to_encode.setdefault("jti", secrets.token_urlsafe(24))
 
     if expires_delta:
         expire = datetime.now(UTC) + expires_delta

@@ -826,9 +826,52 @@
             "title": "Close",
             "type": "number"
           },
+          "forming": {
+            "default": false,
+            "title": "Forming",
+            "type": "boolean"
+          },
           "high": {
             "title": "High",
             "type": "number"
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "last_base_closed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Base Closed"
+          },
+          "last_base_open_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Base Open Ms"
+          },
+          "last_base_volume": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Base Volume"
           },
           "low": {
             "title": "Low",
@@ -837,6 +880,11 @@
           "open": {
             "title": "Open",
             "type": "number"
+          },
+          "scheduled_short": {
+            "default": false,
+            "title": "Scheduled Short",
+            "type": "boolean"
           },
           "time": {
             "title": "Time",
@@ -1589,6 +1637,17 @@
           "value": {
             "title": "Value",
             "type": "number"
+          },
+          "warmup_bars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Bars"
           }
         },
         "required": [
@@ -1720,6 +1779,18 @@
               }
             ]
           },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          },
           "symbols": {
             "items": {
               "pattern": "^[A-Z0-9\\u4e00-\\u9fff]{1,24}$",
@@ -1762,7 +1833,7 @@
           },
           "limit": {
             "default": 25,
-            "maximum": 50.0,
+            "maximum": 100.0,
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
@@ -1787,6 +1858,18 @@
             "maxLength": 24,
             "title": "Search",
             "type": "string"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9_-]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
           },
           "sort": {
             "anyOf": [
@@ -1852,6 +1935,22 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "snapshot_age": {
+            "default": 0,
+            "title": "Snapshot Age",
+            "type": "number"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
           },
           "universe": {
             "title": "Universe",
@@ -2065,9 +2164,31 @@
             "title": "Available",
             "type": "boolean"
           },
+          "candle_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candle End"
+          },
           "code": {
             "title": "Code",
             "type": "string"
+          },
+          "data_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version"
           },
           "date": {
             "anyOf": [
@@ -2079,6 +2200,17 @@
               }
             ],
             "title": "Date"
+          },
+          "forming": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forming"
           },
           "indicators": {
             "additionalProperties": {
@@ -2133,6 +2265,17 @@
             "title": "Primary Score Label",
             "type": "string"
           },
+          "provider_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Time"
+          },
           "raw_score": {
             "anyOf": [
               {
@@ -2155,6 +2298,17 @@
             ],
             "title": "Reason"
           },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
           "secondary_score": {
             "anyOf": [
               {
@@ -2173,6 +2327,28 @@
           "signal_status": {
             "title": "Signal Status",
             "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "warmup_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Reason"
           }
         },
         "required": [
@@ -4778,6 +4954,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "data_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Data Version"
             }
           },
           {

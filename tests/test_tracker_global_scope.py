@@ -260,17 +260,23 @@ def test_closed_mode_survives_developing_observation_and_reload(tmp_path):
     restored = CryptoTrackerDisplay(tmp_path)
     restored.load()
     assert restored.rows["BTCUSDT"]["cells"]["15m"]["value"] == 21
-    assert next(restored.closed_readings(["BTCUSDT"], ["15m"], now))[2]["value"] == 20
+    assert not list(restored.closed_readings(["BTCUSDT"], ["15m"], now))
+    point = next(restored.closed_readings(["BTCUSDT"], ["15m"], now, include_stale=True))[2]
+    assert point["value"] == 20 and point["current"] is False
 
 
 def test_explicit_mode_uses_same_source_for_global_sort_and_cells(
     tmp_path, monkeypatch, api_auth_users
 ):
-    from time import time
+    from datetime import UTC
 
     from infrastructure.persistence.crypto_tracker_display import CryptoTrackerDisplay
 
-    now = time()
+    # Use a real daily boundary. A fractional wall clock can round up when
+    # converted to datetime, placing the synthetic close after its receipt.
+    now = datetime(2026, 12, 30, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(crypto_tracker_display, "time", lambda: now)
+    monkeypatch.setattr(rsi_tracker_routes, "time", lambda: now)
     cache = CryptoTrackerDisplay(tmp_path)
     symbols = ["BTCUSDT", "ETHUSDT"]
     cache.checkpoint(

@@ -29,6 +29,7 @@ export interface KlineTarget { symbol: string; interval: string }
 
 export interface BinanceKline extends KlineTarget {
     time: number
+    receivedAt?: number
     open: number
     high: number
     low: number
@@ -398,7 +399,10 @@ export class BinanceTickerFeed {
             this.reconcile()
             return
         }
-        if (message.type === "ticker_delta" && Array.isArray(message.data)) {
+        if (message.type === "market_version" && message.market === "BIST" &&
+            typeof message.version === "number" && Number.isSafeInteger(message.version)) {
+            if (typeof window !== "undefined") window.dispatchEvent(new Event("rapot:bist-version"))
+        } else if (message.type === "ticker_delta" && Array.isArray(message.data)) {
             for (const row of message.data) this.receiveQuote(row)
         } else if (message.type === "kline") {
             this.receiveKline(message.data)
@@ -431,7 +435,7 @@ export class BinanceTickerFeed {
             ![open, high, low, close, volume].every(Number.isFinite) || volume < 0 || low <= 0 ||
             low > Math.min(open, close) || high < Math.max(open, close)) return
 
-        const bar = { ...target, time, open, high, low, close, volume, isClosed }
+        const bar = { ...target, time, open, high, low, close, volume, isClosed, receivedAt: Date.now() }
         for (const interest of this.interests) {
             if (interest.kline && sameTarget(interest.kline.target, target)) interest.kline.receive(bar)
         }

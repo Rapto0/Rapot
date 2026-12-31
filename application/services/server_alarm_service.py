@@ -86,8 +86,13 @@ async def deliver_pending_notifications(
     stop = should_stop or (lambda: False)
     if stop() or time_budget_seconds <= 0 or max_deliveries <= 0 or not telegram_configured():
         return 0
+    from infrastructure.providers.market_registry import market_providers
+
+    archive = market_providers.bist_archive
     deadline = time.monotonic() + time_budget_seconds
-    event_ids = repository.pending_delivery_ids()[:max_deliveries]
+    event_ids = repository.pending_delivery_ids(allow_bist=archive.permits("delivery"))[
+        :max_deliveries
+    ]
     attempts = 0
     for position, event_id in enumerate(event_ids):
         if stop() or time.monotonic() >= deadline:
@@ -97,7 +102,8 @@ async def deliver_pending_notifications(
             await asyncio.sleep(min(1.1, max(0, deadline - time.monotonic())))
         if stop() or time.monotonic() >= deadline:
             return attempts
-        event = repository.claim_delivery(event_id)
+        # Rights may have expired during the preceding send or rate-limit wait.
+        event = repository.claim_delivery(event_id, allow_bist=archive.permits("delivery"))
         if event is None:
             continue
         attempts += 1

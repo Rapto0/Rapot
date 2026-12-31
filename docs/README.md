@@ -4,6 +4,9 @@ Güncel iş sırası, kullanıcı yetkileri ve tarihli kabul kanıtları
 [devam planında](RAPOT_DEVAM_PLANI.md) tutulur. Kod tabanıyla çalışma kuralları
 [AGENTS.md](../AGENTS.md), ilk kurulum ise [kök README](../README.md) içindedir.
 
+[P0–P2 veri kalitesi ve yerel kabul](RAPOT_VERI_KALITESI_P0_P2.md)
+kaynak izinlerini, alarm ve tarama doğruluğunu, performans ölçümlerini ve geri dönüşü açıklar.
+
 [23 Ekim hesap koruması ve güvenlik çalışması](ACCOUNT_PROTECTION_2026-10-23.md)
 TradingView otomasyonunun duraklatılmasını, dört alarmın gerçek durumunu,
 yeniden hazırlama döngüsü düzeltmesini ve PHP/Next.js güvenlik incelemesini açıklar.

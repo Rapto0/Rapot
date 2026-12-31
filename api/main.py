@@ -190,6 +190,13 @@ class StrategyInspectorTimeframeResponse(BaseModel):
     """Single timeframe inspection row."""
 
     code: str
+    source: str | None = None
+    data_version: str | None = None
+    candle_end: str | None = None
+    provider_time: str | None = None
+    received_at: str | None = None
+    forming: bool | None = None
+    warmup_reason: str | None = None
     label: str
     available: bool
     signal_status: str
@@ -401,6 +408,12 @@ class CandlePointResponse(BaseModel):
     low: float
     close: float
     volume: float | None
+    last_base_open_ms: int | None = None
+    last_base_volume: float | None = None
+    last_base_closed: bool | None = None
+    forming: bool = False
+    incomplete: bool = False
+    scheduled_short: bool = False
 
 
 class CandlesResponse(BaseModel):
@@ -657,6 +670,7 @@ async def get_strategy_inspector(
         timeframes=[
             StrategyInspectorTimeframeResponse(
                 code=timeframe["code"],
+                **_inspection_metadata(timeframe),
                 label=timeframe["label"],
                 available=bool(timeframe["available"]),
                 signal_status=str(timeframe["signal_status"]),
@@ -810,6 +824,7 @@ async def get_market_overview(
     Piyasa genel bakış verilerini döndürür (BIST 100 ve Bitcoin).
     Son 24 saatlik mini grafik verisi içerir.
     """
+    _require_legacy()
     global _market_overview_cache
     now = datetime.now()
     if _market_overview_cache and now - _market_overview_cache[0] <= _MARKET_OVERVIEW_CACHE_TTL:
@@ -852,11 +867,13 @@ async def get_market_indices(
         bist = [value for value in symbol if value.upper().endswith(".IS")]
         local = market_providers.bist_archive.quotes(bist, wall_time())
         found = {row["symbol"] for row in local}
-        local += market_providers.bist_cache.quotes([v for v in bist if v.upper() not in found])
+        if market_providers.rights.allows(("yahoo",), "display"):
+            local += market_providers.bist_cache.quotes([v for v in bist if v.upper() not in found])
         symbol = [value for value in symbol if not value.upper().endswith(".IS")]
         if not symbol:
             return local
 
+    _require_legacy()
     try:
         from application.services.market_data_service import build_market_indices_payload
 
@@ -885,6 +902,7 @@ async def get_market_ticker(
     if source == "default":
         return []
 
+    _require_legacy()
     global _market_ticker_cache
     now = datetime.now()
     if _market_ticker_cache and now - _market_ticker_cache[0] <= _MARKET_TICKER_CACHE_TTL:
@@ -1026,6 +1044,7 @@ async def get_market_metrics(
         metrics = _fetch_binance_24h_metrics(symbols)
         return {f"Kripto:{symbol}": row for symbol, row in metrics.items()}
 
+    _require_legacy()
     from application.services.market_data_service import build_market_metrics_payload
 
     return await build_market_metrics_payload(
@@ -1078,6 +1097,7 @@ def _build_strategy_inspector_response(report: dict) -> StrategyInspectorRespons
         timeframes=[
             StrategyInspectorTimeframeResponse(
                 code=timeframe["code"],
+                **_inspection_metadata(timeframe),
                 label=timeframe["label"],
                 available=bool(timeframe["available"]),
                 signal_status=timeframe["signal_status"],
@@ -1134,6 +1154,16 @@ def get_market_analysis(
         resolved_timeframe, selected_timeframes = _select_manual_analysis_timeframes(
             report, timeframe
         )
+        if (
+            report["market_type"] == "BIST"
+            and report["symbol"] in market_providers.bist_archive.records
+        ):
+            permitted = market_providers.bist_archive.permits("analysis")
+        else:
+            source = "yahoo" if report["market_type"] == "BIST" else "binance"
+            permitted = market_providers.rights.allows((source,), "analysis")
+        if not permitted:
+            raise HTTPException(503, "Bu veri için harici analiz izni doğrulanmadı.")
         signal_type = _derive_manual_signal_type(selected_timeframes)
         technical_data = build_strategy_ai_payload(
             report=report,
@@ -1182,6 +1212,8 @@ def get_market_analysis(
             updated_at=datetime.now(UTC).isoformat(),
         )
 
+    except HTTPException:
+        raise
     except StrategyInspectorError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as e:
@@ -1194,7 +1226,33 @@ async def market_capabilities() -> dict[str, ProviderCapabilities]:
     return market_providers.capabilities()
 
 
-@app.get("/candles/{symbol}", response_model=CandlesResponse, tags=["Market Data"])
+def _require_legacy():
+    if not market_providers.rights.allows(("yahoo",), "acquire", "display", "derive", "store"):
+        raise HTTPException(503, "Bu kaynağın otomatik kullanım izni doğrulanmadı.")
+
+
+def _inspection_metadata(row):
+    return {
+        key: row[key]
+        for key in (
+            "source",
+            "data_version",
+            "candle_end",
+            "provider_time",
+            "received_at",
+            "forming",
+            "warmup_reason",
+        )
+        if key in row
+    }
+
+
+@app.get(
+    "/candles/{symbol}",
+    response_model=CandlesResponse,
+    response_model_exclude_unset=True,
+    tags=["Market Data"],
+)
 @limiter.limit("180/minute")
 async def get_candles(
     request: Request,
@@ -1206,6 +1264,7 @@ async def get_candles(
         description="Timeframe (15m, 30m, 1h, 2h, 4h, 8h, 12h, 1d, 2d, 3d, 4d, 5d, 6d, 1wk, 2wk, 3wk, 1mo, 2mo, 3mo)",
     ),
     limit: int = Query(500, ge=1, le=2000),
+    data_version: Annotated[str | None, Query(max_length=128)] = None,
     before: Annotated[
         int | None,
         Query(
@@ -1213,6 +1272,8 @@ async def get_candles(
         ),
     ] = None,
 ):
+    from application.services.market_observation import bist_times, bist_version, crypto_times
+
     if market_type == "BIST" and source == "default":
         from time import time as wall_time
 
@@ -1239,6 +1300,19 @@ async def get_candles(
         symbol = symbol.upper()
         if symbol not in share_universe().symbols:
             raise HTTPException(422, "Sembol BIST kataloğunda bulunamadı.")
+        if adapter is archive:
+            allowed = archive.permits("scan")
+        elif adapter is market_providers.bist_cache:
+            allowed = market_providers.rights.allows(("yahoo",), "display", "derive")
+        else:
+            allowed = market_providers.rights.allows(
+                (adapter.source.replace("_", ""),), "acquire", "display"
+            )
+        if not allowed:
+            raise HTTPException(503, "BIST kaynak ve kullanım izni bekleniyor.")
+        version = bist_version(archive, adapter, symbol, timeframe)
+        if data_version and data_version != version:
+            raise HTTPException(409, "Mum sürümü değişti. İlk sayfayı yenileyin.")
         try:
             rows = await adapter.candles(symbol, timeframe, limit, before)
         except ValueError as error:
@@ -1248,7 +1322,28 @@ async def get_candles(
         session = (
             archive.active(symbol, wall_time()) if adapter is archive and before is None else None
         )
+        if version != bist_version(archive, adapter, symbol, timeframe):
+            raise HTTPException(409, "Mum sürümü değişti. İlk sayfayı yenileyin.")
+        if (
+            session
+            and timeframe in PERIODS
+            and not (rows and rows[-1].get("end", rows[-1]["time"]) == session["date"])
+        ):
+            session = None
+        metadata = (
+            bist_times(
+                rows,
+                timeframe,
+                archive.records.get(symbol, {}),
+                archive.intraday.get(symbol, {}),
+                session,
+            )
+            if adapter is archive
+            else {}
+        )
         return {
+            **metadata,
+            "data_version": version,
             "source": "bist_delayed"
             if session
             else (
@@ -1279,7 +1374,9 @@ async def get_candles(
 
     from application.services.market_data_service import build_candles_payload
 
-    return await build_candles_payload(
+    if market_type == "BIST":
+        _require_legacy()
+    payload = await build_candles_payload(
         symbol=symbol,
         market_type=market_type,
         timeframe=timeframe,
@@ -1288,6 +1385,18 @@ async def get_candles(
         before=before,
         logger=logger,
     )
+    if payload.get("source") == "binance":
+        from api.snapshot_pages import session_key
+        from application.services.market_observation import rest_history_versions
+
+        payload.update(crypto_times(payload, datetime.now(UTC)))
+        version = rest_history_versions.observe(
+            session_key(request), payload, before, limit, data_version
+        )
+        if data_version and not version:
+            raise HTTPException(409, "Kripto mum sürümü değişti. İlk sayfayı yenileyin.")
+        payload["data_version"] = version
+    return payload
 
 
 # ==================== STARTUP/SHUTDOWN ====================

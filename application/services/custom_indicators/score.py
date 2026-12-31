@@ -259,7 +259,6 @@ def _weighted(
             previous_dip = previous_top = False
             continue
         rows = []
-        weight_sum = weighted_sum = 0.0
         active_count = ready_count = 0
         for key, timeframe, _, _ in _WEIGHTED_FRAMES:
             bars, times, values, gains, losses, closed_indices, closed_ends, safe_prefixes = (
@@ -298,8 +297,6 @@ def _weighted(
                 active_count += 1
                 if value is not None:
                     ready_count += 1
-                    weight_sum += weight
-                    weighted_sum += value * weight
             rows.append(
                 {
                     "slot": key,
@@ -307,9 +304,20 @@ def _weighted(
                     "enabled": enabled,
                     "rsi": value,
                     "weight": weight,
+                    "seed_policy": "wilder-confirmed-v1",
+                    "reason": "disabled"
+                    if not enabled
+                    else "zero_weight"
+                    if not weight
+                    else "confirmed_seed_required"
+                    if value is None
+                    else None,
                     "ready": value is not None,
                 }
             )
+        required = [r for r in rows if r["enabled"] and r["ready"] and r["weight"] > 0]
+        weight_sum = sum(r["weight"] for r in required)
+        weighted_sum = sum(r["rsi"] * r["weight"] for r in required)
         score = weighted_sum / weight_sum if weight_sum > 0 else None
         dip = score is not None and score <= inputs["dipThresh"]
         top = score is not None and score >= inputs["tepeThresh"]
@@ -420,6 +428,12 @@ def _snapshot(
                     "top_streak": top_streak,
                     "dip_score": dip_score,
                     "top_score": top_score,
+                    "seed_policy": "snapshot-confirmed-zero-v1",
+                    "reason": "disabled"
+                    if not enabled
+                    else "confirmed_seed_required"
+                    if value is None
+                    else None,
                     "ready": value is not None,
                 }
             )

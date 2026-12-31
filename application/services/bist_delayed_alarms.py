@@ -6,8 +6,11 @@ import sqlite3
 import uuid
 import zlib
 from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
+from types import SimpleNamespace
 
 from application.services.advanced_alarm_conditions import evaluate_prepared_condition, field_key
 from application.services.advanced_alarm_series import utc
@@ -24,33 +27,76 @@ from infrastructure.providers.bist_archive import (
     unverified_corporate_action,
 )
 from infrastructure.providers.bist_intraday_archive import aggregate
-from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
+from infrastructure.providers.exchange_calendar import ISTANBUL, bist_fresh, bist_regular_end
 
 MAX_AGE = 3600
+MAX_CLOSES = 4
 MAX_PAIRS = 5000
 FAST = {"15": "15m", "30": "30m", "60": "1h", "120": "2h", "240": "4h"}
 
 
 def fresh(record, now):
-    if not record:
-        return False
-    end = record["end"]
-    day = datetime.fromtimestamp(end, ISTANBUL)
-    kind = session_calendar.day_type("BIST", day.date())
-    return (
-        BIST_DELAY_SECONDS <= now - end <= MAX_AGE
-        and end % 900 == 0
-        and kind in ("regular", "half")
-        and 600 < day.hour * 60 + day.minute <= (780 if kind == "half" else 1080)
-        and day.date().isoformat()
-        == record["date"]
-        == datetime.fromtimestamp(now, ISTANBUL).date().isoformat()
-        and end + BIST_DELAY_SECONDS <= record["received"] <= now
-    )
+    return bist_fresh(record, now) and "received" in record
 
 
 def unknown(reason):
     return {"ready": False, "matched": None, "source": "bist_delayed", "reason": reason}
+
+
+def pending_cuts(session, cursor, now):
+    """Retain a consumer's last four published closes, never the bootstrap history.
+
+    The archive atomically replaces a symbol's packed series and keeps earlier
+    quarters. Use that shared series as the queue, and slice before indicators
+    see a later bar's extrema. Expired unconsumed rows break continuity.
+    """
+    if not cursor or not session.get("packed") or session["end"] - cursor <= 900:
+        return [session], 0
+    rows = json.loads(zlib.decompress(session["packed"]))
+    day = session["date"]
+    start = len(rows)
+    while start and rows[start - 1][0][:10] == day:
+        start -= 1
+    cuts, dropped = [], 0
+    arrivals = session.get("arrivals", {})
+    for index in range(start, len(rows) - 1):
+        opening = rows[index][0]
+        end = datetime.fromisoformat(opening).timestamp() + 900
+        if end <= cursor:
+            continue
+        received_complete, released_at = arrivals.get(
+            opening, (session.get("received_complete", session["received"]), session["received"])
+        )
+        cut = {
+            "date": day,
+            "end": end,
+            "received": released_at,
+            "received_complete": received_complete,
+            "eligible": end + BIST_DELAY_SECONDS,
+        }
+        if (
+            index < len(rows) - MAX_CLOSES
+            or not 0 < received_complete <= released_at
+            or not fresh(cut, now)
+        ):
+            dropped += 1
+            continue
+        latest = rows[start : index + 1]
+        cuts.append(
+            {
+                **cut,
+                "today": {
+                    "time": day,
+                    "open": latest[0][1],
+                    "high": max(r[2] for r in latest),
+                    "low": min(r[3] for r in latest),
+                    "close": latest[-1][4],
+                    "volume": None,
+                },
+                "packed": zlib.compress(json.dumps(rows[: index + 1]).encode(), 1),
+            }
+        )
+    return [*cuts, session], dropped
 
 
 @dataclass
@@ -266,19 +312,24 @@ class DelayedBistAlarms:
         self._stats = {}
         self._stats_until = 0
         self._coverage = {}
+        self.processed = self.gaps = self.overflows = 0
+
+    def permitted(self):
+        return hasattr(self.archive, "permits") and self.archive.permits("alarm")
 
     def coverage(self, now):
         self.status(now)
         return self._coverage
 
     def status(self, now):
-        if now >= self._stats_until:
-            sessions = self.archive.intraday
+        permitted = self.permitted()
+        if now >= self._stats_until or permitted != self._stats.get("permitted"):
+            sessions = self.archive.intraday if permitted else {}
             ends = [r["end"] for r in sessions.values() if fresh(r, now)]
             counts = {}
             for (rid, rev, symbol), pair in list(self.cache.items()):
                 rec = sessions.get(symbol)
-                if not pair.stamp or not rec or rec["end"] != pair.stamp or not fresh(rec, now):
+                if not pair.stamp or not fresh(rec, now) or rec["end"] != pair.stamp:
                     continue
                 row = counts.setdefault((rid, rev), [0, 0])
                 row[0] += 1
@@ -286,6 +337,8 @@ class DelayedBistAlarms:
             self._coverage = counts
             self._stats = {
                 "source": "bist_delayed",
+                "permitted": permitted,
+                "data_version": str(getattr(self.archive, "generation", 0)) if permitted else None,
                 "minimum_delay_seconds": BIST_DELAY_SECONDS,
                 "max_age_seconds": MAX_AGE,
                 "latest_end": utc(max(ends, default=None)),
@@ -293,10 +346,43 @@ class DelayedBistAlarms:
                 "cached_symbols": len(sessions),
             }
             self._stats_until = now + 5
-        return self._stats
+        return dict(self._stats, processed=self.processed, gaps=self.gaps, overflows=self.overflows)
 
     def snapshot(self, rule, symbol, plan, now):
+        snapshot, commit = self.prepare(rule, symbol, plan, now)
+        if commit:
+            commit()
+        return snapshot
+
+    def _commit(self, key, pair, count, gaps, dropped, seeds=()):
+        self.processed += count
+        self.gaps += gaps
+        self.overflows += dropped
+        self._stats_until = 0
+        if pair is None:
+            self.cache.pop(key, None)
+            return
+        self.cache[key] = pair
+        self.cache.move_to_end(key)
+        for args in seeds:
+            self.archive.stage_study(*args)
+        while len(self.cache) > MAX_PAIRS:
+            self.cache.popitem(last=False)
+            self.overflows += 1
+            self.gaps += 1
+
+    def prepare(self, rule, symbol, plan, now):
+        """Compute on private copies. Only the engine's accepted commit advances the cursor."""
         key = (rule["id"], rule.get("revision", 0), symbol)
+        pair = self.cache.get(key)
+
+        def reset(reason):
+            return dict(unknown(reason), hold=True), (
+                partial(self._commit, key, None, 0, 1, 0) if pair else None
+            )
+
+        if not self.permitted():
+            return reset("BIST alarm verisi için kullanım izni bekleniyor.")
         session = self.archive.intraday.get(symbol)
         daily = self.archive.records.get(symbol)
         closed = rule["trigger"] == "bar_close"
@@ -305,51 +391,87 @@ class DelayedBistAlarms:
             return dict(
                 unknown("Gecikmeli BIST mumu bekleniyor. Son veri eski veya seans kapalı."),
                 hold=True,
-            )
-        uses_daily = tf not in FAST or any(
-            canonical_timeframe(ref["timeframe"]) not in FAST for ref in plan.fields
-        )
-        if uses_daily and unverified_corporate_action(
+            ), None
+        if unverified_corporate_action(
             daily,
-            session if not closed else None,
+            session if not closed or tf in FAST else None,
             getattr(self.archive, "adjustment_warnings", ()),
             symbol,
         ):
-            return dict(
-                unknown("Fiyat ölçeği veya sermaye artırımı doğrulaması bekleniyor."),
-                hold=True,
-            )
+            return reset("Fiyat ölçeği veya sermaye artırımı doğrulaması bekleniyor.")
         if closed and tf in FAST and not fresh(session, now):
-            return dict(unknown("Gün içi kapanış bekleniyor."), hold=True)
+            return dict(unknown("Gün içi kapanış bekleniyor."), hold=True), None
         if closed and tf not in FAST and (not daily or daily["date"] != expected_session(now)):
-            return dict(unknown("Güncel BIST kapanışı bekleniyor."), hold=True)
+            return dict(unknown("Güncel BIST kapanışı bekleniyor."), hold=True), None
         stamp = session["end"] if session and (not closed or tf in FAST) else 0
         token = (
             stamp,
             daily["date"] if daily else None,
             daily.get("data_epoch", id(daily)) if daily else None,
             daily.get("adjustment_factor", 1) if daily else 1,
-            session["received"] if stamp else None,
+            session.get("data_epoch", session["received"]) if stamp else None,
+            (
+                tuple(session.get("inputs", ())),
+                session.get("source"),
+                session.get("calculation_version"),
+                session.get("revision"),
+            )
+            if stamp
+            else None,
         )
-        pair = self.cache.get(key)
         if pair and pair.token == token:
-            return pair.result
+            return pair.result, None
         if pair and stamp and stamp < pair.stamp:
-            self.cache.pop(key, None)
-            return unknown("Sırasız gözlem.")
+            return reset("Sırasız gözlem.")
+        try:
+            cuts, dropped = (
+                pending_cuts(session, pair.stamp, now) if pair and stamp else ([session], 0)
+            )
+        except (ValueError, KeyError, IndexError, TypeError, zlib.error):
+            return reset("Gün içi mum sırası doğrulanamadı.")
+        # LiveEvaluator carries mutable signal zones, cached output and ranges.
+        working = None if dropped else deepcopy(pair)
+        results = []
+        seeds = []
+        archive = SimpleNamespace(
+            records={symbol: daily} if daily else {},
+            daily=self.archive.daily,
+            intraday={},
+        )
+        if hasattr(self.archive, "stage_study"):
+            archive.stage_study = lambda *args: seeds.append(args)
+        gaps = int(bool(dropped))
+        for cut in cuts:
+            current = (cut["end"], *token[1:]) if stamp else token
+            before = working
+            archive.intraday[symbol] = cut
+            working = self._calculate(
+                archive, rule, symbol, plan, now, current, working, tf, closed
+            )
+            gaps += int(bool(before and before.generation != working.generation))
+            results.append(working.result)
+        snapshot = results[-1]
+        if len(results) > 1:
+            snapshot = dict(snapshot, earlier=results[:-1])
+        return snapshot, partial(self._commit, key, working, len(results), gaps, dropped, seeds)
+
+    @staticmethod
+    def _calculate(archive, rule, symbol, plan, now, token, pair, tf, closed):
+        session = archive.intraday[symbol]
+        stamp = token[0]
         if pair and (
             pair.token[3] != token[3]
+            or pair.token[5] != token[5]
             or (closed and token[1] == pair.token[1] and token[2] != pair.token[2])
+            or (stamp and stamp == pair.stamp)
         ):
             pair = None
         rollover = False
         if pair and stamp and stamp > pair.stamp and pair.stamp:
             prior = datetime.fromtimestamp(pair.stamp, ISTANBUL)
             current = datetime.fromtimestamp(stamp, ISTANBUL)
-            final_hour = 13 if session_calendar.day_type("BIST", prior.date()) == "half" else 18
             rollover = (
-                prior.hour == final_hour
-                and prior.minute == 0
+                prior == bist_regular_end(prior.date())
                 and current.hour == 10
                 and current.minute == 15
                 and prior.date().isoformat() == expected_session(stamp) == token[1]
@@ -366,6 +488,8 @@ class DelayedBistAlarms:
             and datetime.fromtimestamp(pair.end, ISTANBUL).date().isoformat() == session["date"]
             and (tf not in FAST or stamp - pair.stamp == 900)
         )
+        if closed and stamp and pair and not rollover and stamp - pair.stamp != 900:
+            pair = None
         if not pair or (not closed and not rollover and not continuous):
             pair = Pair()
         elif not closed and (rollover or tf.isdigit()):
@@ -375,7 +499,7 @@ class DelayedBistAlarms:
                 pair.bar = 0
         try:
             if closed:
-                bar, end, values = closed_values(self.archive, symbol, plan, tf, now)
+                bar, end, values = closed_values(archive, symbol, plan, tf, now)
                 if (
                     not end
                     or end + BIST_DELAY_SECONDS > now
@@ -385,14 +509,14 @@ class DelayedBistAlarms:
                 if pair.result and pair.bar == bar:
                     pair.token = token
                     pair.stamp = stamp
-                    return pair.result
+                    return pair
                 if pair.end and (end <= pair.end or now - end > MAX_AGE):
                     pair = Pair()
             else:
-                sample = Sample(self.archive, symbol, session, now)
+                sample = Sample(archive, symbol, session, now)
                 price = session["today"]["close"]
                 if not math.isfinite(price) or price <= 0:
-                    return unknown("Fiyat geçersiz.")
+                    raise ValueError("Fiyat geçersiz.")
                 end = stamp
                 if tf.isdigit():
                     minutes = max(int(tf), 15)
@@ -449,8 +573,4 @@ class DelayedBistAlarms:
         pair.stamp = stamp
         pair.token = token
         pair.result = result
-        self.cache[key] = pair
-        self.cache.move_to_end(key)
-        while len(self.cache) > MAX_PAIRS:
-            self.cache.popitem(last=False)
-        return result
+        return pair

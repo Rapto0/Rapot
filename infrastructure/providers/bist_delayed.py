@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 
 from domain.market_providers import BIST_DELAY_SECONDS
-from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
+from infrastructure.providers.exchange_calendar import ISTANBUL, bist_slot, session_calendar
 
 URL = "https://raw.githubusercontent.com/ceude/borsa-pano/{}/history.js"
 PREFIX = "window.STOCK_HISTORY="
@@ -186,10 +186,7 @@ def validated(
             ):
                 continue
             dt = datetime.fromtimestamp(stamp, ISTANBUL)
-            kind = session_calendar.day_type("BIST", dt.date())
-            if kind not in ("regular", "half") or not 10 <= dt.hour < (
-                13 if kind == "half" else 18
-            ):
+            if not bist_slot(dt):
                 continue
             iso = dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             if result and iso <= result[-1][0]:
@@ -213,7 +210,7 @@ def download(directory: Path, revision, etag=None, *, metadata=None):
         if metadata is not None:
             metadata.update(
                 status=res.status_code,
-                received=time.time(),
+                headers_at=time.time(),
                 last_modified=res.headers.get("last-modified"),
             )
         if res.status_code == 304:
@@ -225,6 +222,8 @@ def download(directory: Path, revision, etag=None, *, metadata=None):
                 if target.tell() + len(chunk) > MAX_BYTES or time.monotonic() > deadline:
                     raise ValueError("Intraday feed exceeded download budget")
                 target.write(chunk)
+            if metadata is not None:
+                metadata.update(received=time.time(), size=target.tell())
             target.seek(0)
             return target.read().decode("utf-8"), res.headers.get("etag")
 

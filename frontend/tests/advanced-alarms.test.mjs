@@ -248,6 +248,12 @@ test('provider pause is visible outside collapsed details and does not alter sav
   assert.doesNotMatch(harness({ allowed: false, marketStatus: { state: 'provider_paused' } }).text(), /BIST canlı veri kaynağı yapılandırılmadı/);
 });
 
+test('blocked BIST source does not advertise active delayed evaluation', () => {
+  const view = harness({ marketStatus: { state: 'rights_pending', delayed: { permitted: false } } });
+  assert.match(view.text(), /BIST alarm verisi için kaynak izni bekleniyor/);
+  assert.doesNotMatch(view.text(), /BIST · En az 15 dk gecikmeli/);
+});
+
 test('custom worker status separates pending results from standard chart history and cache totals', () => {
   const view = harness({ marketStatus: { history_ready: 99, custom_indicators: {
     running: true, configured: 3, blocked_configurations: 2, requested_rule_symbols: 20, pending_or_stale_rule_symbols: 7,
@@ -515,6 +521,7 @@ function serverPanelHarness({ allowed = true, listRows = [mixedList], quotes = {
   let cursor = 0, tree;
   const hooks = { useRef(value) { return {current:value} }, useEffect() {}, useMemo(fn) { return fn(); }, useState(initial) { const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial; return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }]; } };
   const panel = load('../src/components/charts/server-watchlist-panel.tsx', {
+    '@/lib/market-data-label': load('../src/lib/market-data-label.ts'),
     react: { ...React, ...hooks }, 'react/jsx-runtime': jsxRuntime, 'next/link': { default: 'a' },
     'lucide-react': new Proxy({}, {get: () => 'test-icon'}), './watchlist-editor': {WatchlistEditor:'editor'},
     '@tanstack/react-query': { useQueryClient() { return {} }, useQuery(options) { queries.push(options); return { data: { watchlists: listRows }, isLoading: false, refetch() {} }; } },

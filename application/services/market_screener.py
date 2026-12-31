@@ -1,6 +1,5 @@
 """Filter and page existing market observations without requesting indicator work."""
 
-from datetime import UTC, datetime
 from math import ceil, isfinite
 from typing import Literal
 
@@ -97,7 +96,14 @@ class ScreenerQuery(BaseModel):
     sort: Metric | None = None
     descending: bool = True
     page: int = Field(default=1, ge=1, le=2000)
-    limit: int = Field(default=25, ge=1, le=50)
+    limit: int = Field(default=25, ge=1, le=100)
+    snapshot_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{32}$")
+
+    @model_validator(mode="after")
+    def validate_limit(self):
+        if self.limit > 50 and self.limit != 100:
+            raise ValueError("En fazla 50 veya tam 100 satır seçin.")
+        return self
 
 
 class Reading(BaseModel):
@@ -105,6 +111,7 @@ class Reading(BaseModel):
     as_of: float
     source: str
     kind: Literal["live", "closed"]
+    warmup_bars: int | None = None
 
 
 class ScreenerRow(BaseModel):
@@ -113,6 +120,8 @@ class ScreenerRow(BaseModel):
 
 
 class ScreenerResult(BaseModel):
+    snapshot_id: str | None = None
+    snapshot_age: float = 0
     market: Market
     observed_at: float
     universe: int
@@ -188,6 +197,7 @@ def scan_market(
     *,
     archive=None,
     crypto_display=None,
+    all_rows=False,
 ) -> ScreenerResult:
     search = query.search.strip().upper()
     members = {symbol for symbol in universe if search in symbol}
@@ -215,16 +225,14 @@ def scan_market(
     if query.market == "Kripto" and crypto_display and rsi_periods:
         # The checkpoint can contain observations of still-open candles. Only
         # verified, completed Binance candles can fill a missing current RSI.
-        from application.services.crypto_tracker_warmup import bar_end
-        from infrastructure.providers.binance_native_indicators import chart_timeframe
-
         for symbol, period, point in crypto_display.closed_readings(members, rsi_periods, now):
-            end = bar_end(
-                datetime.fromtimestamp(point["bar_time"], UTC), chart_timeframe(rsi_periods[period])
-            ).timestamp()
-            if end <= now and end <= point["received_at"]:
+            if point["current"]:
                 fallback.setdefault(symbol, {})[f"rsi:{period}"] = Reading(
-                    value=point["value"], as_of=end, source="binance_checkpoint", kind="closed"
+                    value=point["value"],
+                    as_of=point["bar_end"],
+                    source="binance_checkpoint",
+                    kind="closed",
+                    warmup_bars=point.get("warmup_bars"),
                 )
     coverage = dict.fromkeys((*PRICE_FIELDS, *fields), 0)
     matched = []
@@ -274,5 +282,5 @@ def scan_market(
         page=page,
         pages=pages,
         limit=query.limit,
-        rows=matched[start : start + query.limit],
+        rows=matched if all_rows else matched[start : start + query.limit],
     )

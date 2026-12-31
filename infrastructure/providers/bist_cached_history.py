@@ -12,7 +12,7 @@ from urllib.parse import quote
 import pandas as pd
 
 from infrastructure.providers.bist_daily import MarketSourceError, daily_bars, last_day_for_history
-from infrastructure.providers.exchange_calendar import ISTANBUL, session_calendar
+from infrastructure.providers.exchange_calendar import ISTANBUL, bist_close, session_calendar
 
 logger = logging.getLogger(__name__)
 SOURCE = "bist_yahoo_local_cache"
@@ -25,8 +25,10 @@ MAX_RECORD_BYTES = 8 * 1024 * 1024
 
 
 def _close_timestamp(day):
-    hour, minute = (13, 0) if session_calendar.day_type("BIST", day) == "half" else (18, 15)
-    return datetime.combine(day, time(hour, minute), ISTANBUL).timestamp()
+    if session_calendar.day_type("BIST", day) in ("regular", "half"):
+        return bist_close(day).timestamp()
+    # Archived legacy dates have no intraday session profile.
+    return datetime.combine(day, time(18, 15), ISTANBUL).timestamp()
 
 
 def _frame(rows):
