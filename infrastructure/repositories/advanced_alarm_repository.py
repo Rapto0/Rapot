@@ -613,8 +613,6 @@ def delivery_status(owner):
 
 
 def claim_delivery(now=None):
-    from infrastructure.providers.market_registry import market_providers
-
     now = now or utc_now_naive()
     with get_session_factory()() as session:
         _write(session)
@@ -625,9 +623,6 @@ def claim_delivery(now=None):
             select(Event)
             .where(
                 Event.delivery_status == "pending",
-                True
-                if market_providers.bist_archive.permits("delivery")
-                else Event.market_type != "BIST",
                 (Event.next_attempt_at.is_(None)) | (Event.next_attempt_at <= now),
             )
             .order_by(Event.id)

@@ -819,11 +819,6 @@ class TelegramFailure(Exception):
 
 async def send_telegram(event):
     """No client request logger, redirects or provider error bodies enter logs/storage."""
-    if event["market_type"] == "BIST":
-        from infrastructure.providers.market_registry import market_providers
-
-        if not market_providers.bist_archive.permits("delivery"):
-            raise TelegramFailure()
     message = (
         f"Rapot alarmı #{event['id']}\n{event['rule_name']}\n"
         f"{event['symbol']} ({event['market_type']}) · {event['category']}\n"

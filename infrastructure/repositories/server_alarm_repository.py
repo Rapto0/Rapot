@@ -333,14 +333,12 @@ def record_cycle_result(snapshot: dict, errors: list[str]) -> None:
         session.commit()
 
 
-def claim_delivery(event_id: int, *, allow_bist: bool = False) -> dict | None:
+def claim_delivery(event_id: int) -> dict | None:
     with get_session_factory()() as session:
         _begin_write(session)
         event = session.get(ServerAlarmEvent, event_id)
         now = utc_now_naive()
         if event is None or event.delivery_status != "pending":
-            return None
-        if event.market_type == "BIST" and not allow_bist:
             return None
         if event.next_attempt_at and event.next_attempt_at > now:
             return None
@@ -382,14 +380,13 @@ def finish_delivery(event_id: int, sent: bool) -> None:
         session.commit()
 
 
-def pending_delivery_ids(*, allow_bist: bool = False) -> list[int]:
+def pending_delivery_ids() -> list[int]:
     with get_session_factory()() as session:
         return list(
             session.scalars(
                 select(ServerAlarmEvent.id)
                 .where(
                     ServerAlarmEvent.delivery_status == "pending",
-                    True if allow_bist else ServerAlarmEvent.market_type != "BIST",
                     ServerAlarmEvent.next_attempt_at <= utc_now_naive(),
                 )
                 .order_by(ServerAlarmEvent.id)

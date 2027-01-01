@@ -26,7 +26,6 @@ def _measured_load(stage, load):
 async def crypto_tracker_display_runtime(app, settings):
     from infrastructure.providers.market_registry import market_providers
 
-    rights = market_providers.rights
     cache = CryptoTrackerDisplay(Path(settings.cache_database_path).parent)
 
     write_lock = asyncio.Lock()
@@ -34,8 +33,6 @@ async def crypto_tracker_display_runtime(app, settings):
     def save(observed=None):
         from application.services.advanced_alarm_market_data import get_advanced_market_data
 
-        if not rights.allows(("binance",), "store", "derive"):
-            return
         try:
             cache.checkpoint(
                 observed
@@ -46,17 +43,13 @@ async def crypto_tracker_display_runtime(app, settings):
             logger.warning("Binance tracker display checkpoint could not be saved")
 
     try:
-        if rights.allows(("binance",), "display", "derive", "store"):
-            await asyncio.to_thread(_measured_load, "startup.crypto.load", cache.load)
+        await asyncio.to_thread(_measured_load, "startup.crypto.load", cache.load)
     except (OSError, ValueError):
         logger.warning("Binance tracker display checkpoint could not be read")
     app.state.crypto_tracker_display = cache
     bist_cache = market_providers.bist_cache
-    if rights.allows(("yahoo",), "display", "derive"):
-        await asyncio.to_thread(bist_cache.refresh)
-        app.state.bist_cached_history = bist_cache
-    else:
-        app.state.bist_cached_history = None
+    await asyncio.to_thread(bist_cache.refresh)
+    app.state.bist_cached_history = bist_cache
     archive = market_providers.bist_archive
     try:
         await asyncio.to_thread(_measured_load, "startup.bist.daily", archive.load)
@@ -84,8 +77,7 @@ async def crypto_tracker_display_runtime(app, settings):
                 await asyncio.wait_for(stop.wait(), timeout=REFRESH_SECONDS)
             except TimeoutError:
                 await publish()
-                if rights.allows(("yahoo",), "display", "derive"):
-                    await asyncio.to_thread(bist_cache.refresh)
+                await asyncio.to_thread(bist_cache.refresh)
 
     async def announce():
         from api.realtime import manager
@@ -95,20 +87,15 @@ async def crypto_tracker_display_runtime(app, settings):
             await asyncio.sleep(1)
             if archive.market_generation != last:
                 last = archive.market_generation
-                if archive.permits("display"):
-                    await manager.broadcast(
-                        {"type": "market_version", "market": "BIST", "version": last},
-                        channel="ticker",
-                    )
+                await manager.broadcast(
+                    {"type": "market_version", "market": "BIST", "version": last},
+                    channel="ticker",
+                )
 
     worker = asyncio.create_task(checkpoint(), name="crypto-tracker-display")
     notifier = asyncio.create_task(announce(), name="market-version")
     warmup = None
-    if (
-        settings.app_env != "test"
-        and settings.crypto_tracker_warmup_enabled
-        and rights.allows(("binance",), "acquire", "store", "derive", "display")
-    ):
+    if settings.app_env != "test" and settings.crypto_tracker_warmup_enabled:
         from application.services.crypto_tracker_warmup import warm_crypto_catalog
         from infrastructure.binance_market_gateway import market_gateway
 
@@ -139,11 +126,8 @@ async def crypto_tracker_display_runtime(app, settings):
 
 @asynccontextmanager
 async def tracker_history_runtime(app, settings):
-    from infrastructure.providers.market_registry import market_providers
-
     source = settings.rsi_tracker_history_source
-    rights = market_providers.rights
-    if not source or not rights.allows(("local",), "derive", "store", "display"):
+    if not source:
         yield
         return
     try:
@@ -166,9 +150,6 @@ async def tracker_history_runtime(app, settings):
 
     async def prepare():
         while not stop.is_set():
-            if not rights.allows(("local",), "derive", "store", "display"):
-                app.state.rsi_tracker_history = None
-                return
             try:
                 await asyncio.to_thread(cache.refresh)
             except (OSError, sqlite3.Error):

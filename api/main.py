@@ -824,7 +824,6 @@ async def get_market_overview(
     Piyasa genel bakış verilerini döndürür (BIST 100 ve Bitcoin).
     Son 24 saatlik mini grafik verisi içerir.
     """
-    _require_legacy()
     global _market_overview_cache
     now = datetime.now()
     if _market_overview_cache and now - _market_overview_cache[0] <= _MARKET_OVERVIEW_CACHE_TTL:
@@ -867,13 +866,11 @@ async def get_market_indices(
         bist = [value for value in symbol if value.upper().endswith(".IS")]
         local = market_providers.bist_archive.quotes(bist, wall_time())
         found = {row["symbol"] for row in local}
-        if market_providers.rights.allows(("yahoo",), "display"):
-            local += market_providers.bist_cache.quotes([v for v in bist if v.upper() not in found])
+        local += market_providers.bist_cache.quotes([v for v in bist if v.upper() not in found])
         symbol = [value for value in symbol if not value.upper().endswith(".IS")]
         if not symbol:
             return local
 
-    _require_legacy()
     try:
         from application.services.market_data_service import build_market_indices_payload
 
@@ -902,7 +899,6 @@ async def get_market_ticker(
     if source == "default":
         return []
 
-    _require_legacy()
     global _market_ticker_cache
     now = datetime.now()
     if _market_ticker_cache and now - _market_ticker_cache[0] <= _MARKET_TICKER_CACHE_TTL:
@@ -1044,7 +1040,6 @@ async def get_market_metrics(
         metrics = _fetch_binance_24h_metrics(symbols)
         return {f"Kripto:{symbol}": row for symbol, row in metrics.items()}
 
-    _require_legacy()
     from application.services.market_data_service import build_market_metrics_payload
 
     return await build_market_metrics_payload(
@@ -1154,16 +1149,6 @@ def get_market_analysis(
         resolved_timeframe, selected_timeframes = _select_manual_analysis_timeframes(
             report, timeframe
         )
-        if (
-            report["market_type"] == "BIST"
-            and report["symbol"] in market_providers.bist_archive.records
-        ):
-            permitted = market_providers.bist_archive.permits("analysis")
-        else:
-            source = "yahoo" if report["market_type"] == "BIST" else "binance"
-            permitted = market_providers.rights.allows((source,), "analysis")
-        if not permitted:
-            raise HTTPException(503, "Bu veri için harici analiz izni doğrulanmadı.")
         signal_type = _derive_manual_signal_type(selected_timeframes)
         technical_data = build_strategy_ai_payload(
             report=report,
@@ -1224,11 +1209,6 @@ def get_market_analysis(
 @app.get("/market/capabilities", tags=["Market Data"])
 async def market_capabilities() -> dict[str, ProviderCapabilities]:
     return market_providers.capabilities()
-
-
-def _require_legacy():
-    if not market_providers.rights.allows(("yahoo",), "acquire", "display", "derive", "store"):
-        raise HTTPException(503, "Bu kaynağın otomatik kullanım izni doğrulanmadı.")
 
 
 def _inspection_metadata(row):
@@ -1300,16 +1280,6 @@ async def get_candles(
         symbol = symbol.upper()
         if symbol not in share_universe().symbols:
             raise HTTPException(422, "Sembol BIST kataloğunda bulunamadı.")
-        if adapter is archive:
-            allowed = archive.permits("scan")
-        elif adapter is market_providers.bist_cache:
-            allowed = market_providers.rights.allows(("yahoo",), "display", "derive")
-        else:
-            allowed = market_providers.rights.allows(
-                (adapter.source.replace("_", ""),), "acquire", "display"
-            )
-        if not allowed:
-            raise HTTPException(503, "BIST kaynak ve kullanım izni bekleniyor.")
         version = bist_version(archive, adapter, symbol, timeframe)
         if data_version and data_version != version:
             raise HTTPException(409, "Mum sürümü değişti. İlk sayfayı yenileyin.")
@@ -1374,8 +1344,6 @@ async def get_candles(
 
     from application.services.market_data_service import build_candles_payload
 
-    if market_type == "BIST":
-        _require_legacy()
     payload = await build_candles_payload(
         symbol=symbol,
         market_type=market_type,

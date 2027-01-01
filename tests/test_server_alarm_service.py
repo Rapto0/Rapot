@@ -312,9 +312,7 @@ def queued_event():
     return rule
 
 
-def test_bist_delivery_rights_skip_before_claim_without_blocking_crypto(alarm_clock, monkeypatch):
-    from infrastructure.providers.market_registry import market_providers
-
+def test_bist_and_crypto_delivery_through_mock_sender(alarm_clock, monkeypatch):
     bist = {"market_type": "BIST", "symbol": "THYAO"}
     rule = service.save_rule("admin", payload(symbols=[bist], timeframe="1d", notify_telegram=True))
     repository.record_evaluation(rule, bist, evaluation())
@@ -323,17 +321,11 @@ def test_bist_delivery_rights_skip_before_claim_without_blocking_crypto(alarm_cl
     sender = AsyncMock()
     monkeypatch.setattr(service, "telegram_configured", lambda: True)
     monkeypatch.setattr(service, "send_telegram_message", sender)
-    permitted = False
-    monkeypatch.setattr(market_providers.bist_archive, "permits", lambda purpose: permitted)
-    assert asyncio.run(service.deliver_pending_notifications(max_deliveries=1)) == 1
-    assert "BTCUSDT" in sender.call_args.args[0]
-    assert repository.claim_delivery(event_id, allow_bist=False) is None
-    # Permission restoration can claim immediately. No denied lease or retry
-    # was consumed and the original event id remains unchanged.
-    permitted = True
-    assert asyncio.run(service.deliver_pending_notifications()) == 1
-    assert f"#{event_id}" in sender.call_args.args[0]
-    assert "THYAO" in sender.call_args.args[0]
+    assert asyncio.run(service.deliver_pending_notifications()) == 2
+    assert sender.await_count == 2
+    messages = [call.args[0] for call in sender.await_args_list]
+    assert any("BTCUSDT" in message for message in messages)
+    assert any("THYAO" in message and f"#{event_id}" in message for message in messages)
     assert all(event["delivery_status"] == "sent" for event in service.list_events("admin"))
 
 

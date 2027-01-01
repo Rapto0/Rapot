@@ -13,7 +13,6 @@ from application.services.bist_delayed_alarms import DelayedBistAlarms, fresh, p
 from application.services.bist_share_universe import share_universe
 from infrastructure.providers import bist_delayed
 from infrastructure.providers.bist_archive import BistArchive
-from infrastructure.providers.market_registry import market_providers
 from infrastructure.repositories import advanced_alarm_repository as repo
 from tests import test_advanced_alarm_market_data as fixtures
 from tests.test_advanced_alarm_backend import payload
@@ -349,28 +348,34 @@ def test_retry_distinguishes_unknown_ack_from_rejection(worker, monkeypatch, err
     assert "durduruldu" in cancelled["delivery_error"]
 
 
-def test_no_rights_no_alarm_or_delivery_and_resumption_is_a_baseline(worker, monkeypatch):
+def test_bist_trigger_reaches_mock_delivery_once(worker, monkeypatch):
     save(notify_telegram=True)
     worker.publish(99)
     worker.sweep()
-    with monkeypatch.context() as patch:
-        patch.setattr(worker.archive, "permits", lambda purpose: purpose != "alarm")
-        worker.publish(101, offset=1)
-        worker.sweep()
-        assert not worker.events() and not worker.feed.cache
-    worker.publish(99, offset=2)
+    assert not worker.events()
+    worker.publish(101, offset=1)
     worker.sweep()
-    worker.publish(102, offset=3)
     worker.sweep()
-    sender = AsyncMock()
+    response = MagicMock(status=200)
+    response.content.read = AsyncMock(return_value=b'{"ok":true}')
+    client = MagicMock()
+    client.__aenter__.return_value = client
+    client.post.return_value.__aenter__.return_value = response
+    monkeypatch.setattr(service.aiohttp, "ClientSession", lambda **kwargs: client)
+    monkeypatch.setattr(service.settings, "telegram_token", "test-token")
+    monkeypatch.setattr(service.settings, "telegram_chat_id", "test-chat")
     monkeypatch.setattr(service, "_delivery_retry_until", 0)
-    monkeypatch.setattr(service, "telegram_configured", lambda: True)
-    monkeypatch.setattr(
-        market_providers.bist_archive, "permits", lambda purpose: purpose != "delivery"
-    )
-    assert not asyncio.run(service.deliver_one(sender))
-    sender.assert_not_awaited()
-    assert worker.events()[0]["delivery_attempts"] == 0
+    assert asyncio.run(service.deliver_one())
+    assert not asyncio.run(service.deliver_one())
+    client.post.assert_called_once()
+    assert client.post.call_args.args == ("https://api.telegram.org/bottest-token/sendMessage",)
+    body = client.post.call_args.kwargs["json"]
+    assert body["chat_id"] == "test-chat"
+    assert "THYAO" in body["text"] and "15 dk gecikmeli" in body["text"]
+    (event,) = worker.events()
+    assert event["delivery_status"] == "sent"
+    assert event["delivery_attempts"] == 1
+    assert f"#{event['id']}" in body["text"]
 
 
 @pytest.mark.parametrize("uncertain", [True, False])

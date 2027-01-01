@@ -110,8 +110,6 @@ def warm_legacy_summaries(archive, *, limit=None):
 
 
 def archive_readings(archive, symbols, metrics, now):
-    if hasattr(archive, "permits") and not archive.permits("scan"):
-        return {}
     rows = archive.current(now)
     result = {}
     for symbol in symbols:

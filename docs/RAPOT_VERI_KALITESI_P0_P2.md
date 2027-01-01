@@ -1,5 +1,9 @@
 # Rapot veri kalitesi ve yerel kabul
 
+> Bu belge 31 Aralık deneyini anlatır. 1 Ocak 2027 değişikliğiyle yerel
+> kaynak izin denetimi kaldırıldı. Aşağıdaki izin ayarları önceki sürüme
+> aittir. Güncel işletim için [devam planına](RAPOT_DEVAM_PLANI.md) bakın.
+
 31 Aralık 2026 · Başlangıç `develop` / `01085f499e96eab29464eba64f784463621f7c9a`. Bu çalışma yerel ve çevrimdışıdır. Üretim yayını yapılmadı. Kişisel veritabanı, gerçek alarm tanımları, dış hesaplar ve gerçek teslim kullanılmadı.
 
 ## P0 · Veri ve alarm güvenilirliği

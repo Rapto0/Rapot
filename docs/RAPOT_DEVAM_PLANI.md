@@ -2,6 +2,29 @@
 
 ## Kaldığımız nokta
 
+**1 Ocak 2027 · Kişisel BIST alarm akışı.** Kullanıcı yalnızca P0.1'in
+yerel kaynak izin denetiminin kaldırılmasını istedi. Bu sürümde
+`MARKET_DATA_RIGHTS` okunmaz. Kaynak bilgileri, sürüm ve aşama sayaçları
+korunur. Seans, gecikme, eskime, fiyat ölçeği, ilk gözlem, kopma, tekrar
+ve teslim teyidi kuralları devam eder. Kapalı ve gelişen mum ayrımı,
+oturuma bağlı sayfalar ve P2 iyileştirmeleri korunur. Testte gerçek
+Telegram mesajı gönderilmez. Kaynakların kendi erişim koşulları değişmez.
+
+**31 Aralık 2026 · P0–P2.** API ve ön yüz `d3bcb4c` ile 20.58.51 TSİ'de
+yayımlandı. 20.59.06 TSİ'deki kabulde dört servis sağlıklıydı. 15 tablo,
+4 etkin kural, 631 üyeli liste, 2.524 durum ve geçişteki 183 olay korundu.
+Zorunlu izin denetimi bu sürümde BIST ve ilgili teslimleri bekletti.
+[Yerel deney ve kapsam](RAPOT_VERI_KALITESI_P0_P2.md).
+
+**29–30 Aralık 2026 · Gecikmeli alarmlar ve veri kalitesi.** Üretimdeki
+`175a0b7` ve `02b3a85` sonrasında 30 Aralık 15.16 UTC'de `01085f4`
+devreye girdi. Katalog 631 pay ve DMLKT içerir. Sertifika, mevcut
+631 paylık kişisel alarm listesine eklenmedi. Üç günlük kuralın ve
+bir haftalık kuralın ana periyotları korunur.
+[30 Aralık incelemesi](RAPOT_VERI_KALITESI_2026-12-30.md).
+
+## Önceki kayıtlar
+
 **14 Aralık 2026 · Birleşik yayın adayı.** 10 Aralık üretim ön yüzü
 ve 11–13 Aralık veri akışı çalışmaları aynı kaynakta birleştirildi.
 Gecikmeli BIST seçimi, işlem filtreleri ve CSV, alarm teslim filtreleri,

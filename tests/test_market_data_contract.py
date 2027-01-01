@@ -3,7 +3,6 @@
 import gzip
 import json
 from datetime import UTC, date, datetime, timedelta
-from unittest.mock import Mock
 
 import pytest
 
@@ -21,26 +20,10 @@ from infrastructure.providers.bist_intraday_archive import (
 )
 from infrastructure.providers.exchange_calendar import ISTANBUL, bist_close, bist_fresh
 from infrastructure.providers.market_registry import market_providers
-from infrastructure.providers.market_rights import MarketRights
 
 
 def at(day, clock="10:00"):
     return int(datetime.fromisoformat(f"{day}T{clock}+03:00").timestamp())
-
-
-def grant(source, *purposes, channel="rapot"):
-    return {
-        "source": source,
-        "purposes": list(purposes),
-        "evidence": "fixture:1",
-        "from": "2026-01-01T00:00:00Z",
-        "until": "2027-01-01T00:00:00Z",
-        "channel": channel,
-        "retention_days": 10,
-        "market": "BIST",
-        "fields": "ohlcv",
-        "audience": "private",
-    }
 
 
 def row(day, price):
@@ -52,64 +35,11 @@ def wire(opening, count=1, price=100):
     return bist_delayed.PREFIX + json.dumps({"THYAO.IS": {"i": rows}}, separators=(",", ":")) + ";"
 
 
-@pytest.mark.parametrize(
-    "policy", ["", "{}", "[{}]", "invalid", json.dumps([grant("pano", "display")])]
-)
-def test_missing_rights_block_acquisition_persistence_and_delivery(policy, tmp_path, monkeypatch):
-    now = at("2026-12-29", "10:30")
-    monkeypatch.setattr("time.time", lambda: now)
-    denied = Mock(side_effect=AssertionError("unexpected request"))
-    monkeypatch.setattr("httpx.stream", denied)
-    monkeypatch.setattr("httpx.Client", denied)
-    archive = BistArchive(tmp_path / "db", rights=MarketRights(policy))
-    archive.update(None)
-    archive.update_sessions()
-    archive.install_sessions(
-        bist_delayed.validated(wire(now - 1800), {"THYAO"}, now), now, delayed=True
-    )
-    assert not archive.intraday and not archive.permits("delivery")
-    assert not archive.session_path.exists() and not archive.path.exists()
-    denied.assert_not_called()
-
-
-def test_strategy_does_not_open_crypto_cache_without_acquisition(monkeypatch):
-    import sys
-
-    from strategy_inspector import _load_market_data
-
-    monkeypatch.setattr("time.time", lambda: at("2026-12-29"))
-    policy = dict(grant("binance", "display", "derive", "store"), market="Kripto")
-    monkeypatch.setattr(market_providers, "rights", MarketRights(json.dumps([policy])))
-    monkeypatch.setitem(sys.modules, "price_cache", None)
-    assert _load_market_data("BTCUSDT", "Kripto") == ("BTCUSDT", "Kripto", None)
-
-
-def test_expiry_channel_and_mixed_rights(monkeypatch):
-    now = at("2026-10-28")
-    monkeypatch.setattr("time.time", lambda: now)
-    policy = [
-        grant("pano", "derive", "alarm", "combine", "display", "delivery"),
-        grant("labyrinth", "derive", "alarm", "display"),
-    ]
-    rights = MarketRights(json.dumps(policy))
-    assert rights.allows(["pano"], "derive", "alarm")
-    assert not rights.allows(["pano"], "delivery")
-    assert not rights.allows(["pano", "labyrinth"], "display")
-    assert not rights.allows(["pano"], "display", received=now - 864000)
-    policy += [grant("labyrinth", "combine"), grant("pano", "delivery", channel="telegram")]
-    rights = MarketRights(json.dumps(policy))
-    assert rights.allows(["pano", "labyrinth"], "display")
-    assert rights.allows(["pano"], "delivery")
-    now = at("2027-01-01")
-    assert not rights.allows(["pano"], "delivery")
-
-
 def test_pending_304_final_byte_and_revision(tmp_path, monkeypatch):
     opening = at("2026-12-29")
     now = opening + 1799
     monkeypatch.setattr("time.time", lambda: now)
-    policy = [grant("pano", "acquire", "store", "derive", "display")]
-    archive = BistArchive(tmp_path / "db", rights=MarketRights(json.dumps(policy)))
+    archive = BistArchive(tmp_path / "db")
     archive.session_bootstrap = False
 
     def download(*args, metadata):
@@ -125,7 +55,7 @@ def test_pending_304_final_byte_and_revision(tmp_path, monkeypatch):
     assert item["received_complete"] == now - 1
     assert item["eligible"] == item["received"] == now
     assert item["inputs"] == ["pano"] and item["revision"] == 0
-    assert archive.active("THYAO", now) and not archive.permits("alarm")
+    assert archive.active("THYAO", now)
     assert archive.active("THYAO", now + 2701) is None
     original = archive.generation
     for price in (100, 101):
@@ -139,10 +69,10 @@ def test_pending_304_final_byte_and_revision(tmp_path, monkeypatch):
     assert "THYAO" not in str(stats) and stats["bist.pending.release"]["items"] >= 1
     assert stats["bist.feed.unchanged"]["calls"] >= 1
     before = archive.session_path.read_bytes()
-    denied = BistArchive(tmp_path / "db", rights=MarketRights())
-    denied.load_sessions()
-    denied.update_sessions()
-    assert not denied.intraday and archive.session_path.read_bytes() == before
+    restored = BistArchive(tmp_path / "db")
+    restored.load_sessions()
+    assert restored.intraday["THYAO"]["end"] == updated["end"]
+    assert archive.session_path.read_bytes() == before
 
 
 @pytest.mark.parametrize("day", ["2026-10-28", "2027-03-08", "2027-10-28"])

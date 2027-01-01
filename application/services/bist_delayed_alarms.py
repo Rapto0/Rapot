@@ -314,17 +314,13 @@ class DelayedBistAlarms:
         self._coverage = {}
         self.processed = self.gaps = self.overflows = 0
 
-    def permitted(self):
-        return hasattr(self.archive, "permits") and self.archive.permits("alarm")
-
     def coverage(self, now):
         self.status(now)
         return self._coverage
 
     def status(self, now):
-        permitted = self.permitted()
-        if now >= self._stats_until or permitted != self._stats.get("permitted"):
-            sessions = self.archive.intraday if permitted else {}
+        if now >= self._stats_until:
+            sessions = self.archive.intraday
             ends = [r["end"] for r in sessions.values() if fresh(r, now)]
             counts = {}
             for (rid, rev, symbol), pair in list(self.cache.items()):
@@ -337,8 +333,7 @@ class DelayedBistAlarms:
             self._coverage = counts
             self._stats = {
                 "source": "bist_delayed",
-                "permitted": permitted,
-                "data_version": str(getattr(self.archive, "generation", 0)) if permitted else None,
+                "data_version": str(getattr(self.archive, "generation", 0)),
                 "minimum_delay_seconds": BIST_DELAY_SECONDS,
                 "max_age_seconds": MAX_AGE,
                 "latest_end": utc(max(ends, default=None)),
@@ -381,8 +376,6 @@ class DelayedBistAlarms:
                 partial(self._commit, key, None, 0, 1, 0) if pair else None
             )
 
-        if not self.permitted():
-            return reset("BIST alarm verisi için kullanım izni bekleniyor.")
         session = self.archive.intraday.get(symbol)
         daily = self.archive.records.get(symbol)
         closed = rule["trigger"] == "bar_close"

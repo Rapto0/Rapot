@@ -210,12 +210,11 @@ def test_screener_pinned_pages_do_not_reread_mutating_feed(authenticated_api_cli
 
 
 @pytest.mark.parametrize("market", ["Kripto", "BIST"])
-def test_scanner_snapshot_rechecks_source_grants_on_every_page(
+def test_scanner_snapshot_survives_source_generation_change(
     authenticated_api_client, monkeypatch, market
 ):
     import api.main as api_main
     from infrastructure.providers.market_registry import market_providers
-    from infrastructure.providers.market_rights import MarketRights
 
     archive = market_providers.bist_archive
     monkeypatch.setattr(api_main.app.state, "bist_archive", archive, raising=False)
@@ -232,19 +231,12 @@ def test_scanner_snapshot_rechecks_source_grants_on_every_page(
     pinned = {**request, "snapshot_id": first.json()["snapshot_id"]}
     monkeypatch.setattr(archive, "generation", archive.generation + 1)
     assert authenticated_api_client.post(path, json=pinned).status_code == 200
-    monkeypatch.setattr(market_providers, "rights", MarketRights())
-    monkeypatch.setattr(archive, "rights", market_providers.rights)
-    assert authenticated_api_client.post(path, json=pinned).status_code == 409
-    assert authenticated_api_client.post(path, json=request).status_code == 503
     assert catalog.await_count == int(market == "Kripto")
 
 
-def test_tracker_denies_revoked_bist_cut_before_renewing_lease(
-    authenticated_api_client, monkeypatch
-):
+def test_tracker_rejects_changed_query_before_renewing_lease(authenticated_api_client, monkeypatch):
     import api.main as api_main
     from infrastructure.providers.market_registry import market_providers
-    from infrastructure.providers.market_rights import MarketRights
 
     archive = market_providers.bist_archive
     monkeypatch.setattr(api_main.app.state, "bist_archive", archive, raising=False)
@@ -267,6 +259,6 @@ def test_tracker_denies_revoked_bist_cut_before_renewing_lease(
     first = authenticated_api_client.post(path, json=request)
     assert first.status_code == 200
     pinned = {**request, "snapshot_id": first.json()["snapshot_id"]}
-    monkeypatch.setattr(archive, "rights", MarketRights())
+    pinned["mode"] = "developing"
     assert authenticated_api_client.post(path, json=pinned).status_code == 409
     assert lease.call_count == 1

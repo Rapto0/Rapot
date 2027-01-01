@@ -37,30 +37,15 @@ def scope_key(user, payload, sources=()) -> bytes:
 
 
 def scan_sources(request, payload):
-    """Recheck grants before dereferencing a token, even for a frozen page."""
-    from infrastructure.providers.market_registry import market_providers
-
-    rights = market_providers.rights
-    sources = []
+    """Bind each frozen page to the source set used for its first request."""
     if payload.market == "Kripto":
-        if rights.allows(("binance",), "derive", "display"):
-            sources.append("binance")
-    else:
-        archive = getattr(request.app.state, "bist_archive", None) or market_providers.bist_archive
-        if archive.permits("scan"):
-            sources.append("archive")
-        if (
-            hasattr(payload, "selection")
-            and getattr(request.app.state, "bist_cached_history", None) is not None
-            and rights.allows(("yahoo",), "derive", "display")
-            and (not sources or archive.permits("combine") and rights.allows(("yahoo",), "combine"))
-        ):
-            sources.append("cache")
-    if not sources:
-        if payload.snapshot_id:
-            raise HTTPException(409, "Kesitin veri izni değişti. İlk sayfayı yenileyin.")
-        raise HTTPException(503, "Piyasa verisi için gösterim ve hesaplama izni bekleniyor.")
-    return tuple(sources)
+        return ("binance",)
+    if (
+        hasattr(payload, "selection")
+        and getattr(request.app.state, "bist_cached_history", None) is not None
+    ):
+        return ("archive", "cache")
+    return ("archive",)
 
 
 @dataclass(slots=True)

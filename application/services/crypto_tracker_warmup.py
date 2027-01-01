@@ -243,18 +243,13 @@ def _schedule(symbols, cache, groups=None):
 
 async def warm_crypto_catalog(gateway, cache, publish):
     """Bound parallel groups behind the existing shared request budget."""
-    from infrastructure.providers.market_registry import market_providers
-
-    def authorized():
-        return market_providers.rights.allows(("binance",), "acquire", "store", "derive", "display")
-
     pending = {}
     windows = {}
     next_publish = monotonic() + PUBLISH_SECONDS
 
     async def flush():
         nonlocal next_publish
-        if pending and authorized():
+        if pending:
             await publish(pending)
             pending.clear()
         next_publish = monotonic() + PUBLISH_SECONDS
@@ -268,7 +263,7 @@ async def warm_crypto_catalog(gateway, cache, publish):
     async def prepare(symbol, group):
         cutoff = time() - CLOSE_GRACE
         due = _due(_completed(cache, symbol), group, cutoff)
-        if not due or not authorized():
+        if not due:
             return
         limits = dict.fromkeys(due.values(), HISTORY_BARS + 1)
         for period, timeframe in due.items():
@@ -322,7 +317,7 @@ async def warm_crypto_catalog(gateway, cache, publish):
     try:
         # Give the user-facing startup and active alarm workers the first network turns.
         await asyncio.sleep(STARTUP_DELAY)
-        while authorized():
+        while True:
             try:
                 catalog = await gateway.symbol_catalog()
             except BinanceUnavailable:
@@ -332,8 +327,6 @@ async def warm_crypto_catalog(gateway, cache, publish):
             active = set(symbols)
             windows = {key: value for key, value in windows.items() if key[0] in active}
             for batch in batched(_schedule(symbols, cache, groups), concurrency):
-                if not authorized():
-                    return
                 if wait := getattr(gateway, "retry_in", 0):
                     await flush()
                     await asyncio.sleep(wait)

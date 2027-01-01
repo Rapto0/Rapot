@@ -57,7 +57,6 @@ def store():
         records={"THYAO": {"date": "2026-12-28"}},
         intraday={},
         daily=lambda _: history.copy(),
-        permits=lambda purpose: purpose == "alarm",
     )
     observe(result, END, 99)
     return result
@@ -106,18 +105,11 @@ def test_age_gap_and_replay(store):
     assert other["matched"] and other["continuity_id"] != first["continuity_id"]
 
 
-def test_permissions_pause_and_resume_reported_by_market_and_scheduler(store, tmp_path):
+def test_delayed_market_and_scheduler_are_enabled(store, tmp_path):
     hub = fixtures.hub.__wrapped__(tmp_path)
     hub._provider.bist_unavailable = lambda: True
     hub._delayed = DelayedBistAlarms(store)
     hub._running = True
-    store.permits = lambda _: False
-    status = hub.status()
-    assert status["state"] == "rights_pending" and "kaynak izni" in status["message"]
-    assert status["delayed"]["permitted"] is False
-    assert status["delayed"]["cached_symbols"] == 0
-    assert hub.bist_source_paused() and not hub.delayed_bist_enabled()
-    store.permits = lambda purpose: purpose == "alarm"
     assert hub.status()["state"] == "delayed"
     assert not hub.bist_source_paused() and hub.delayed_bist_enabled()
 

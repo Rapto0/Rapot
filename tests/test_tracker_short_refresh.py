@@ -264,18 +264,3 @@ async def test_gateway_blocks_queued_calls_until_retry_after(monkeypatch, status
         assert entered == [BOUNDARY] * 4 + [BOUNDARY + 120]
     finally:
         await gateway.close()
-
-
-@pytest.mark.asyncio
-async def test_unapproved_warmup_has_no_network_or_checkpoint(monkeypatch):
-    from infrastructure.providers.market_registry import market_providers
-    from infrastructure.providers.market_rights import MarketRights
-
-    monkeypatch.setattr(market_providers, "rights", MarketRights())
-    monkeypatch.setattr(warm, "STARTUP_DELAY", 0)
-    gateway = SimpleNamespace(symbol_catalog=AsyncMock(), candles_many=AsyncMock())
-    publish = AsyncMock()
-    await asyncio.wait_for(warm.warm_crypto_catalog(gateway, SimpleNamespace(rows={}), publish), 2)
-    gateway.symbol_catalog.assert_not_called()
-    gateway.candles_many.assert_not_called()
-    publish.assert_not_called()

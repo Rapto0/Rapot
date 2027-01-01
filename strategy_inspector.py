@@ -145,8 +145,6 @@ def _load_market_data(symbol: str, market_type: str) -> tuple[str, str, pd.DataF
 
         archive = market_providers.bist_archive
         if archive and normalized_symbol in archive.records:
-            if not archive.permits("scan"):
-                return normalized_symbol, "BIST", None
             record = archive.records[normalized_symbol]
             rows = archive.daily(normalized_symbol)
             if archive.records.get(normalized_symbol) is not record:
@@ -167,15 +165,11 @@ def _load_market_data(symbol: str, market_type: str) -> tuple[str, str, pd.DataF
                     provider_time=iso(price.get("source_time")),
                 )
                 return normalized_symbol, "BIST", frame
-        if not market_providers.rights.allows(("yahoo",), "acquire", "store", "derive", "display"):
-            return normalized_symbol, "BIST", None
         from price_cache import cached_get_bist_data
 
         return normalized_symbol, "BIST", cached_get_bist_data(normalized_symbol)
 
     normalized_symbol = symbol
-    if not market_providers.rights.allows(("binance",), "acquire", "store", "derive", "display"):
-        return normalized_symbol, "Kripto", None
     from price_cache import cached_get_crypto_data
 
     if not normalized_symbol.endswith(("USDT", "BTC", "TRY")):

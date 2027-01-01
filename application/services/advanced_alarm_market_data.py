@@ -385,7 +385,7 @@ class AdvancedMarketData:
             )
 
     def delayed_bist_enabled(self):
-        return self._delayed is not None and self._delayed.permitted()
+        return self._delayed is not None
 
     def _forget_series(self, key: Key) -> None:
         self._series.pop(key, None)
@@ -1508,12 +1508,9 @@ class AdvancedMarketData:
                 fresh, valid_series = 0, []
             tracked = len(self._subscriptions) + len(self._crypto)
             delayed = self._delayed.status(now) if self._delayed and self._running else None
-            rights_pending = delayed is not None and not delayed["permitted"]
             paused = self._bist_unavailable() and not delayed
             state = (
-                "rights_pending"
-                if rights_pending
-                else "delayed"
+                "delayed"
                 if delayed
                 else "provider_paused"
                 if paused
@@ -1533,8 +1530,6 @@ class AdvancedMarketData:
                 "delayed": delayed,
                 "message": "Piyasa geçmişi diske kaydedilemiyor; kapasite ve disk rezervi kontrol edilmeli."
                 if self._storage_error
-                else "BIST alarmları değerlendirme ve bildirim için kaynak izni bekliyor."
-                if rights_pending
                 else "BIST alarmları en az 15 dakika gecikmeli mumlarla otomatik değerlendirilir."
                 if delayed
                 else "BIST canlı alarmı veri bekliyor. Gecikmeli kapanışlar simülasyonda kullanılabilir."

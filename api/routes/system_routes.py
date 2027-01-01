@@ -59,7 +59,6 @@ def telemetry(request: Request) -> dict:
     now = time.time()
     sessions = archive.intraday if archive else {}
     daily = archive.records if archive else {}
-    waiting_rights = archive is not None and not archive.permits("display")
     active = [r for s, r in sessions.items() if archive.active(s, now)]
     end = max((r["end"] for r in active), default=None)
     return {
@@ -75,24 +74,14 @@ def telemetry(request: Request) -> dict:
             },
             {
                 "name": "BIST gün içi",
-                "status": "Kullanım izni bekleniyor"
-                if waiting_rights
-                else "Gecikmeli"
-                if active
-                else "Seans arşivi"
-                if sessions
-                else "Bekliyor",
+                "status": "Gecikmeli" if active else "Seans arşivi" if sessions else "Bekliyor",
                 "quota": f"{len(active)} sembol · son mum {int((now - end) / 60)} dk önce"
                 if end
                 else f"{len(sessions)} kayıt",
             },
             {
                 "name": "BIST kapanış",
-                "status": "Kullanım izni bekleniyor"
-                if waiting_rights
-                else str(archive.latest)
-                if daily
-                else "Bekliyor",
+                "status": str(archive.latest) if daily else "Bekliyor",
                 "quota": f"{len(daily)} kayıt",
             },
         ],
