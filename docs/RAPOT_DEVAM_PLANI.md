@@ -10,6 +10,91 @@ ve teslim teyidi kuralları devam eder. Kapalı ve gelişen mum ayrımı,
 oturuma bağlı sayfalar ve P2 iyileştirmeleri korunur. Testte gerçek
 Telegram mesajı gönderilmez. Kaynakların kendi erişim koşulları değişmez.
 
+**Yayın ve veri koruması.** 1 Ocak 2027'de TSİ 15.54.19'da API ve
+ön yüz `ec3a739604b8321a2b2a893239c5089f829e3ca2` sürümüne geçti.
+15.54.52'de bağımsız kabul tamamlandı. [Beş CI işi](https://github.com/Rapto0/Rapot/actions/runs/53139824631)
+ve [imaj yayını](https://github.com/Rapto0/Rapot/actions/runs/53139825859)
+geçti. 2.272 Python ve 381 ön yüz testi başarılı oldu. CI'da atlanan
+isteğe bağlı çevrimdışı performans testi ayrıca yerelde geçti.
+Dört servis sağlıklı, yeniden başlatma sayıları sıfırdı. Middleware ve
+PostgreSQL aynı süreçlerde kaldı. Özel ayarlar ve kullanıcı CSV arşivi
+değişmedi. Ana veritabanının 1.183.744 baytlık kopyası ayrı makinede
+geri yüklendi. Şema ve satırlar karşılaştırıldı. Geçişte 15 tablonun
+tamamı aynıydı. 4 etkin kural, 631 üyeli liste, 2.524 durum ve
+166 geçmiş olay korundu. Olay saklama süresi 30 gün olarak kaldı.
+
+**Canlı alarm ve bildirimsiz kabul.** Günlük üç kuralda ve haftalık bir kuralda
+Telegram seçimi açık. Motor `delayed` durumunda. 16.06.12 TSİ ölçümünde
+dört kuralın her birinde 631 pay 23 tur tarandı. 58.052 kontrolde
+hatalı döngü sıfırdı. 626 kayıtlı seans serisi vardı. [1 Ocak tatilinde](https://www.borsaistanbul.com/files/pay-piyasas%C4%B1-2027-y%C4%B1l%C4%B1-tatil-tablosu.pdf#page=1)
+900–3.600 saniye aralığında geçerli yeni mum ve tetik yoktu.
+Telegram `getMe` ve `getChat` ile bot ve özel sohbet doğrulandı.
+Teslim kuyruğunda bekleyen, belirsiz veya başarısız olay yoktu.
+Yalıtılmış testte 99 → 101 geçişi tek olay ve sahte Telegram sunucusuna tek istek
+üretti. Tekrarlı tarama ikinci teslim oluşturmadı. Gerçek mesaj
+gönderilmedi ve üretime test olayı yazılmadı.
+
+**BIST kaynak kapsamı.** Yeni imajın sunucudaki bağımsız indirmesinde
+HTTP 200 ile 93.178 geçerli seans mumu alındı. 631 payın 624'ünde
+son mum 31 Aralık, birinde 29 Aralık tarihliydi. Altı pay için bu
+dosyada uygun mum yoktu. Üretim arşivi önceki seansları da saklar.
+Yayın öncesi yedekteki dört kuralın 31 Aralık 18.29 TSİ tekrarında
+son kayıtlı alım zamanlarıyla kural başına 153 pay hazırdı. Sonradan
+gelen güncellemeler önceki gözlemlerin zamanını değiştirebildiği için
+bu sayı seansın tamamını ölçmez. Aynı mumlara tam 15 dakika gecikme
+varsayımı uygulanan ayrı deneyde kural başına 622 pay hazırdı.
+İlk gözlemler tetik üretmedi. İki deney de çevrimdışıydı.
+
+**Erişim ve ekranlar.** Dış HTTPS kontrolünde 13 sayfa ve 43 statik
+dosya açıldı. Sekiz özel API ucu yöneticiyle 200, anonim istekle
+401 verdi. Tek kullanımlık WebSocket bileti yeniden kullanılamadı.
+BIST ve Kripto için takipçi ve tarayıcı kesitleri tekrar okundu.
+
+**Günlük arşiv ve RSI.** 16.00 TSİ'de 31 Aralık kapanışları devreye
+girdi. Önceki 2.443.631 mumun tarih ve değerleri birebir korundu.
+616 yeni mumla 632 araçta toplam 2.444.247 günlük mum var. Pay listesi
+7 sayfada tekrarsız 631 sembol döndürdü. 16 periyottaki 10.096
+hücrenin 9.510'u güncel, 90'ı eski sayısal değer taşıdı. 471 hücrede
+geçmiş yetersizdi. Kalan 25 hücrede sayısal değer yoktu. 2D sırası
+doğrulandı. THYAO (64,416894), GARAN (54,944108) ve ASELS (76,505794)
+için grafikteki kapanışlardan bağımsız Wilder RSI(14) hesabı ile API
+arasındaki mutlak fark 0,000001'in altında kaldı.
+
+Günlük RSI 616 payda güncel. 14 payda son değer eski, ISBTR'de
+kesintisiz son altı mum yetmiyor. Eksik payların son kayıt tarihleri aşağıda.
+
+| Son tarih | 31 Aralık kapanışı eksik paylar |
+| --- | --- |
+| 30 Aralık 2026 | GUNDG, PEKGY, PRZMA, RALYH, SEKUR, TUCLK |
+| 29 Aralık 2026 | MEGAP, PAPIL |
+| 18 Aralık 2026 | DUNYH |
+| 27 Ekim 2026 | TERA, TRHOL |
+| 14 Ekim 2026 | ISBTR |
+| 31 Aralık 2021 | ISKUR |
+| 13 Aralık 2021 | ISATR |
+| 18 Ekim 2021 | UMPAS |
+
+**Grafik geçmişi.** THYAO günlük 8.337 mum dokuz sayfada 11 Ağustos
+1993'e, DOAS üç günlük 1.896 mum iki sayfada 17 Haziran 2004'e kadar
+okundu. THYAO 15 dakikalık 576 mum 8–31 Aralık aralığındaydı.
+Önceki sayfalarda tekrar ve sıra hatası yoktu. Geçersiz sürümle
+sayfalama üç seride de 409 verdi. Haftalık ve saatlik THYAO geçmişi
+de açıldı.
+
+**Son kontrol ve açık kabul.** Geçmiş karşılaştırması sırasında günlük
+önbelleğin gösterge özetlerini yazan işlem iki kez SQLite kilidine takıldı.
+Otomatik tekrarlarla 16.06 TSİ'de 632 kaydın tümünde gösterge özeti,
+RSI başlangıç değerleri ve güncel hesap sürümü doğrulandı. Son üç
+dakikada yeni kilit hatası görülmedi. Günlük RSI ve EMA20 filtresinde
+616 pay yedi sayfada eksiksiz ve sıralı döndü. Kullanıcı tabloları,
+özel ayarlar ve CSV aynı kaldı. Diskte yaklaşık 2,1 GiB boş alan var.
+30 günlük olağan saklama süresini dolduran iki geçmiş olay son kontrolde
+hâlâ veritabanında ve geçiş yedeğinde bulunuyordu.
+
+Bir sonraki açık seansta güncel mumla kural başına hazır pay sayısı
+ve doğal eşik geçişi ayrıca ölçülmeli. Gerçek Telegram teslimi bu
+bildirimsiz testin kapsamı dışında kaldı. Yeni izleme görevi kurulmadı.
+
 **31 Aralık 2026 · P0–P2.** API ve ön yüz `d3bcb4c` ile 20.58.51 TSİ'de
 yayımlandı. 20.59.06 TSİ'deki kabulde dört servis sağlıklıydı. 15 tablo,
 4 etkin kural, 631 üyeli liste, 2.524 durum ve geçişteki 183 olay korundu.
