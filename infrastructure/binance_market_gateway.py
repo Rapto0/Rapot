@@ -212,8 +212,10 @@ class BinanceMarketGateway:
     async def candles(self, symbol, timeframe, limit, before=None):
         interval, factor = candle_interval(timeframe)
         # The left edge may start in the middle of a derived interval.
-        pages = await self._history_pages(symbol, interval, limit * factor + factor - 1, before)
-        return self._aggregate(pages, interval, factor, limit, before)
+        requested = limit * factor + factor - 1
+        pages = await self._history_pages(symbol, interval, requested, before)
+        exhausted = sum(len(page) for page in pages) < requested
+        return self._aggregate(pages, interval, factor, limit, before, exhausted=exhausted)
 
     async def tracker_candles(self, symbol, requests):
         return await self.candles_many(symbol, requests, tracker=True)
@@ -233,10 +235,13 @@ class BinanceMarketGateway:
                 pages = await self._history_pages(symbol, interval, count, None)
             except (BinanceUnavailable, BinanceSymbolUnavailable):
                 return {}
+            exhausted = sum(len(page) for page in pages) < count
             out = {}
             for timeframe, factor, limit in group:
                 try:
-                    out[timeframe] = self._aggregate(pages, interval, factor, limit, None)
+                    out[timeframe] = self._aggregate(
+                        pages, interval, factor, limit, None, exhausted=exhausted
+                    )
                 except BinanceUnavailable:
                     continue
             return out
@@ -262,7 +267,7 @@ class BinanceMarketGateway:
         return pages
 
     @staticmethod
-    def _aggregate(pages, interval, factor, limit, before):
+    def _aggregate(pages, interval, factor, limit, before, *, exhausted=False):
         remaining = limit * factor + factor - 1
         selected_pages = []
         for page in pages:
@@ -270,6 +275,10 @@ class BinanceMarketGateway:
                 break
             selected_pages.append(page if len(page) <= remaining else page[-remaining:])
             remaining -= len(page)
+        # When Binance returned fewer bars than requested and this timeframe consumes
+        # the full fetched prefix, the earliest bar is the true listing bar (keep it
+        # like TradingView). Otherwise drop a truncated left page-boundary fragment.
+        at_listing = exhausted and remaining > 0
         bars = []
         last_open = -1
         last_base = None
@@ -293,9 +302,9 @@ class BinanceMarketGateway:
                 ):
                     raise BinanceUnavailable("Binance mum değeri geçersiz.")
                 if not bars or start != bars[-1][0]:
-                    # Skip a partial first group (listing or page boundary),
-                    # but allow later groups to open after an exchange maintenance halt.
-                    if not bars and start != stamp:
+                    # Skip a truncated page-boundary fragment, but keep the coin's true
+                    # listing bar and later groups opening after a maintenance halt.
+                    if not bars and start != stamp and not at_listing:
                         continue
                     bars.append([start, o, h, low, c, v])
                 else:

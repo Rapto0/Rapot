@@ -85,6 +85,11 @@ def warm_legacy_summaries(archive, *, limit=None):
         updated = record.copy()
         if rebuild:
             summary = project(rows, record["last_price"]["received_at"])
+            prior_source = record.get("last_price", {}).get("source")
+            if prior_source and prior_source != ARCHIVE:
+                summary["last_price"]["source"] = prior_source
+                for cell in summary["cells"].values():
+                    cell["source"] = prior_source
             updated.update(summary)
             updated.pop("study_seeds", None)
         elif "rsi_seeds" not in record:

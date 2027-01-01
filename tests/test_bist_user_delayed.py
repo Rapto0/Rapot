@@ -326,3 +326,135 @@ def test_split_morning_rescales_archive_without_new_closed_day_and_guards_unveri
     verified_quote = archive.quotes(["DOAS.IS"], now)[0]
     assert verified_quote["regularMarketChangePercent"] == pytest.approx((107 / 106 - 1) * 100)
     assert "ölçek doğrulanmadı" not in verified_quote["message"]
+
+
+def test_overlap_factor_tolerates_minor_rounding_and_rejects_split_cliff():
+    from infrastructure.providers.bist_user_history import overlap_factor
+
+    prev = [bar(f"2026-12-{d:02d}", 100.0) for d in (14, 15, 16, 17, 18)]
+    # 15 bps rounding noise on the last overlap must NOT freeze the symbol.
+    jitter = [bar(f"2026-12-{d:02d}", 100.0 if d < 18 else 100.15) for d in (14, 15, 16, 17, 18)]
+    assert overlap_factor(prev, jitter) == 1.0
+
+    # An unadjusted pre-split cliff ([200,200,200,200,100] vs [100,100,100,100,100]) must NOT return 1.0.
+    unsplit_cliff = [
+        bar(f"2026-12-{d:02d}", 200.0 if d < 18 else 100.0) for d in (14, 15, 16, 17, 18)
+    ]
+    rescaled = [bar(f"2026-12-{d:02d}", 100.0) for d in (14, 15, 16, 17, 18)]
+    assert overlap_factor(unsplit_cliff, rescaled) is None
+
+
+def test_daily_tail_skips_single_halted_session_instead_of_freezing():
+    # Base is 2026-12-24; 2026-12-25 had a trading halt (missing in "d"); 2026-12-28 & 2026-12-29 traded.
+    def ts(iso):
+        return int(datetime.fromisoformat(iso).replace(tzinfo=UTC).timestamp())
+
+    data = {
+        "d": [
+            [ts("2026-12-24"), 100, 102, 99, 100],
+            [ts("2026-12-28"), 98, 101, 97, 99],
+            [ts("2026-12-29"), 99, 103, 98, 102],
+        ]
+    }
+    prior = {"date": "2026-12-24", "last_price": {"value": 100.0}}
+    now = int(datetime(2026, 12, 29, 16, 0, tzinfo=UTC).timestamp())
+    tail = bist_delayed.daily_tail(data, prior, now)
+    assert [r["time"] for r in tail] == ["2026-12-28"]
+
+
+def test_split_and_dividend_rescale_intraday_sessions_idempotently_and_guard_after_hours(tmp_path):
+    from datetime import timedelta
+
+    from infrastructure.providers.bist_archive import project
+
+    archive = BistArchive(tmp_path / "cache.sqlite3")
+    dates = [
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-24",
+        "2026-12-25",
+    ]
+    daily_rows = [{**bar(d, 200.0 + i * 2.0), "volume": 1000.0} for i, d in enumerate(dates)]
+    monday_open = int(datetime(2026, 12, 28, 7, 0, tzinfo=UTC).timestamp())
+    now = monday_open + 2100
+    summary = project(daily_rows, monday_open - 86400)
+    with closing(sqlite3.connect(archive.path)) as db, db:
+        db.execute("CREATE TABLE records(symbol TEXT PRIMARY KEY,summary TEXT,bars BLOB)")
+        db.execute("CREATE TABLE meta(etag TEXT)")
+        db.execute("INSERT INTO meta VALUES('seed')")
+        db.execute(
+            "INSERT INTO records VALUES(?,?,?)",
+            ("DOAS", json.dumps(summary), zlib.compress(json.dumps(daily_rows).encode())),
+        )
+    archive.load()
+
+    # Seed pre-split 15m bars for 2026-12-25 at ~212 TL (with volume=500) + post-split Dec 28 at ~106 TL.
+    dec25_start = datetime(2026, 12, 25, 7, 0, tzinfo=UTC)
+    pre_split_15m = [
+        [
+            (dec25_start + timedelta(minutes=15 * i)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            212.0,
+            213.0,
+            211.0,
+            212.0,
+            500.0,
+        ]
+        for i in range(16)
+    ]
+    post_split_dec28 = [["2026-12-28T07:00:00Z", 106.0, 107.0, 105.0, 106.5, None]]
+    archive.install_sessions([("DOAS", pre_split_15m + post_split_dec28)], now, delayed=True)
+
+    # After-hours / unverified guard: adjustment_warnings must exclude symbol from current()/ranking().
+    archive.adjustment_warnings.add("DOAS")
+    after_hours = int(datetime(2026, 12, 25, 19, 0, tzinfo=UTC).timestamp())
+    assert archive.ranking(["1D"], after_hours) == {}
+
+    # Verified 0.5 split in extend_daily rescales BOTH daily bars (volume doubled) AND Dec 25 15m bars (no cliff!).
+    archive.extend_daily(
+        {"DOAS": ("2026-12-25", [], 0.5, archive.records["DOAS"]["data_epoch"])},
+        now,
+    )
+    assert "DOAS" not in archive.adjustment_warnings
+    scaled_daily = archive.daily("DOAS")
+    assert scaled_daily[-1]["close"] == pytest.approx(106.0)
+    assert scaled_daily[-1]["volume"] == pytest.approx(2000.0)
+    rescaled_15m = json.loads(zlib.decompress(archive.intraday["DOAS"]["packed"]))
+    assert rescaled_15m[0][4] == pytest.approx(106.0)
+    assert rescaled_15m[0][5] == pytest.approx(1000.0)
+    assert rescaled_15m[-1][4] == pytest.approx(106.5)
+
+    # Idempotence check: calling _rescale_intraday again with already-matching adjustment_factor must NOT double-scale!
+    archive._rescale_intraday({"DOAS": ("2026-12-25", 0.5)}, now)
+    still_15m = json.loads(zlib.decompress(archive.intraday["DOAS"]["packed"]))
+    assert still_15m[0][4] == pytest.approx(106.0)
+
+    # Direct intraday merge rescaling: overlapping 15m bars at 0.95 (5% dividend) rescale older bars cleanly!
+    older = [
+        [
+            (dec25_start + timedelta(minutes=15 * i)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            100.0,
+            101.0,
+            99.0,
+            100.0,
+            200.0,
+        ]
+        for i in range(10)
+    ]
+    div_incoming = [
+        [
+            (dec25_start + timedelta(minutes=15 * i)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            95.0,
+            95.95,
+            94.05,
+            95.0,
+            None,
+        ]
+        for i in range(5, 10)
+    ]
+    merged = bist_delayed.merge(older, div_incoming)
+    assert merged[0][4] == pytest.approx(95.0)
+    assert merged[0][5] == pytest.approx(200.0 / 0.95)
+    assert merged[9][4] == pytest.approx(95.0)

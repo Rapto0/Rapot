@@ -216,7 +216,7 @@ class RsiTrackerData:
         row = self.display.get(member)
         return row if row is not None and row.epoch == epoch else None
 
-    def _remember_candle(self, key, epoch, value, bar, kind, now):
+    def _remember_candle(self, key, epoch, value, bar, kind, now, *, warmup_bars=None, seed=None):
         if value is None:
             return
         row = self._display_row(key[:2], epoch)
@@ -225,12 +225,20 @@ class RsiTrackerData:
             bar.time,
             kind == "closed",
         ):
-            row.cells[key[2]] = {
+            record = {
                 "value": value,
                 "bar_time": bar.time,
                 "received_at": now,
                 "kind": kind,
             }
+            if kind == "closed" and bar.end is not None:
+                record["bar_end"] = bar.end
+            if warmup_bars:
+                record["warmup_bars"] = warmup_bars
+                record["warmup_short"] = warmup_bars < 100
+            if seed is not None:
+                record["seed"] = seed
+            row.cells[key[2]] = record
 
     def observe(self, member, periods, witness, source, received, price, epoch, now):
         cells = {}
@@ -276,8 +284,27 @@ class RsiTrackerData:
                 self.seeds.pop(key)
             else:
                 self.seeds[key] = advanced
+                seed_vec = (
+                    [
+                        advanced.state.last,
+                        advanced.state.count,
+                        advanced.state.gain,
+                        advanced.state.loss,
+                        current.time,
+                        current.end,
+                    ]
+                    if current.end is not None and 0 < current.time < current.end
+                    else None
+                )
                 self._remember_candle(
-                    key, seed.epoch, seed.state.value(closed.close), closed, "closed", now
+                    key,
+                    seed.epoch,
+                    seed.state.value(closed.close),
+                    closed,
+                    "closed",
+                    now,
+                    warmup_bars=seed.bars or None,
+                    seed=seed_vec,
                 )
 
     def install(self, key, seed):

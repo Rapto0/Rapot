@@ -45,7 +45,7 @@ URL = "https://raw.githubusercontent.com/labyrinthmomenta/labyrinth-momentum-v2/
 MAX_BYTES = 128 * 1024 * 1024
 PERIODS = {tf: name for name, tf in DAILY_TIMEFRAMES.items()}
 PERIODS["3mo"] = "3M"
-CALC_VERSION = "bist-session-v3"
+CALC_VERSION = "bist-session-v4"
 
 
 def expected_session(now):
@@ -130,16 +130,36 @@ def period_keys(days, period, *, crypto=False):
 
 def _groups(rows, period, *, include_partial=False):
     if period == "1D":
-        return rows
+        return [row.copy() for row in rows if include_partial or not row.get("forming")]
     bars = []
     prior = None
     days = [_day(r["time"]) for r in rows]
-    for i, (row, group) in enumerate(zip(rows, period_keys(days, period), strict=True)):
+    keys = list(period_keys(days, period))
+    for i, (row, group) in enumerate(zip(rows, keys, strict=True)):
         missing = (
-            i > 0 and _next_day(days[i - 1]) < days[i] and bool(_session_indices(days[i].year))
+            i > 0
+            and bool(_session_indices(days[i - 1].year))
+            and bool(_session_indices(days[i].year))
+            and _next_day(days[i - 1]) < days[i]
         )
         if group != prior:
+            if missing and bars:
+                # Only mark the previous bucket incomplete when a missed session belonged to it,
+                # and mark the new bucket incomplete only if a missed session fell inside it.
+                missed_first = _next_day(days[i - 1])
+                first_key = next(period_keys([missed_first], period))
+                if first_key == prior:
+                    bars[-1]["incomplete"] = True
+                prev_open = days[i] - timedelta(days=1)
+                while session_calendar.day_type("BIST", prev_open) == "closed":
+                    prev_open -= timedelta(days=1)
+                last_key = next(period_keys([prev_open], period))
+                new_incomplete = prev_open > days[i - 1] and last_key == group
+            else:
+                new_incomplete = False
             bars.append(row.copy())
+            if new_incomplete:
+                bars[-1]["incomplete"] = True
             prior = group
         else:
             bar = bars[-1]
@@ -151,15 +171,15 @@ def _groups(rows, period, *, include_partial=False):
                 if bar["volume"] is None or row["volume"] is None
                 else bar["volume"] + row["volume"]
             )
+            if missing:
+                bar["incomplete"] = True
         bars[-1]["end"] = row["time"]
-        if missing:
-            bars[-1]["incomplete"] = True
         if row.get("forming"):
             bars[-1]["forming"] = True
     if bars:
         following = _next_day(days[-1])
         partial = next_group(days, following, period) == prior
-        if partial:
+        if partial or bars[-1].get("forming"):
             if include_partial:
                 bars[-1]["forming"] = True
             else:
@@ -212,7 +232,9 @@ def project(rows, received):
         (
             i
             for i in range(1, len(days))
-            if _session_indices(days[i].year) and _next_day(days[i - 1]) < days[i]
+            if _session_indices(days[i - 1].year)
+            and _session_indices(days[i].year)
+            and _next_day(days[i - 1]) < days[i]
         ),
         default=0,
     )
@@ -221,8 +243,6 @@ def project(rows, received):
         state = None
         count = 0
         for opening, end in _closed_ranges(days, period):
-            if opening < last_gap:
-                continue
             first_time = rows[opening]["time"]
             price = rows[end]["close"]
             state = state.add(price) if state else WilderRsi(price)
@@ -335,9 +355,18 @@ def _series(db, security_id, cutoff):
             or _day(stamp).isoformat() != stamp
         ):
             raise ValueError("Invalid market data origin or date")
-        if v == 0 or session_calendar.day_type("BIST", _day(stamp)) == "closed":
+        if (v is not None and v < 0) or session_calendar.day_type("BIST", _day(stamp)) == "closed":
             continue
-        result.append({"date": stamp, "open": o, "high": h, "low": low, "close": c, "volume": v})
+        result.append(
+            {
+                "date": stamp,
+                "open": o,
+                "high": h,
+                "low": low,
+                "close": c,
+                "volume": 0 if v is None else v,
+            }
+        )
     return daily_bars(reversed(result), "date", cutoff, len(result))
 
 
@@ -489,6 +518,7 @@ class BistArchive:
                         if symbol in catalog:
                             names.setdefault(symbol, None)
                 days = []
+                intraday_scales = {}
                 for symbol, key in names.items():
                     origins = set(inputs)
                     rows = _series(db, key, cutoff) if key is not None else []
@@ -496,7 +526,8 @@ class BistArchive:
                     history = read_bars(seed, symbol)
                     if history and history[-1]["time"] > cutoff.isoformat():
                         raise ValueError("Future daily history")
-                    metadata = {"adjustment_factor": (prior or {}).get("adjustment_factor", 1.0)}
+                    prior_factor = (prior or {}).get("adjustment_factor", 1.0)
+                    metadata = {"adjustment_factor": prior_factor}
                     if history:
                         rows = join_history(
                             history, rows, self.daily(symbol) if prior else None, metadata=metadata
@@ -515,18 +546,35 @@ class BistArchive:
                         old, _ = legacy.read_daily(symbol)
                         origins.add("yahoo")
                     if old and old[0]["time"] < rows[0]["time"]:
-                        # Keep only a prefix of matching, unadjusted history.
-                        overlap = {r["time"]: r["close"] for r in old[-500:]}
-                        common = [r for r in rows if r["time"] in overlap]
-                        if len(common) >= 5 and all(
-                            abs(r["close"] / overlap[r["time"]] - 1) < 0.001 for r in common[-5:]
-                        ):
-                            rows = [r for r in old if r["time"] < rows[0]["time"]] + rows
+                        from infrastructure.providers.bist_user_history import overlap_factor
+
+                        factor = overlap_factor(old[-500:], rows)
+                        if factor is not None:
+                            prefix = scaled_history(old, factor)
+                            rows = [r for r in prefix if r["time"] < rows[0]["time"]] + rows
+                            metadata["adjustment_factor"] = prior_factor * factor
+                    elif prior and not history and rows:
+                        from infrastructure.providers.bist_user_history import overlap_factor
+
+                        factor = overlap_factor(self.daily(symbol)[-32:], rows)
+                        if factor is not None and abs(factor - 1) >= 0.001:
+                            metadata["adjustment_factor"] = prior_factor * factor
+                    step_factor = metadata["adjustment_factor"] / prior_factor
+                    if abs(step_factor - 1) >= 0.001:
+                        intraday_scales[symbol] = (
+                            prior["date"] if prior else rows[-1]["time"],
+                            step_factor,
+                        )
                     with measure("bist.daily.project", count=len(rows)):
                         summary = project(rows, now)
                     summary["inputs"] = sorted(origins)
-                    if history:
+                    if (
+                        history
+                        or metadata["adjustment_factor"] != 1.0
+                        or metadata.get("adjustment_unverified")
+                    ):
                         summary.update(metadata)
+                    if history:
                         summary["csv_through"] = history[-1]["time"]
                     if symbol in historical and summary["date"] <= "2021-12-31":
                         summary["last_price"]["source"] = HISTORICAL
@@ -552,10 +600,18 @@ class BistArchive:
             with self._publication:
                 os.replace(target, self.path)
                 self.load()
+                if intraday_scales:
+                    self._rescale_intraday(intraday_scales, now)
+                    self.adjustment_warnings.difference_update(intraday_scales)
 
     def update(self, legacy):
-        if self.latest == expected_session(time.time()) and not any(
-            row.get("supplement") for row in self.records.values()
+        if (
+            self.latest == expected_session(time.time())
+            and not self.adjustment_warnings
+            and not any(
+                row.get("supplement") or row.get("adjustment_unverified")
+                for row in self.records.values()
+            )
         ):
             return
         if shutil.disk_usage(self.path.parent).free < 850 * 1024 * 1024:
@@ -586,6 +642,7 @@ class BistArchive:
             return
         changes = []
         scaled_symbols = set()
+        intraday_scales = {}
         for symbol, (base, tail, *revision) in tails.items():
             record = self.records.get(symbol)
             if not record or record["date"] != base:
@@ -606,6 +663,8 @@ class BistArchive:
             if "csv_through" in record:
                 summary["csv_through"] = record["csv_through"]
             scaled_symbols.add(symbol)
+            if abs(factor - 1) >= 0.001:
+                intraday_scales[symbol] = (base, factor)
             changes.append(
                 (
                     json.dumps(summary),
@@ -622,7 +681,82 @@ class BistArchive:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.executemany("UPDATE records SET summary=?,bars=? WHERE symbol=?", changes)
             self.load()
+            if intraday_scales:
+                self._rescale_intraday(intraday_scales, now)
             self.adjustment_warnings.difference_update(scaled_symbols)
+
+    def _rescale_intraday(self, scales, now):
+        """Retroactively rescale cached 15m sessions on verified splits or dividends."""
+        from infrastructure.providers.bist_intraday_archive import project_intraday
+
+        prepared = dict(self.intraday)
+        changed = False
+        for symbol, (through_date, factor) in scales.items():
+            record = prepared.get(symbol)
+            if not record or "packed" not in record or abs(factor - 1) < 0.001:
+                continue
+            target_factor = self.records.get(symbol, {}).get("adjustment_factor", 1.0)
+            session_factor = record.get("adjustment_factor", 1.0)
+            if abs(session_factor / target_factor - 1) < 0.002:
+                continue
+            old = json.loads(zlib.decompress(record["packed"]))
+            base_rows = [r for r in old if r[0][:10] == through_date]
+            daily_close = self.records.get(symbol, {}).get("last_price", {}).get("value")
+            if (
+                base_rows
+                and self.records.get(symbol, {}).get("date") == through_date
+                and isinstance(daily_close, (int, float))
+                and daily_close > 0
+                and abs(base_rows[-1][4] / daily_close - 1) < 0.05
+            ):
+                prepared[symbol] = {**record, "adjustment_factor": target_factor}
+                changed = True
+                continue
+            updated = []
+            touched = False
+            for r in old:
+                if r[0][:10] <= through_date:
+                    vol = r[5] / factor if r[5] is not None and r[5] > 0 else r[5]
+                    updated.append([r[0], *(v * factor for v in r[1:5]), vol])
+                    touched = True
+                else:
+                    updated.append(r)
+            if not touched:
+                continue
+            received_complete = record.get("received_complete", record["received"])
+            cells, short = project_intraday(updated, received_complete)
+            packed = zlib.compress(json.dumps(updated, separators=(",", ":")).encode(), 1)
+            day = record["date"]
+            latest = [r for r in updated[-32:] if r[0][:10] == day]
+            today = (
+                {
+                    "time": day,
+                    "open": latest[0][1],
+                    "high": max(r[2] for r in latest),
+                    "low": min(r[3] for r in latest),
+                    "close": latest[-1][4],
+                    "volume": None,
+                }
+                if latest
+                else record["today"]
+            )
+            prepared[symbol] = {
+                **record,
+                "cells": cells,
+                "short": short,
+                "today": today,
+                "history": [r[4] for r in latest] if latest else record.get("history", []),
+                "adjustment_factor": target_factor,
+                "revision": record.get("revision", 0) + 1,
+                "data_epoch": hashlib.sha256(packed).hexdigest(),
+                "packed": packed,
+            }
+            changed = True
+        if changed:
+            bist_delayed.store(self.session_path, prepared)
+            self.intraday = prepared
+            self.generation += 1
+            self.market_generation += 1
 
     def publish_summaries(self, original, changes, *, studies_only=False):
         """Update computed summaries only, never change the source bars."""
@@ -699,11 +833,19 @@ class BistArchive:
                 continue
             previous = prepared.get(symbol)
             revision = previous.get("revision", 0) if previous else 0
+            session_factor = (
+                previous.get("adjustment_factor", 1.0)
+                if previous
+                else self.records.get(symbol, {}).get("adjustment_factor", 1.0)
+            )
             if previous:
                 old = json.loads(zlib.decompress(previous["packed"]))
+                m_factor = bist_delayed.merge_factor(old, rows)
                 rows = bist_delayed.merge(old, rows)
                 if rows == old:
                     continue
+                if m_factor != 1.0:
+                    session_factor *= m_factor
                 prior_by_time = {r[0]: r[1:5] for r in old}
                 if any(r[0] <= old[-1][0] and prior_by_time.get(r[0]) != r[1:5] for r in rows):
                     revision += 1
@@ -759,6 +901,7 @@ class BistArchive:
                 "received": now,
                 "received_complete": received_complete,
                 "arrivals": arrivals,
+                "adjustment_factor": session_factor,
                 "revision": revision,
                 "eligible": end + 900,
                 "inputs": sorted(inputs),
@@ -960,7 +1103,7 @@ class BistArchive:
                             "regularMarketDayHigh": session["today"].get("high"),
                             "history": session.get("history"),
                             "regularMarketChangePercent": (value / price["value"] - 1) * 100
-                            if row["date"] == expected and not unverified
+                            if row["date"] == expected_session(session["end"]) and not unverified
                             else None,
                             "source": "bist_delayed",
                             "data_version": session.get("data_epoch"),
@@ -1009,7 +1152,14 @@ class BistArchive:
 
     def current(self, now):
         day = expected_session(now)
-        result = {s: r for s, r in self.records.items() if r["date"] == day}
+        result = {}
+        for s, r in self.records.items():
+            if r["date"] != day:
+                continue
+            if unverified_corporate_action(r, None, self.adjustment_warnings, s):
+                result[s] = {**r, "cells": {}, "indicators": {}, "change_pct": None}
+            else:
+                result[s] = r
         for s, session in self.intraday.items():
             if session["date"] != day and not self.active(s, now):
                 continue
@@ -1115,7 +1265,7 @@ class BistArchive:
                 }
                 row["change_pct"] = (
                     (value / saved["last_price"]["value"] - 1) * 100
-                    if saved["date"] == expected and not unverified
+                    if saved["date"] == expected_session(active["end"]) and not unverified
                     else None
                 )
             for p, cell in row["cells"].items():

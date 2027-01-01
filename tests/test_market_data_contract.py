@@ -234,3 +234,70 @@ def test_private_seed_updates_do_not_refresh_visible_snapshots(tmp_path):
     archive.flush_studies()
     assert archive.records["THYAO"]["study_seeds"]["daily"] == "numerical"
     assert (archive.market_generation, archive.generation) == state
+
+
+def test_bist_halted_day_preserves_full_pre_gap_rsi_history_and_accurate_incomplete_flags():
+    from application.services.bist_screener import warm_legacy_summaries
+    from application.services.custom_indicators.core import rsi_values
+    from infrastructure.providers.bist_archive import HISTORICAL
+    from infrastructure.providers.exchange_calendar import session_calendar
+
+    # Build a 2+ year BIST daily series (2024-06-03..2026-12-31) with a BARMA-like
+    # single halted/zero-trade session on 2026-07-31.
+    cur = date(2024, 6, 3)
+    rows = []
+    price = 25.0
+    while cur <= date(2026, 12, 31):
+        if (
+            cur.weekday() < 5
+            and session_calendar.day_type("BIST", cur) != "closed"
+            and cur != date(2026, 7, 31)
+        ):
+            price = round(max(3.0, price * (0.992 if cur >= date(2026, 7, 1) else 1.003)), 4)
+            rows.append(row(cur.isoformat(), price))
+        cur += timedelta(days=1)
+
+    summary = project(rows, at("2026-12-31", "18:30"))
+    assert summary["history_gap"] == "2026-08-03"
+    # Full pre-gap history is preserved across all daily/weekly/monthly periods.
+    for period in ("1D", "2D", "3D", "4D", "5D", "6D", "1W", "2W", "3W", "1M"):
+        assert period in summary["cells"] and period not in summary["short"], period
+        bars = _groups(rows, period, include_partial=False)
+        expected_rsi = rsi_values([b["close"] for b in bars], 14)[-1]
+        assert summary["cells"][period]["warmup_bars"] == len(bars)
+        assert summary["cells"][period]["value"] == pytest.approx(expected_rsi, abs=1e-9)
+
+    # Missing Friday 2026-01-16 marks Week 2 incomplete, NOT the following full Week 3.
+    week_days = [row(f"2026-01-{d:02d}", 10.0 + d) for d in (12, 13, 14, 15, 19, 20, 21, 22, 23)]
+    weeks = _groups(week_days, "1W", include_partial=False)
+    assert len(weeks) == 2
+    assert weeks[0].get("incomplete") is True
+    assert not weeks[1].get("incomplete")
+
+    # CALC_VERSION rebuild preserves historical_trades source labels.
+    class FakeArchive:
+        def __init__(self):
+            self.records = {
+                "UMPAS": {
+                    "date": rows[-1]["time"],
+                    "calculation_version": "bist-session-v3",
+                    "last_price": {
+                        "received_at": 1000,
+                        "source": HISTORICAL,
+                        "value": rows[-1]["close"],
+                    },
+                    "cells": {},
+                }
+            }
+            self.published = {}
+
+        def daily(self, _sym):
+            return rows
+
+        def publish_summaries(self, _orig, changes):
+            self.published = changes
+
+    fake = FakeArchive()
+    warm_legacy_summaries(fake)
+    assert fake.published["UMPAS"]["last_price"]["source"] == HISTORICAL
+    assert fake.published["UMPAS"]["cells"]["1D"]["source"] == HISTORICAL

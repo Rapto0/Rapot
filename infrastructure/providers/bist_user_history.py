@@ -100,16 +100,16 @@ def overlap_factor(previous, recent):
     old = {r["time"]: r["close"] for r in previous}
     common = {r["time"]: r["close"] / old[r["time"]] for r in recent if r["time"] in old}
     ratios = list(common.values())[-5:]
-    if not ratios:
+    if not ratios or not all(math.isfinite(r) and r > 0 for r in ratios):
         return None
-    if abs(ratios[-1] - 1) < 0.001:
+    if abs(ratios[-1] - 1) < 0.001 and (len(ratios) < 5 or max(abs(r - 1) for r in ratios) < 0.05):
         return 1.0
-    if len(ratios) < 5 or not all(math.isfinite(r) and r > 0 for r in ratios):
+    if len(ratios) < 5:
         return None
     factor = median(ratios)
-    if abs(factor - 1) < 0.001 or max(abs(r / factor - 1) for r in ratios) >= 0.002:
+    if max(abs(r / factor - 1) for r in ratios) >= 0.002:
         return None
-    return factor
+    return 1.0 if abs(factor - 1) < 0.001 else factor
 
 
 def scaled_history(rows, factor):
@@ -120,6 +120,9 @@ def scaled_history(rows, factor):
         values = {key: row[key] * factor for key in ("open", "high", "low", "close")}
         if not all(0 < v < 1e10 for v in values.values()):
             raise ValueError("Invalid adjusted price")
+        vol = row.get("volume")
+        if isinstance(vol, (int, float)) and vol > 0 and vol / factor < 1e17:
+            values["volume"] = vol / factor
         adjusted.append({**row, **values})
     return adjusted
 

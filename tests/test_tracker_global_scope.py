@@ -2,6 +2,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -201,7 +202,6 @@ def test_global_scope_distinguishes_numeric_short_and_unprepared_crypto(
 
 
 def test_history_only_spot_names_are_separate_from_bist_and_streams(tmp_path, monkeypatch):
-    import pytest
     from pydantic import ValidationError
 
     name = "\u725b\u6765USDT"
@@ -433,3 +433,74 @@ def test_crypto_developing_mode_scores_all_unleased_pairs_from_seeds_and_tickers
     cell = data["rows"]["COIN029USDT"]["cells"]["1D"]
     assert cell["status"] == "candle"
     assert cell["last"]["kind"] == "candle" and cell["last"]["value"] < 30
+
+
+def test_crypto_14_closed_bars_emit_developing_seed_and_advance_preserves_seed(
+    tmp_path, monkeypatch
+):
+    from datetime import UTC
+
+    from application.services.crypto_tracker_warmup import _closed_prices, _developing_seed
+    from application.services.custom_indicators.core import Bar, rsi_values
+    from application.services.rsi_tracker import TrackerSeed
+    from infrastructure.persistence.crypto_tracker_display import CryptoTrackerDisplay
+
+    base_day = datetime(2026, 12, 16, tzinfo=UTC)
+    now = datetime(2026, 12, 30, 10, 0, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(crypto_tracker_display, "time", lambda: now)
+
+    # 14 closed daily bars (Dec 16..29) -> closed mode is insufficient (14/15),
+    # while developing mode with Dec 30 live ticker computes the 15th bar's exact Wilder RSI.
+    closes = [100.0 + (i % 4) * 2.0 for i in range(14)]
+    bars = [
+        {"time": (base_day + pd.Timedelta(days=i)).strftime("%Y-%m-%d"), "close": closes[i]}
+        for i in range(14)
+    ]
+    closed = _closed_prices(bars, "1d", now)
+    dev_seed = _developing_seed(closed, "1d")
+    assert dev_seed is not None and dev_seed[1] == 13
+
+    cache = CryptoTrackerDisplay(tmp_path)
+    cache.checkpoint(
+        {
+            "NEW14USDT": {
+                "cells": {},
+                "insufficient": {"1D": {"closed_bars": 14, "received_at": now, "seed": dev_seed}},
+            }
+        }
+    )
+    assert ("NEW14USDT", "1D") in cache.insufficient({"1D"}, now)
+    dev = cache.developing(["NEW14USDT"], ["1D"], {"NEW14USDT": (now - 1, 92.0, now - 1)}, now)
+    assert ("NEW14USDT", "1D") in dev
+    expected = rsi_values([*closes, 92.0], 14)[-1]
+    assert dev["NEW14USDT", "1D"]["value"] == pytest.approx(expected, abs=1e-9)
+    assert dev["NEW14USDT", "1D"]["warmup_bars"] == 15
+
+    # Live RsiTrackerData.advance() keeps seed & warmup_bars so developing() survives rollovers.
+    tracker = RsiTrackerData()
+    bar_objs = [
+        Bar(
+            (base_day + pd.Timedelta(days=i)).timestamp(),
+            (base_day + pd.Timedelta(days=i + 1)).timestamp(),
+            100.0,
+            105.0,
+            95.0,
+            100.0 + (i % 5),
+            i < 15,
+        )
+        for i in range(16)
+    ]
+    key = ("Kripto", "BTCUSDT", "1D")
+    tracker.install(key, TrackerSeed.build(bar_objs, epoch=1, now=now - 10))
+    next_open = Bar(
+        bar_objs[-1].end,
+        bar_objs[-1].end + 86400,
+        102.0,
+        103.0,
+        101.0,
+        102.5,
+        False,
+    )
+    tracker.advance(key, bar_objs[-1], next_open, now)
+    saved = tracker.display[("Kripto", "BTCUSDT")].cells["1D"]
+    assert saved["kind"] == "closed" and "seed" in saved and saved["warmup_bars"] == 16

@@ -2,6 +2,94 @@
 
 ## Kaldığımız nokta
 
+**1 Ocak 2027 · BIST ve Kripto tam geçmiş RSI eşitlemesi (`bist-session-v4`, yerel çalışma kopyası).**
+`ec3a739` / `05b3d5b` üretim sürümünde `BARMA` örneği üzerinden tespit edilen
+"2H / 3H / 1A yetersiz kapanış geçmişi" ve `2G–1H` periyotlarındaki büyük RSI
+sapmalarının kök nedenleri hem BIST hem Kripto için bağımsız alt ajanlarla
+incelendi ve yerel `develop` dalında düzeltildi (üretim yayını onay bekliyor).
+
+1. **BIST `last_gap` geçmiş kesintisi (19 hisse / 187 bozuk veya kayıp hücre).**
+   `91cc525` ile `infrastructure/providers/bist_archive.py` içindeki `project()`
+   fonksiyonuna eklenen `if opening < last_gap: continue` koşulu, 2026 içinde tek
+   bir işlemsiz / taban / durdurulmuş seans günü görülen hisselerde (ör. `BARMA`
+   `2026-07-31`, `USAK` `2026-10-01`, `ATEKS` `2026-03-09`) boşluk öncesindeki
+   tüm çok yıllık geçmişi (4–33 yıl) kesiyordu. `BARMA` sunucu arşivinde
+   `2022-08-10`'dan beri **1.101 günlük mum** bulunmasına rağmen yalnızca son 108
+   gün (~5 ay) kullanıldığı için `2H` (`11/15`), `3H` (`8/15`), `1A` (`5/15`),
+   `2A` (`2/15`) yetersiz görünüyor; `5G` (`13,86` vs TV `22,5`), `6G` (`14,73`
+   vs TV `24,9`) ve `1H` (`16,22` vs TV `22,8`) RSI değerleri aşırı sapıyordu.
+   `last_gap` yalnızca gözlemlenebilirlik alanı (`history_gap`) olarak korunup
+   geçmiş kesintisi kaldırıldı ve `_session_indices(year)` takvim gruplaması
+   korundu. Canlı sunucudaki 1.101 `BARMA` mumuyla yapılan doğrulamada **10 / 10
+   periyodun tamamı (`1G–1A`) TradingView ekran görüntüsüyle 1 ondalıkta birebir
+   (mutlak fark `≤ 0,05`) eşleşti**: `1G: 31,85 (31,9)`, `2G: 24,97 (25,0)`,
+   `3G: 22,38 (22,4)`, `4G: 22,11 (22,1)`, `5G: 22,47 (22,5)`, `6G: 24,92 (24,9)`,
+   `1H: 22,82 (22,8)`, `2H: 27,98 (28,0)`, `3H: 32,41 (32,4)`, `1A: 36,16 (36,2)`.
+   Tüm 632 BIST hissesi üzerinde bu tek düzeltme 19 hissede (`ALVES`, `ATEKS`,
+   `BARMA`, `GUNDG`, `IDGYO`, `ISBTR`, `KONTR`, `MEGAP`, `PEKGY`, `PRZMA`,
+   `RALYH`, `SEKUR`, `TERA`, `TRILC`, `TUCLK`, `USAK`, `USHOL`, `YESIL`, `YYAPI`)
+   **119 yetersiz hücreyi** geri kazandırıyor ve **68 hücrede `13,78` puana varan**
+   RSI hatalarını gideriyor. `CALC_VERSION = "bist-session-v4"` yükseltmesiyle
+   başlangıçta tüm 632 kayıt otomatik yeniden özetlenecek ve `bist_screener.py`
+   içinde `bist_historical_trades` kaynak etiketi korunacaktır.
+2. **BIST yardımcı geçmiş, eksik gün ve ölçek düzeltmeleri.**
+   - `_groups()` içinde bir önceki periyotta eksik kalan günün (ör. Cuma) bir
+     sonraki tam haftayı yanlışlıkla `incomplete=True` işaretlemesi giderildi ve
+     `include_partial=False` için açık `forming` mum koruması eklendi.
+   - `_series()` içinde geçerli OHLC taşıyan `v == 0` satırlarının silinerek yapay
+     boşluk üretmesi engellendi; `quotes()` ve `enrich()` içinde `18:30–19:00 TSİ`
+     aralığında `change_pct` alanının sıfırlanmaması için `expected_session(session["end"])`
+     kullanıldı.
+   - `bist_user_history.overlap_factor()` son günde küçük yuvarlama farkı (`15 bps`)
+     nedeniyle haksız donma (`None`) üretmeyecek ve 5 günlük gizli bölünme uçurumunu
+     (`[0,5, 0,5, 0,5, 0,5, 1,0]`) reddedecek biçimde sertleştirildi.
+   - `bist_delayed.daily_tail()` tek günlük işlem durması olan hisselerde sonraki
+     kapanışların eklenmesini durdurmak yerine eksik seansı atlayacak şekilde
+     güncellendi.
+   - **Bölünme / bedelsiz / temettü uçtan uca ölçekleme (TradingView uyumu):**
+     `extend_daily()` ve `install()` içinde doğrulanmış ölçek katsayısı (`overlap_factor`)
+     uygulandığında yalnızca günlük OHLC değil, hisse hacmi (`volume / factor`) ve
+     18 seanslık gün içi 15 dk arşivi (`bist-sessions-v2.bin`, `_rescale_intraday`)
+     de idempotent biçimde geriye dönük ölçekleniyor; `bist_delayed.merge()` örtüşen
+     5+ 15 dk mumda doğrudan bölünme/temettü oranını algılayıp eski seansları hizalıyor.
+     621 CSV dışındaki hisseler (`DOCO`, `EKGYO`, `ISCTR`, `KRDMB`, `KRDMD` vb.) de
+     `install()` içinde bölünme sonrası eski geçmişini koruyarak ölçekliyor; `current()`
+     seans dışında da doğrulanmamış ölçekli hisseleri `ranking()` dışına alıyor ve
+     `update()` uyarı varken aynı gün içinde `labyrinth.db` ETag yeniden kontrolü yapıyor.
+   - **Veri kapsamı notu (yazılım hatası olmayan gerçek sınırlar):** `DOCO`, `EKGYO`,
+     `ISCTR`, `KRDMB`, `KRDMD` yerel `BIST 621 csv, 1D.zip` arşivinde bulunmadığı
+     için yalnızca `2025-09-23` sonrası 322 günlük Labyrinth geçmişine sahiptir
+     (`2A: 8/15`). Ayrıca `BARMA` BIST'te tek fiyat (günde 3 müzayede: `12:45`,
+     `13:45`, `17:45` TSİ) işlem gördüğünden sürekli 15 dk blok isteyen `30m–4h`
+     gün içi hücreleri boştur; yeni halka arzlar (`BKRGY`, `CITAS` vb.) ise gerçek
+     olarak 15 aydan kısadır.
+3. **Kripto (Binance Spot) listeleme mumu, 14+1 gelişen RSI ve önbellek tutarlılığı.**
+   - `BinanceMarketGateway._aggregate()` içinde borsanın ilk listeleme tarihine
+     ulaşıldığında dahi (`exhausted and remaining > 0`) ilk türetilmiş mumun
+     (`2D–6D`, `2W–3W`, `2M`) atılması düzeltildi; artık TradingView ile aynı
+     biçimde gerçek listeleme mumu korunurken yalnızca sayfa sol kenarındaki kesik
+     parça atlanır. `CryptoTrackerDisplay` kontrol noktası `version 3` yükseltmesiyle
+     etkilenen türetilmiş periyotları (`2D–6D`, `2W–3W`, `2M`) temiz yeniden kurar
+     ve `MAX_BYTES` 8 MiB'e çıkarıldı.
+   - `crypto_tracker_warmup.py` ve `crypto_tracker_display.py` içinde 14 kapanmış +
+     1 açık (= 15) mumlu yeni coinler için gelişen mum tohumu (`_developing_seed`),
+     `1h/2h/4h` yetersiz geçmişinin 6 saat beklemeden sonraki kapanışta yeniden
+     denenmesi ve `_update_window()` hatasının kardeş periyotları iptal etmemesi
+     sağlandı.
+   - `RsiTrackerData.advance()` mum devrinde `seed` ve `warmup_bars` alanlarını
+     koruyacak, `CryptoTrackerDisplay._merge()` ise mevcut tohumu kaybetmeyecek ve
+     `rsi_tracker_routes.py` `mode="auto"` / `mode="developing"` kapsamını
+     koruyacak biçimde güncellendi.
+
+**Yerel doğrulama.** `355` Python kaynağında `scripts.ci_quality lint` (Ruff lint
+ve biçim) hatasız geçti. Tam Python paketinde `2.271` test (yeni 5 BIST/Kripto
+regresyon testi dahil, `0` başarısızlık; `1` isteğe bağlı performans testi
+atlandı, `6` `test_strategy_comparison.py` öğesi makinedeki Node 22 yerine Node
+20 istediği için ortam kapısında durdu), ön yüzde `tsc --noEmit`, `eslint`,
+`381 / 381` test ve `472` pakette `0` bulgulu `npm run audit:dependencies`
+geçti. Üretim sunucusunda değişiklik yapılmadı; onay sonrası tek commit ve CI /
+GHCR imaj yayını ile canlıya alınmaya hazırdır.
+
 **1 Ocak 2027 · Kişisel BIST alarm akışı.** Kullanıcı yalnızca P0.1'in
 yerel kaynak izin denetiminin kaldırılmasını istedi. Bu sürümde
 `MARKET_DATA_RIGHTS` okunmaz. Kaynak bilgileri, sürüm ve aşama sayaçları

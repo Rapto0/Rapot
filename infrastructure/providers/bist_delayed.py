@@ -124,11 +124,12 @@ def daily_tail(data, prior, now, *, history=None, adjustments=None):
         kind = session_calendar.day_type("BIST", day)
         if kind == "closed":
             continue
-        if (
-            kind not in ("regular", "half")
-            or day.isoformat() not in parsed
-            or _close_timestamp(day) + BIST_DELAY_SECONDS > now
-        ):
+        if kind not in ("regular", "half"):
+            return []
+        if day.isoformat() not in parsed:
+            # Skip a single halted or zero-trade session rather than freezing later closes.
+            continue
+        if _close_timestamp(day) + BIST_DELAY_SECONDS > now:
             return []
         result.append(parsed[day.isoformat()])
     return result
@@ -228,13 +229,36 @@ def download(directory: Path, revision, etag=None, *, metadata=None):
             return target.read().decode("utf-8"), res.headers.get("etag")
 
 
+def merge_factor(previous, incoming):
+    """Detect a verified intraday split/dividend ratio on overlapping timestamps."""
+    from statistics import median
+
+    by_time = {r[0]: r[4] for r in previous if r[4] > 0}
+    common_ratios = [
+        row[4] / by_time[row[0]] for row in incoming if row[0] in by_time and row[4] > 0
+    ]
+    if len(common_ratios) < 5:
+        return 1.0
+    factor = median(common_ratios)
+    if abs(factor - 1) >= 0.001 and max(abs(r / factor - 1) for r in common_ratios) < 0.002:
+        return factor
+    return 1.0
+
+
 def merge(previous, incoming):
-    combined = {r[0]: r for r in previous}
+    factor = merge_factor(previous, incoming)
+    combined = {}
+    for old in previous:
+        if factor != 1.0:
+            vol = old[5] / factor if old[5] is not None and old[5] > 0 else old[5]
+            combined[old[0]] = [old[0], *(v * factor for v in old[1:5]), vol]
+        else:
+            combined[old[0]] = list(old)
     for row in incoming:
         old = combined.get(row[0])
-        # Keep a volume-bearing, independently archived final session.
+        # Keep a volume-bearing, independently archived final session on the same scale.
         if old is None or old[5] is None or row[5] is not None:
-            combined[row[0]] = row
+            combined[row[0]] = list(row)
     newest = sorted({key[:10] for key in combined})[-18:]
     return [combined[k] for k in sorted(combined) if k[:10] >= newest[0]] if newest else []
 

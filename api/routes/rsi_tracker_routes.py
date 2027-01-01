@@ -257,7 +257,7 @@ def rsi_tracker(
                     not selection
                     and payload.mode == "developing"
                     and market == "Kripto"
-                    and cell["status"] == "ready"
+                    and cell["status"] in ("ready", "candle")
                 ):
                     cell.pop("last", None)
                     continue
@@ -288,6 +288,14 @@ def rsi_tracker(
             if last := cell.get("last"):
                 if last.get("current") is True and not row.get("adjustment_unverified"):
                     scores[key] = last["value"]
+                elif (
+                    market == "Kripto"
+                    and payload.mode == "auto"
+                    and last.get("kind") == "candle"
+                    and point
+                    and point.get("current") is True
+                ):
+                    scores[key] = point["value"]
             elif period in payload.periods and cell["status"] == "insufficient":
                 if cell.get("closed_reason") == "constant_series":
                     constant += 1

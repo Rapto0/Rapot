@@ -134,15 +134,33 @@ class _Window:
         return min(HISTORY_BARS + 1, count + 2)
 
 
+def _developing_seed(closed, timeframe):
+    """Build a Wilder developing-bar seed when 14 closed bars precede the 15th open bar."""
+    if timeframe is None or len(closed) != 14:
+        return None
+    prices = [bar[2] for bar in closed]
+    state = WilderRsi(prices[0])
+    for price in prices[1:]:
+        state = state.add(price)
+    end = closed[-1][1]
+    next_end = bar_end(datetime.fromtimestamp(end, UTC), timeframe).timestamp()
+    return [state.last, state.count, state.gain, state.loss, end, next_end]
+
+
 def _update_window(windows, key, closed, cutoff, limit):
     """Keep the exact rolling 240-close formula and occasionally reconcile in full."""
     step = WINDOW_SECONDS[key[1]]
     previous = windows.pop(key, None)
-    contiguous = all(bar[1] == closed[0][1] + i * step for i, bar in enumerate(closed))
+    contiguous = bool(closed) and all(
+        bar[1] == closed[0][1] + i * step for i, bar in enumerate(closed)
+    )
     if limit == HISTORY_BARS + 1:
-        if len(closed) == HISTORY_BARS and contiguous:
-            windows[key] = _Window(closed[-1][1], array("d", (c[2] for c in closed)), cutoff)
+        if len(closed) >= HISTORY_BARS and contiguous:
+            tail = closed[-HISTORY_BARS:]
+            windows[key] = _Window(tail[-1][1], array("d", (c[2] for c in tail)), cutoff)
         return None
+    if previous and contiguous and len(closed) >= 3 and closed[1][1] == previous.end:
+        closed = closed[1:]
     if (
         not previous
         or not contiguous
@@ -180,6 +198,9 @@ def _due(row, group, cutoff):
                 bar_end(bar_end(start, timeframe), timeframe).timestamp() <= cutoff
                 or cutoff - point["received_at"] >= REFRESH_SECONDS
             ):
+                current[period] = timeframe
+        elif step := WINDOW_SECONDS.get(period):
+            if point["received_at"] < cutoff // step * step:
                 current[period] = timeframe
         elif cutoff - point["received_at"] >= REFRESH_SECONDS:
             current[period] = timeframe
@@ -281,16 +302,23 @@ async def warm_crypto_catalog(gateway, cache, publish):
                 closed = _closed_prices(data[timeframe], timeframe, cutoff)
                 prices = None
                 if period in WINDOW_SECONDS:
-                    prices = _update_window(
-                        windows, (symbol, period), closed, cutoff, limits[timeframe]
-                    )
+                    try:
+                        prices = _update_window(
+                            windows, (symbol, period), closed, cutoff, limits[timeframe]
+                        )
+                    except ValueError:
+                        # Isolate one timeframe discontinuity without discarding sibling periods.
+                        if limits[timeframe] != HISTORY_BARS + 1:
+                            continue
                 point = _closed_rsi(closed, now, prices, timeframe=timeframe)
                 if point is None:
                     bars = len(prices) if prices is not None else min(len(closed), HISTORY_BARS)
+                    dev_seed = _developing_seed(closed, timeframe) if bars == 14 else None
                     insufficient[period] = {
                         "closed_bars": bars,
                         "received_at": now,
                         **({"reason": "constant_series"} if bars >= 15 else {}),
+                        **({"seed": dev_seed} if dev_seed is not None else {}),
                     }
                 if point is not None:
                     cells[period], quote = point

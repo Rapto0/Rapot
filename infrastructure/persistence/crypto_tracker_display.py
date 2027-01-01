@@ -14,7 +14,7 @@ from application.services.rsi_tracker import DISPLAY_SECONDS, HISTORY_BARS, NATI
 from domain.tracker_symbols import CRYPTO_PAIR
 
 MAX_SYMBOLS = 1200
-MAX_BYTES = 4 * 1024 * 1024
+MAX_BYTES = 8 * 1024 * 1024
 
 
 def _finite(value):
@@ -39,7 +39,7 @@ def _valid_seed(seed):
         and len(seed) == 6
         and all(map(_finite, seed))
         and seed[0] > 0
-        and int(seed[1]) == 14
+        and int(seed[1]) in (13, 14)
         and seed[2] >= 0
         and seed[3] >= 0
         and 0 < seed[4] < seed[5]
@@ -103,7 +103,7 @@ class CryptoTrackerDisplay:
         data = json.loads(raw)
         if (
             not isinstance(data, dict)
-            or data.get("version") not in (1, 2)
+            or data.get("version") not in (1, 2, 3)
             or not isinstance(data.get("rows"), dict)
         ):
             raise ValueError("Invalid tracker display checkpoint")
@@ -111,12 +111,14 @@ class CryptoTrackerDisplay:
         self.closed = self._merge(
             {}, data.get("closed", {}) if isinstance(data.get("closed"), dict) else {}, time()
         )
-        if data["version"] == 1:
-            # Old calendar groups are display cache only. Rebuild affected cells.
-            for row in self.rows.values():
-                for p in ("2D", "3D", "4D", "5D", "6D", "2W", "3W"):
-                    row["cells"].pop(p, None)
-                    row["insufficient"].pop(p, None)
+        if data["version"] < 3:
+            # Derived multi-bar periods now preserve true Binance listing bars.
+            derived = ("2D", "3D", "4D", "5D", "6D", "2W", "3W", "2M")
+            for store in (self.rows, self.closed):
+                for row in store.values():
+                    for p in derived:
+                        row["cells"].pop(p, None)
+                        row["insufficient"].pop(p, None)
         self.closed = self._merge(self.closed, self._closed_only(self.rows), time())
 
     @staticmethod
@@ -167,12 +169,30 @@ class CryptoTrackerDisplay:
                         continue
                     prior = cells.get(period)
                     if prior is None or _prefer(point, prior):
+                        # Preserve Wilder seed/warmup metadata when a live rollover refreshes the same close.
+                        if (
+                            prior is not None
+                            and point.get("kind") == "closed"
+                            and prior.get("kind") == "closed"
+                            and point.get("bar_time") == prior.get("bar_time")
+                            and "seed" not in point
+                            and "seed" in prior
+                        ):
+                            point = {
+                                **point,
+                                "seed": prior["seed"],
+                                **{
+                                    k: prior[k]
+                                    for k in ("warmup_bars", "warmup_short", "bar_end")
+                                    if k not in point and k in prior
+                                },
+                            }
                         cells[period] = point
             for period in list(insufficient.keys() & cells.keys()):
                 point = cells[period]
                 if point["received_at"] >= insufficient[period]["received_at"]:
                     del insufficient[period]
-                elif point["kind"] == "closed":
+                else:
                     del cells[period]
             if cells or insufficient:
                 merged[symbol] = {"cells": cells, "insufficient": insufficient, "last_price": price}
@@ -195,7 +215,7 @@ class CryptoTrackerDisplay:
             return
         raw = json.dumps(
             {
-                "version": 2,
+                "version": 3,
                 "rows": current,
                 "closed": {
                     s: {
@@ -328,18 +348,27 @@ class CryptoTrackerDisplay:
                 **self.rows.get(symbol, {}).get("cells", {}),
                 **rows.get(symbol, {}).get("cells", {}),
             }
+            shorts = {
+                **self.rows.get(symbol, {}).get("insufficient", {}),
+                **rows.get(symbol, {}).get("insufficient", {}),
+            }
             for period in periods:
                 point = cells.get(period)
-                if not (_valid(point, "bar_time", now) and point.get("kind") == "closed"):
-                    continue
-                seed = point.get("seed")
+                if _valid(point, "bar_time", now) and point.get("kind") == "closed":
+                    seed = point.get("seed")
+                    warmup = int(point.get("warmup_bars", 240)) + 1
+                else:
+                    short = shorts.get(period)
+                    if not _valid_insufficient(short, now):
+                        continue
+                    seed = short.get("seed")
+                    warmup = int(short.get("closed_bars", 14)) + 1
                 if not _valid_seed(seed) or not (
                     seed[4] <= quote_time < seed[5] and seed[4] <= now < seed[5]
                 ):
                     continue
                 value = WilderRsi(seed[0], int(seed[1]), seed[2], seed[3]).value(price)
                 if value is not None:
-                    warmup = int(point.get("warmup_bars", 240)) + 1
                     result[symbol, period] = {
                         "kind": "candle",
                         "value": value,

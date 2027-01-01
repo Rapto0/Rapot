@@ -286,3 +286,25 @@ async def test_exchange_maintenance_gap_does_not_wipe_period_group(monkeypatch):
     views = await gateway.candles_many("BTCUSDT", {"1d": 5, "2d": 5, "3d": 4, "6d": 2})
     assert set(views) == {"1d", "2d", "3d", "6d"}
     assert all(len(bars) >= 2 for bars in views.values())
+
+
+@pytest.mark.asyncio
+async def test_true_listing_partial_derived_bar_is_preserved_like_tradingview(monkeypatch):
+    gateway = BinanceMarketGateway()
+    day = 86_400_000
+    # Coin listed on 2026-01-02 (mid-3D group [Jan 1..3]) and traded for 44 days -> 15 3D bars!
+    t_start = int(datetime(2026, 1, 2, tzinfo=UTC).timestamp() * 1000)
+    listing_rows = [row(t_start + i * day) for i in range(44)]
+
+    async def request(path, params):
+        # Exchange returns fewer bars than requested (exhausted back to listing date).
+        return listing_rows[-params["limit"] :]
+
+    monkeypatch.setattr(gateway, "_request", request)
+    bars_3d = await gateway.candles("NEWCOINUSDT", "3d", 241)
+    assert bars_3d[0]["time"] == "2026-01-01"
+    assert len(bars_3d) == 15
+
+    # Also verify candles_many keeps the listing bar for 3d while still dropping truncated windows.
+    views = await gateway.candles_many("NEWCOINUSDT", {"1d": 241, "3d": 241}, tracker=True)
+    assert views["3d"][0]["time"] == "2026-01-01" and len(views["3d"]) == 15
